@@ -830,6 +830,15 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
     return this.req<number>("POST", "/rpc/bot_tests_reset", { p_phone: phone });
   }
 
+  /** The test dialer's latest call (the dashboard shows whom it called last). */
+  async lastTestCall(): Promise<LastTestCall | null> {
+    const rows = await this.req<LastTestCall[]>(
+      "GET",
+      `/calls?select=call_id,started_at,number,gold_record_id&gold_record_id=like.${TEST_PREFIX}*&order=started_at.desc&limit=1`,
+    );
+    return rows[0] ?? null;
+  }
+
   /** The test dialer's calls since `since` (its calls are "manual", on TEST- contacts). */
   async testCallsSince(since: Date) {
     const rows = await this.req<unknown[]>(
@@ -852,6 +861,14 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
  * Runs each call's updates one after another, in the order they happened, without holding up the bot's answer.
  * A failure is reported (onError -> the tool log, shown in the dashboard), never thrown at the bot.
  */
+/** A test dialer's call, as the dashboard shows the latest one. */
+export interface LastTestCall {
+  call_id: string;
+  started_at: string;
+  number: string | null;
+  gold_record_id: string;
+}
+
 export class ContactEvents {
   private readonly chains = new Map<string, Promise<unknown>>();
   /** sums up the bot's notes when they pile up (notes.ts; main.ts: Gemini). None: no summaries */

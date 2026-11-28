@@ -327,3 +327,44 @@ describe("SupabaseContacts dashboard users (REST)", () => {
     ]);
   });
 });
+
+describe("the automatic-dialing test shows whose phone it is (28.11: Yair's reset still said Guy's number)", () => {
+  it("the contacts' owner, whom 'start' dials (whoever looks), and the last call - each with the user's name", async () => {
+    const { store: users, app: other } = await setup();
+    await other.close();
+    // the 10 test contacts are on Dana's phone (her reset); the last test call went to Dana
+    const testContacts = [
+      { gold_record_id: "TEST-01", full_name: "גיא כהן", phone: "+972521111111", bot_state: { bot_status: "new" }, rep_tasks: [] },
+      { gold_record_id: "TEST-02", full_name: "דנה לוי", phone: "+972521111111", bot_state: { bot_status: "new" }, rep_tasks: [] },
+    ];
+    const fake = {
+      testContacts: async () => testContacts,
+      lastTestCall: async () => ({ call_id: "phone-1", started_at: "2026-11-28T17:00:00.000Z", number: "+972521111111", gold_record_id: "TEST-02" }),
+      dialerControl: async () => ({ enabled: false, changed_at: new Date(0).toISOString(), reason: "", daily_limit: null }),
+      nextDueTests: async () => null,
+      nextScheduledTests: async () => null,
+      testCallsSince: async () => 0,
+      nextDue: async () => null,
+      nextScheduled: async () => null,
+      callsSince: async () => 0,
+    };
+    const app = await buildServer(testConfig(), {
+      now: () => FIXED_NOW,
+      logger: false,
+      whatsapp: new LogOnlyWhatsApp(() => {}),
+      users,
+      contacts: fake as never,
+      testDialer: { store: fake as never },
+    });
+    const { cookie } = await (async () => {
+      const r = await app.inject({ method: "POST", url: "/auth/login", payload: { phone: GUY, password: "guy-pass-12" } });
+      return { cookie: String(r.headers["set-cookie"] ?? "").split(";")[0]! };
+    })();
+    const r = (await app.inject({ method: "GET", url: "/api/admin/test-dialer", headers: { cookie } })).json();
+    expect(r.owner).toEqual({ phone: "+972521111111", name: "דנה לוי" }); // whose phone the contacts are on
+    expect(r.me).toEqual({ phone: "+972547777777", name: "גיא" }); // "start" would dial Guy, who is looking
+    expect(r.dialing).toBeNull(); // off: it dials nobody now
+    expect(r.last_call).toMatchObject({ phone: "+972521111111", name: "דנה לוי", contact: "דנה לוי", started_at: "2026-11-28T17:00:00.000Z" });
+    await app.close();
+  });
+});

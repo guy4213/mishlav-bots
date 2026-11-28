@@ -11,7 +11,7 @@
  * Its calls are "manual" (not counted as the real dialer's); it works at any hour, so it can be tested any time.
  */
 import type { Settings } from "@mishlav/shared";
-import { type ContactEvents, type DialerControl, type DialerStore, type SupabaseContacts, toE164 } from "./contacts";
+import { type ContactEvents, type DialerControl, type DialerStore, type LastTestCall, type SupabaseContacts, toE164 } from "./contacts";
 import { Dialer, type DialerStatus } from "./dialer";
 import type { PhoneHolder } from "./routes/phone";
 
@@ -19,7 +19,7 @@ import type { PhoneHolder } from "./routes/phone";
 export type TestDialerStore = Pick<
   SupabaseContacts,
   "get" | "markNoPhone" | "usePhone" | "markDuplicate" | "nextDueTests" | "nextScheduledTests" | "testCallsSince" | "testContacts" | "resetTests"
->;
+> & { lastTestCall?(): Promise<LastTestCall | null> };
 
 export interface TestDialerDeps {
   store: TestDialerStore;
@@ -106,6 +106,11 @@ export class TestDialer {
 
   contacts() {
     return this.deps.store.testContacts();
+  }
+
+  /** Its latest call (whom it called last), null if none. */
+  async lastCall(): Promise<LastTestCall | null> {
+    return (await this.deps.store.lastTestCall?.()) ?? null;
   }
 
   /** Is `callId` the test's call on the line now? (its callbacks may be at any hour) */
