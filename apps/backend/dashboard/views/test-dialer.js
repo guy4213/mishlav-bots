@@ -17,20 +17,40 @@ const STEPS = `<ol class="small" style="margin:0;padding-inline-start:18px;line-
   <li>כאן רואים מה נכתב בהערות של כל לקוח, מתי השיחה הבאה ומה קרה – והשיחה החוזרת מגיעה בשעה שביקשת.</li>
 </ol>`;
 
-function statusCard(s) {
+/** "יאיר (+972…)" - a phone with the dashboard user it belongs to. */
+const person = (p) => (p ? `${p.name ? `<b>${esc(p.name)}</b> ` : ""}<span class="ltr">${esc(p.phone)}</span>` : "—");
+
+/** Whose phone the test contacts are on, whom it dials, whom it called last - each on its own line. */
+function whoLines(r) {
+  const s = r.status;
+  const on = s.enabled === true;
+  const mine = r.me && r.owner && r.me.phone === r.owner.phone;
+  const row = (label, value) => `<div class="row" style="gap:6px;flex-wrap:wrap"><span class="muted">${label}</span><span>${value}</span></div>`;
+  const last = r.last_call;
+  return `<div class="stack" style="gap:6px">
+      ${row("לקוחות הדמה רשומים על:", person(r.owner))}
+      ${on ? row("מחייג עכשיו רק ל:", person(r.dialing)) : row("בלחיצה על הפעל יחייג ל:", `${person(r.me)} <span class="muted small">(מי שלוחץ)</span>`)}
+      ${row("שיחה אחרונה:", last ? `${person(last)} · ${esc(last.contact)} · ${esc(fmtDateTime(last.started_at))} (${esc(fmtRel(last.started_at))})` : "אין עדיין")}
+      ${!on && r.owner && r.me && !mine ? `<div class="banner warn small"><div>לקוחות הדמה רשומים על מספר אחר. כדי לבדוק על הטלפון שלך – קודם <b>אפס את לקוחות הדמה</b>.</div></div>` : ""}
+    </div>`;
+}
+
+function statusCard(r) {
+  const s = r.status;
   const on = s.enabled === true;
   const stateChip = on ? chip(DIALER_STATE_HE[s.state] ?? s.state, s.state === "error" ? "danger" : "success", { dot: true }) : chip("כבוי", "muted", { dot: true });
   return `<div class="card-head"><h2>🧪 בדיקת חיוג אוטומטי</h2><span class="actions">${stateChip}</span></div>
     <div class="card-body stack">
-      <div class="banner info small">החייגן של הבדיקה רואה רק את 10 לקוחות הדמה, ומחייג <b>רק למספר שלך</b>${s.allowed_number ? ` (<span class="ltr">${esc(s.allowed_number)}</span>)` : ""}. לקוח אמיתי לא יכול לקבל שיחה מהבדיקה.</div>
+      <div class="banner info small"><div>החייגן של הבדיקה רואה רק את 10 לקוחות הדמה, ומחייג רק למספר של מי שלחץ "הפעל". לקוח אמיתי לא יכול לקבל שיחה מהבדיקה.</div></div>
+      ${whoLines(r)}
       <div class="row">
         <button class="btn ${on ? "danger" : "success"}" id="tdToggle">${on ? "⏹ עצור בדיקה" : "▶ הפעל בדיקה"}</button>
         <button class="btn" id="tdReset" ${on ? "disabled" : ""}>↺ אפס את לקוחות הדמה</button>
         <span class="small muted">${s.calls_today ? `${s.calls_today} שיחות בדיקה היום` : ""}</span>
       </div>
-      ${s.current_call ? `<div class="banner ok small">בשיחה עכשיו: <b>${esc(s.current_call.name ?? s.current_call.gold_record_id)}</b> · <a href="#" data-call="${esc(s.current_call.call_id)}">פתח את השיחה</a></div>` : ""}
+      ${s.current_call ? `<div class="banner ok small"><div>בשיחה עכשיו: <b>${esc(s.current_call.name ?? s.current_call.gold_record_id)}</b> · <a href="#" data-call="${esc(s.current_call.call_id)}">פתח את השיחה</a></div></div>` : ""}
       ${s.next_due ? `<div class="small muted">הבא בתור: ${esc(s.next_due.gold_record_id)}${s.next_due.next_call_at ? ` · ${esc(fmtDateTime(s.next_due.next_call_at))} (${esc(fmtRel(s.next_due.next_call_at))})` : ""}</div>` : ""}
-      ${s.last_error ? `<div class="banner bad small">${esc(s.last_error.message)}</div>` : ""}
+      ${s.last_error ? `<div class="banner bad small"><div>${esc(s.last_error.message)}</div></div>` : ""}
       ${STEPS}
     </div>`;
 }
@@ -71,7 +91,7 @@ export default {
       try {
         const r = await get("/api/admin/test-dialer");
         enabled = r.status.enabled === true;
-        $r("tdStatus").innerHTML = statusCard(r.status);
+        $r("tdStatus").innerHTML = statusCard(r);
         $r("tdContacts").innerHTML = contactsTable(r.contacts);
       } catch (e) {
         $r("tdStatus").innerHTML = errorState(e.message);

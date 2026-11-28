@@ -28,6 +28,7 @@ import type { Changes } from "../changes";
 import { type AdminStore, type CallOrigin, type ContactStore, toE164 } from "../contacts";
 import type { Dialer } from "../dialer";
 import type { TestDialer } from "../test-dialer";
+import type { UserStore } from "../users";
 import type { JsonlFile } from "../jsonl";
 import type { KnowledgeBase } from "../knowledge";
 import type { ServerLog } from "../serverlog";
@@ -57,6 +58,8 @@ export interface AdminRouteDeps {
   now?: () => Date;
   /** the push channel: contact updates on this server */
   changes?: Changes;
+  /** the dashboard's users: the test dialer shows whose phone its contacts are on (by name) */
+  users?: UserStore;
 }
 
 /** "כל הלקוחות": rows a page. "פעילות הבוט" / "הבאים בתור": that many rows, no pages. */
@@ -132,10 +135,35 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRoute
   const noTest = { ok: false, error: "no_test_dialer", message_he: "בדיקת החיוג לא זמינה: Supabase לא מחובר" };
   const myPhone = (req: { principal: { user: { phone: string } | null } | null }) => req.principal?.user?.phone ?? null;
   const needPhone = { ok: false, error: "not_a_user", message_he: "צריך להיכנס עם מספר טלפון וסיסמה: הבדיקה מחייגת רק למספר שלך" };
-  app.get("/api/admin/test-dialer", async (_req, reply) => {
+  app.get("/api/admin/test-dialer", async (req, reply) => {
     if (!deps.testDialer) return reply.code(409).send(noTest);
     try {
-      return { ok: true, status: deps.testDialer.status(), contacts: await deps.testDialer.contacts() };
+      const status = deps.testDialer.status();
+      const [contacts, last, users] = await Promise.all([
+        deps.testDialer.contacts(),
+        deps.testDialer.lastCall(),
+        deps.users?.dashboardUsers().catch(() => []) ?? [],
+      ]);
+      // a phone with the name of the dashboard user it belongs to (Guy, 28.11: the screen said "your number" with
+      // the number of whoever started the test last)
+      const who = (phone: string | null | undefined) => {
+        const n = phone ? toE164(phone) : null;
+        return n ? { phone: n, name: users.find((u) => toE164(u.phone) === n)?.name ?? null } : null;
+      };
+      return {
+        ok: true,
+        status,
+        contacts,
+        me: who(myPhone(req)), // whoever looks at the screen: "start" dials them
+        owner: who(contacts[0]?.phone), // the phone the 10 test contacts are on now (the last reset)
+        dialing: status.enabled ? who(status.allowed_number) : null, // running: the only number it dials
+        last_call: last && {
+          ...who(last.number),
+          call_id: last.call_id,
+          started_at: last.started_at,
+          contact: contacts.find((c) => c.gold_record_id === last.gold_record_id)?.full_name ?? last.gold_record_id,
+        },
+      };
     } catch (err) {
       return supabaseError(reply, err);
     }

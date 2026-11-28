@@ -322,6 +322,7 @@ export async function buildServer(config: AppConfig, opts: BuildOptions = {}): P
     knowledge: () => knowledge,
     now,
     changes,
+    users: opts.users,
   });
   await registerStudyDayRoutes(app, { studyDays: opts.studyDays && liveDays && { store: opts.studyDays, live: liveDays }, now });
   await registerGoldRoutes(app, {
