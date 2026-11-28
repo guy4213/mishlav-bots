@@ -101,7 +101,7 @@ export function saysLinkSent(text) {
   // Only the bot telling the customer it sends / sent it to them: "(אני) שולחת לך (עכשיו) (את ה)קישור", "שלחתי לך
   // קישור", "הקישור נשלח". An explanation ("התשלום נעשה בקישור מאובטח שאני שולחת") is no claim: matching it made the
   // bot send a link nobody agreed to, twice (26.11, 18:01 and 18:49) - a link is sent only on the customer's yes.
-  return /(שולחת|שלחתי) לך (עכשיו )?(את )?ה?קישור|הקישור נשלח/.test(t);
+  return /(שולחת|שלחתי) (לך )?(עכשיו )?(את )?ה?קישור|הקישור נשלח/.test(t);
 }
 
 /** The answer ends asking whether to send the link ("אפשר לשלוח לך את הקישור?"): it waits for a yes. */
@@ -131,7 +131,7 @@ export class CallAgent extends EventEmitter {
    * @param {{ live: import('./gemini-live.js').GeminiLive, tools: import('./mishlav.js').ToolsClient,
    *           openAfterSilenceMs?: number, genderReminder?: string | null,
    *           denoiser?: import('./denoise.js').Denoiser | null, linkSending?: () => Int16Array | null }} opts
-   * linkSending: the fixed "אני שולחת לך עכשיו את הקישור…" in the bot's voice (fixed-lines.js), null while not ready
+   * linkSending: the fixed "אני שולחת עכשיו את הקישור…" in the bot's voice (fixed-lines.js), null while not ready
    */
   constructor({ live, tools, openAfterSilenceMs = 4000, genderReminder = null, denoiser = null, linkSending = () => null }) {
     super();
@@ -486,7 +486,7 @@ export class CallAgent extends EventEmitter {
   }
 
   /**
-   * The link is being sent (send_purchase_link, ~3 s): the line plays the fixed "אני שולחת לך עכשיו את הקישור
+   * The link is being sent (send_purchase_link, ~3 s): the line plays the fixed "אני שולחת עכשיו את הקישור
    * בוואטסאפ, רק רגע." in the bot's voice, so the caller isn't left in silence and the model says nothing of its own
    * (it said the sentence twice and didn't send, 26.11). Not if the bot already said it is sending (then it was told
    * to call the tool after saying so).

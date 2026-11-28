@@ -307,7 +307,7 @@ describe("call agent", () => {
     agent.start(rtp);
     live.emit("toolCall", [{ id: "1", name: "send_purchase_link", args: { day_id: "x" } }]);
     await wait(10);
-    live.emit("audio", Buffer.alloc(4800, 1)); // "הקישור נשלח אליך בוואטסאפ. יום נעים, להתראות."
+    live.emit("audio", Buffer.alloc(4800, 1)); // "הקישור נשלח בוואטסאפ. יום נעים, להתראות."
     live.emit("turnComplete");
     while (rtp.nextFrame());
     await wait(100); // the goodbye is over
@@ -408,6 +408,7 @@ describe("call agent", () => {
     expect(saysLinkSent("רוצה שאשלח לך קישור?")).toBe(false);
     expect(saysLinkSent("הקישור נשלח אליך בוואטסאפ.")).toBe(true);
     expect(saysLinkSent("אני שולחת לך עכשיו את הקישור בוואטסאפ, רק רגע.")).toBe(true);
+    expect(saysLinkSent("אני שולחת עכשיו את הקישור בוואטסאפ, רק רגע.")).toBe(true); // the fixed sentence, without "לך"
     // explaining how paying works is no claim (it sent a link nobody agreed to, 26.11 18:49)
     expect(saysLinkSent("התשלום נעשה בקישור מאובטח שאני שולחת, לא ישירות דרכי. מתי נוח שנציג יחזור אליך?")).toBe(false);
     expect(saysLinkSent("בדיוק, התשלום נעשה בקישור מאובטח שאני שולחת בוואטסאפ.")).toBe(false);
@@ -432,7 +433,7 @@ describe("call agent", () => {
       const live = new FakeLive();
       let release = () => {};
       const sending = new Promise<void>((r) => (release = r)); // Texter takes its time
-      const tools = { callTool: async () => (await sending, { ok: true, status: "sent", closing: true, say_he: "הקישור נשלח אליך בוואטסאפ. יום נעים, להתראות." }) };
+      const tools = { callTool: async () => (await sending, { ok: true, status: "sent", closing: true, say_he: "הקישור נשלח בוואטסאפ. יום נעים, להתראות." }) };
       const agent = new CallAgent({ live, tools, openAfterSilenceMs: 60_000, linkSending: () => clip });
       agent.start(new FakeRtp());
       const lines: { who: string; text: string }[] = [];
@@ -441,7 +442,7 @@ describe("call agent", () => {
       await wait(10);
       expect(agent.queued).toBe(clip.length); // playing while the tool runs
       expect(live.toolResponses).toEqual([]);
-      expect(lines.filter((l) => l.who === "agent").map((l) => l.text)).toEqual(["אני שולחת לך עכשיו את הקישור בוואטסאפ, רק רגע."]);
+      expect(lines.filter((l) => l.who === "agent").map((l) => l.text)).toEqual(["אני שולחת עכשיו את הקישור בוואטסאפ, רק רגע."]);
       release();
       await wait(10);
       expect(live.toolResponses).toHaveLength(1); // then the result: the bot says "נשלח" after the sentence
@@ -537,7 +538,7 @@ describe("call agent", () => {
     });
 
     it("the transcript may spell it differently: still the sentence", () => {
-      expect(saidTheSentence("אני שולחת לך עכשיו את הקישור ב-WhatsApp, רק רגע.")).toBe(true);
+      expect(saidTheSentence("אני שולחת עכשיו את הקישור ב-WhatsApp, רק רגע.")).toBe(true);
       expect(saidTheSentence("אני שולחת לך עכשיו את הקישור בווטסאפ רק רגע")).toBe(true);
       expect(saidTheSentence("בסדר.")).toBe(false);
     });

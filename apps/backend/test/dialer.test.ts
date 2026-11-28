@@ -590,6 +590,19 @@ describe("the automatic-dialing test (TEST- contacts, the admin's phone only)", 
     expect(db.control.enabled).toBe(false);
   });
 
+  it("while it runs, a second start is refused (who runs it is shown); anyone may stop it (28.11)", async () => {
+    const db = new TestDb(contact("TEST-01", ADMIN));
+    const { t } = make(db);
+    await t.start(ADMIN, "יאיר");
+    expect(t.status().started_by).toEqual({ phone: "+972534271418", name: "יאיר" });
+    await expect(t.start("054-7777777", "גיא")).rejects.toThrow("הבדיקה כבר רצה אצל יאיר");
+    expect(t.status().allowed_number).toBe("+972534271418"); // not taken over
+    await t.stop(); // by anyone
+    expect(t.status().started_by).toBeNull();
+    await t.start("054-7777777", "גיא");
+    expect(t.status().allowed_number).toBe("+972547777777");
+  });
+
   it("the routes are ours: Mishlav's users (and 'view as Mishlav') can't reach them", () => {
     for (const [m, p] of [["GET", "/api/admin/test-dialer"], ["POST", "/api/admin/test-dialer/start"], ["POST", "/api/admin/test-dialer/reset"], ["POST", "/api/admin/test-dialer/stop"]] as const) {
       expect(mayCall("mishlav", m, p)).toBe(false);

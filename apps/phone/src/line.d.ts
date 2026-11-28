@@ -71,6 +71,8 @@ export interface CallEnded {
   usage?: AiUsage;
   /** the call's recording (a WAV file on this server's disk), when it was recorded */
   recording?: string;
+  /** seconds from the answer to the hangup (what the recording holds); none: nobody answered */
+  talk_sec?: number;
 }
 
 export class PhoneLine extends EventEmitter {

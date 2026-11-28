@@ -89,7 +89,7 @@ describe("send_purchase_link on WhatsApp", () => {
   it("waits for Texter and answers once: 'sent' with the goodbye (the bot said 'שולחת…' before calling)", async () => {
     const wa = new FakeWa();
     const r = await toolHandlers.send_purchase_link({ day_id: "2027-02-21-zoom" }, ctx(wa));
-    expect(r).toMatchObject({ ok: true, status: "sent", closing: true, say_he: "הקישור נשלח אליך בוואטסאפ. יום נעים, להתראות." });
+    expect(r).toMatchObject({ ok: true, status: "sent", closing: true, say_he: "הקישור נשלח בוואטסאפ. יום נעים, להתראות." });
     expect(wa.sent[0]![0]).toBe("+972534271418");
     expect(wa.sent[0]![1]).toMatchObject({ body: ["גיא", "דיני עבודה ומס הכנסה", expect.stringContaining("בזום")], buttonPayload: "2027-02-21-zoom" });
   });
@@ -107,7 +107,7 @@ describe("send_purchase_link on WhatsApp", () => {
     wa.fail = true;
     const failed: [string, string][] = [];
     const r = await toolHandlers.send_purchase_link({ day_id: "2027-02-21-zoom" }, ctx(wa, { onLinkFailed: (e, d) => failed.push([e, d]) }));
-    expect(r).toMatchObject({ ok: false, error: "whatsapp_failed", say_he: expect.stringContaining("נציג יחזור אליך") });
+    expect(r).toMatchObject({ ok: false, error: "whatsapp_failed", say_he: expect.stringContaining("נציג יחזור עם הקישור") });
     expect(failed).toEqual([["down", "דיני עבודה ומס הכנסה – 21–22.2.2027 · בזום"]]);
   });
 });

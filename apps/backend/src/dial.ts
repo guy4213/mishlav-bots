@@ -12,7 +12,7 @@ import { type CallInfo, type CallOrigin, type ContactEvents, type ContactRecord,
 import { readTranscript, transcriptForDb } from "./transcripts";
 
 /** when the line said the call ended, and its Gemini tokens */
-type Ended = { at: number; usage?: CallEnded["usage"]; recording?: string };
+type Ended = { at: number; usage?: CallEnded["usage"]; recording?: string; talkSec?: number };
 
 /** The line's 'ended' events, caught from now on (one can come right after dial() returns). */
 interface EndWatch {
@@ -22,7 +22,7 @@ interface EndWatch {
 
 function watchEnded(line: PhoneLine): EndWatch {
   const ended = new Map<string, Ended>();
-  const onEnded = (e: CallEnded) => ended.set(e.call_id, { at: Date.now(), usage: e.usage, recording: e.recording });
+  const onEnded = (e: CallEnded) => ended.set(e.call_id, { at: Date.now(), usage: e.usage, recording: e.recording, talkSec: e.talk_sec });
   line.on("ended", onEnded);
   return { ended, onEnded };
 }
@@ -153,17 +153,18 @@ function trackCall(
   { ended, onEnded }: EndWatch,
 ): Promise<void> {
   const { line, contacts: events } = deps;
-  const startedAt = Date.now();
   const { dialing, business_hours } = deps.settings;
   const limits = { noAnswerStreakMax: dialing.no_answer_streak_max, maxTotalCalls: dialing.max_total_calls };
   const goldRecordId = call.goldRecordId;
   return new Promise((resolve) => {
-    const finish = ({ at, usage, recording }: Ended) => {
+    const finish = ({ at, usage, recording, talkSec }: Ended) => {
       line.off("ended", onEnded);
       line.off("ended", waitEnd);
       // the line has written the whole transcript by now (it says 'ended' last); none when nobody answered
       const lines = deps.transcriptsDir ? transcriptForDb(readTranscript(deps.transcriptsDir, callId)) : [];
-      const durationSec = (at - startedAt) / 1000;
+      // the call's duration: from the answer to the hangup, as the recording; none answered: 0. It used to count from
+      // the dial to the end of saving the recording - 36 s for a 21 s call (28.11)
+      const durationSec = talkSec ?? 0;
       // a contact's call: the next call for each streak this call can make; SQL picks by the contact's new streak.
       // A test call: how long it was, and whether someone answered (they said something)
       const closed = goldRecordId
@@ -186,7 +187,7 @@ function trackCall(
       void closed.then(resolve);
     };
     const waitEnd = (e: CallEnded) => {
-      if (e.call_id === callId) finish({ at: Date.now(), usage: e.usage, recording: e.recording });
+      if (e.call_id === callId) finish({ at: Date.now(), usage: e.usage, recording: e.recording, talkSec: e.talk_sec });
     };
     if (goldRecordId) {
       void events.run(callId, "call started", (s) => s.callStarted(callId, goldRecordId, call.origin));

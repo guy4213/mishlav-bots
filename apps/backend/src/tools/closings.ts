@@ -9,11 +9,12 @@ import { addDays, dateKey, toLocalParts, type EndCallReason } from "@mishlav/sha
 // a period, not "!": with "!" the bot said "להתראות" rising, like a question (Guy, 24.11)
 export const GOODBYE = "יום נעים, להתראות.";
 
-// the link goes only by WhatsApp (Mishlav: never by SMS). While it is sent, the phone line itself plays "אני שולחת לך
+// the link goes only by WhatsApp (Mishlav: never by SMS). While it is sent, the phone line itself plays "אני שולחת
 // עכשיו את הקישור…" in the bot's voice (apps/phone/src/fixed-lines.js) - the model says nothing before the tool;
 // the tool answers once Texter confirmed it (SAY_LINK_SENT) or failed (SAY_LINK_FAILED)
-export const SAY_LINK_SENT = `הקישור נשלח אליך בוואטסאפ. ${GOODBYE}`;
-export const SAY_LINK_FAILED = `הייתה תקלה בשליחת הקישור, נציג יחזור אליך איתו בהקדם. ${GOODBYE}`;
+// no "אליך": written the same for a man and a woman, said differently - a fixed sentence can't know which (28.11)
+export const SAY_LINK_SENT = `הקישור נשלח בוואטסאפ. ${GOODBYE}`;
+export const SAY_LINK_FAILED = `הייתה תקלה בשליחת הקישור, נציג יחזור עם הקישור בהקדם. ${GOODBYE}`;
 export const SAY_HANDED_TO_REP = `העברתי את הבקשה, נציג יחזור בהקדם. ${GOODBYE}`;
 
 export const SAY_END_CALL: Record<Exclude<EndCallReason, "voicemail">, string> = {

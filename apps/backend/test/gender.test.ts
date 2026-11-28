@@ -49,9 +49,10 @@ describe("customer gender before the call", () => {
     const kb = loadKnowledge(join(findRepoRoot(__dirname), "config", "knowledge"), join(findRepoRoot(__dirname), "tests", "fixtures", "days"));
     const v = buildCallVariables(kb, { first_name: "רועי", gender: "male" }, FIXED_NOW);
     expect(v.customer_gender).toBe("male");
-    expect(v.customer_context.startsWith("הלקוח רועי – גבר.")).toBe(true);
-    expect(genderFactHe("אורנה", "female")).toBe("הלקוחה אורנה – אישה.");
-    expect(genderFactHe("שי", "unknown")).toBe("לא ידוע אם שי גבר או אישה.");
+    expect(v.customer_context.startsWith("הלקוח רועי – גבר (לְךָ, אֵלֶיךָ")).toBe(true);
+    // the words ending in ך with their vowels: said differently by gender, written the same (28.11)
+    expect(genderFactHe("אורנה", "female")).toBe('הלקוחה אורנה – אישה (לָךְ, אֵלַיִךְ, שֶׁלָּךְ, אוֹתָךְ – "אַח" בסוף).');
+    expect(genderFactHe("שי", "unknown")).toBe("לא ידוע אם שי גבר או אישה (לנסח בלי לך / אליך / שלך / אותך).");
   });
 
   it("GET /test/context: ?gender wins, otherwise unknown without a classifier", async () => {

@@ -77,7 +77,9 @@ class FakeStore implements ContactStore {
     this.log.push(["tool", callId, tool, params, (result as { status?: string }).status]);
     return null;
   }
+  durations: number[] = [];
   async callEnded(callId: string, sec: number, nextCallAt: Date[], limits: CallLimits) {
+    this.durations.push(sec);
     this.log.push(["ended", callId, nextCallAt, limits]);
     return null;
   }
@@ -211,6 +213,22 @@ describe("Supabase contacts: which record, when", () => {
     expect(store.log.map((l) => l[0])).toEqual(["started", "ended", "summary"]);
     expect(store.summaries).toEqual([[ID, "✓ רוצה מרץ בזום · ✓ נשלח קישור"]]);
     expect(asked[0]).toEqual(many); // only the bot's lines - never the rep's note
+  });
+
+  it("the call's duration is its talk time, from the answer - as the recording (28.11: 36 s for a 21 s call)", async () => {
+    const { store, line, post } = await setup();
+    await post("/test/phone/call", { contact_id: ID });
+    line.emit("ended", { call_id: "call-1", reason: "local", talk_sec: 21 });
+    await settle();
+    expect(store.durations).toEqual([21]);
+  });
+
+  it("nobody answered: 0 seconds (the ringing is no talk)", async () => {
+    const { store, line, post } = await setup();
+    await post("/test/phone/call", { contact_id: ID });
+    line.emit("ended", { call_id: "call-1", reason: "no answer (40s)" });
+    await settle();
+    expect(store.durations).toEqual([0]);
   });
 
   it("short notes: no summary", async () => {

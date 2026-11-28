@@ -18,9 +18,10 @@ import { usageLine } from './usage.js';
 // every tool answer so the bot doesn't drift mid-call (it switched between "לְךָ" and "לָךְ" with "רועי").
 const GENDER_HE = { male: 'גבר', female: 'אישה', unknown: 'מגדר לא ידוע' };
 const GENDER_REMINDER = {
-  male: 'הלקוח גבר – לפנות אליו בלשון זכר (אַתָּה, לְךָ, אֵלֶיךָ).',
-  female: 'הלקוחה אישה – לפנות אליה בלשון נקבה (אַתְּ, לָךְ, אֵלַיִךְ).',
-  unknown: null,
+  male: 'הלקוח גבר – לפנות אליו בלשון זכר: אַתָּה, לְךָ (לֶכָה), אֵלֶיךָ, שֶׁלְּךָ, אוֹתְךָ – "כָה" בסוף.',
+  female: 'הלקוחה אישה – לפנות אליה בלשון נקבה: אַתְּ, לָךְ (לָאח), אֵלַיִךְ, שֶׁלָּךְ, אוֹתָךְ – "אַח" בסוף.',
+  // unknown: no "לך / אליך" at all - either way it would be a guess
+  unknown: 'לא ידוע אם הלקוח גבר או אישה – לנסח בלי פנייה: בלי לך / אליך / שלך / אותך.',
 };
 import { RtpSession } from './rtp.js';
 import { buildSdp, pickCodec, SipUA } from './sip.js';
@@ -84,9 +85,10 @@ export class PhoneLine extends EventEmitter {
     this.call = null; // the running call: { id, direction, number, scenario, started_at, sip }
     this.recent = [];
     this.usage = new Map(); // call_id -> Gemini tokens, until the call's 'ended'
+    this.talkSec = new Map(); // call_id -> seconds from the answer to the hangup, until the call's 'ended'
     this.seq = 0;
     this.toolDefs = loadToolDefinitions(root);
-    // the fixed "אני שולחת לך עכשיו את הקישור…" in each voice, made once (fixed-lines.js)
+    // the fixed "אני שולחת עכשיו את הקישור…" in each voice, made once (fixed-lines.js)
     this.fixed = new FixedLines({ apiKey: env.apiKey, model: env.model, log: (text) => this.log(text, null) });
     mkdirSync(env.logDir, { recursive: true });
     this.logFile = join(env.logDir, 'phone.jsonl');
@@ -307,6 +309,8 @@ export class PhoneLine extends EventEmitter {
   _finish(callId, reason) {
     const usage = this.usage.get(callId);
     const recording = this.recordings.get(callId);
+    const talkSec = this.talkSec.get(callId);
+    this.talkSec.delete(callId);
     this.usage.delete(callId);
     this.recordings.delete(callId);
     if (this.call?.id === callId) this.call = null;
@@ -315,6 +319,7 @@ export class PhoneLine extends EventEmitter {
       reason,
       ...(usage?.messages && { usage: { model: this.env.model, input: usage.input, output: usage.output } }),
       ...(recording && { recording }),
+      ...(talkSec !== undefined && { talk_sec: talkSec }),
     });
   }
 
@@ -376,6 +381,7 @@ export class PhoneLine extends EventEmitter {
         agent.end();
         rtp.close();
         const secs = Math.round((Date.now() - startedAt) / 1000);
+        this.talkSec.set(callId, secs); // the call's duration: from the answer, as the recording (not the ringing)
         const who = reason === 'bye' ? 'the caller hung up' : reason === 'local' ? 'the bot hung up' : reason;
         this.log(`call ended (${who}) · ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')} · audio: sent ${rtp.sent}, received ${rtp.received} (lost ${rtp.lost}, late ${rtp.late})`, callId);
         const usage = agent.usage.snapshot();
