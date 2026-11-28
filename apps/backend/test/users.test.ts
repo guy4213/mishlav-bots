@@ -365,6 +365,15 @@ describe("the automatic-dialing test shows whose phone it is (28.11: Yair's rese
     expect(r.me).toEqual({ phone: "+972547777777", name: "גיא" }); // "start" would dial Guy, who is looking
     expect(r.dialing).toBeNull(); // off: it dials nobody now
     expect(r.last_call).toMatchObject({ phone: "+972521111111", name: "דנה לוי", contact: "דנה לוי", started_at: "2026-11-28T17:00:00.000Z" });
+    // start dials the phone the contacts are on - only an admin's: Dana is no admin, so it is refused
+    const start = () => app.inject({ method: "POST", url: "/api/admin/test-dialer/start", headers: { cookie }, payload: {} });
+    const refused = await start();
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().message_he).toContain("אינו של מנהל");
+    // on an admin's phone (Guy's): it dials Guy, and shows who started it
+    for (const c of testContacts) c.phone = "+972547777777";
+    const ok = (await start()).json();
+    expect(ok.status).toMatchObject({ enabled: true, allowed_number: "+972547777777", started_by: { name: "גיא" } });
     await app.close();
   });
 });

@@ -104,7 +104,7 @@ describe("send_purchase_link sends the WhatsApp to the number on the call", () =
     const { store, whatsapp, send, rawLog } = await setup();
     store.numbers.set("call-1", "053-4271418");
     const r = await send("call-1");
-    expect(r).toMatchObject({ ok: true, status: "sent", day_id: DAY, closing: true, say_he: "הקישור נשלח אליך בוואטסאפ. יום נעים, להתראות." });
+    expect(r).toMatchObject({ ok: true, status: "sent", day_id: DAY, closing: true, say_he: "הקישור נשלח בוואטסאפ. יום נעים, להתראות." });
     const [to, values] = (whatsapp as FakeWa).sent[0]!;
     expect(to).toBe("+972534271418");
     expect(values).toMatchObject({ body: ["שלום", "דיני עבודה ומס הכנסה", expect.stringContaining("21–22.2.2027")], buttonPayload: DAY });
@@ -147,7 +147,7 @@ describe("send_purchase_link sends the WhatsApp to the number on the call", () =
     const { store, send } = await setup(wa);
     store.numbers.set("call-1", "053-4271418");
     const r = await send("call-1");
-    expect(r).toMatchObject({ ok: false, error: "whatsapp_failed", say_he: "הייתה תקלה בשליחת הקישור, נציג יחזור אליך איתו בהקדם. יום נעים, להתראות." });
+    expect(r).toMatchObject({ ok: false, error: "whatsapp_failed", say_he: "הייתה תקלה בשליחת הקישור, נציג יחזור עם הקישור בהקדם. יום נעים, להתראות." });
     await settle();
     // the failed send (ignored by Gold) and the rep task, in either order
     expect(store.tools).toHaveLength(2);
@@ -159,7 +159,7 @@ describe("send_purchase_link sends the WhatsApp to the number on the call", () =
     store.numbers.set("call-1", "053-4271418");
     await send("call-1");
     const again = await send("call-1");
-    expect(again).toMatchObject({ ok: true, status: "already_sent", say_he: "הקישור נשלח אליך בוואטסאפ. יום נעים, להתראות." });
+    expect(again).toMatchObject({ ok: true, status: "already_sent", say_he: "הקישור נשלח בוואטסאפ. יום נעים, להתראות." });
     expect(again.message_he).toContain("לא לשאול שוב");
     await settle();
     expect((whatsapp as FakeWa).sent).toHaveLength(1);

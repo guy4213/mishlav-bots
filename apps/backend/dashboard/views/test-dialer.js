@@ -29,19 +29,23 @@ function whoLines(r) {
   const last = r.last_call;
   return `<div class="stack" style="gap:6px">
       ${row("לקוחות הדמה רשומים על:", person(r.owner))}
-      ${on ? row("מחייג עכשיו רק ל:", person(r.dialing)) : row("בלחיצה על הפעל יחייג ל:", `${person(r.me)} <span class="muted small">(מי שלוחץ)</span>`)}
+      ${on
+        ? `<div class="banner ok small"><div><b>הבדיקה רצה</b>${s.started_by ? ` – הופעלה על ידי <b>${esc(s.started_by.name ?? s.started_by.phone)}</b>` : ""}. כל אחד מכם יכול לעצור אותה.</div></div>${row("מחייג עכשיו רק ל:", person(r.dialing))}`
+        : row("בלחיצה על הפעל יחייג ל:", `${person(r.owner)} <span class="muted small">(על מי שלקוחות הדמה רשומים)</span>`)}
       ${row("שיחה אחרונה:", last ? `${person(last)} · ${esc(last.contact)} · ${esc(fmtDateTime(last.started_at))} (${esc(fmtRel(last.started_at))})` : "אין עדיין")}
-      ${!on && r.owner && r.me && !mine ? `<div class="banner warn small"><div>לקוחות הדמה רשומים על מספר אחר. כדי לבדוק על הטלפון שלך – קודם <b>אפס את לקוחות הדמה</b>.</div></div>` : ""}
+      ${!on && r.owner && r.me && !mine ? `<div class="small muted">כדי שהבדיקה תתקשר אליך – קודם <b>אפס את לקוחות הדמה</b>: הם יעברו למספר שלך.</div>` : ""}
     </div>`;
 }
 
 function statusCard(r) {
   const s = r.status;
   const on = s.enabled === true;
-  const stateChip = on ? chip(DIALER_STATE_HE[s.state] ?? s.state, s.state === "error" ? "danger" : "success", { dot: true }) : chip("כבוי", "muted", { dot: true });
+  // on, before its first pass (state still "stopped"): "פועלת" - it said "כבוי" while running (28.11)
+  const stateHe = s.state === "stopped" ? "פועלת" : (DIALER_STATE_HE[s.state] ?? s.state);
+  const stateChip = on ? chip(stateHe, s.state === "error" ? "danger" : "success", { dot: true }) : chip("כבוי", "muted", { dot: true });
   return `<div class="card-head"><h2>🧪 בדיקת חיוג אוטומטי</h2><span class="actions">${stateChip}</span></div>
     <div class="card-body stack">
-      <div class="banner info small"><div>החייגן של הבדיקה רואה רק את 10 לקוחות הדמה, ומחייג רק למספר של מי שלחץ "הפעל". לקוח אמיתי לא יכול לקבל שיחה מהבדיקה.</div></div>
+      <div class="banner info small"><div>החייגן של הבדיקה רואה רק את 10 לקוחות הדמה, ומחייג רק למספר שעליו הם רשומים – של מי שאיפס אותם אחרון, ורק אם הוא מנהל. לקוח אמיתי לא יכול לקבל שיחה מהבדיקה.</div></div>
       ${whoLines(r)}
       <div class="row">
         <button class="btn ${on ? "danger" : "success"}" id="tdToggle">${on ? "⏹ עצור בדיקה" : "▶ הפעל בדיקה"}</button>

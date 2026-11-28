@@ -56,7 +56,7 @@ describe("GET /test/context", () => {
     const { app } = await testServer();
     const plain = (await app.inject({ method: "GET", url: "/test/context", headers: AUTH })).json().variables;
     expect(plain).toMatchObject({ first_name: "דנה", interested_day_id: "לא ידוע" });
-    expect(plain.customer_context).toMatch(/^לא ידוע אם דנה גבר או אישה\. לא ידוע באיזה יום עיון/);
+    expect(plain.customer_context).toMatch(/^לא ידוע אם דנה גבר או אישה \(.*\)\. לא ידוע באיזה יום עיון/);
 
     const over = await app.inject({ method: "GET", url: "/test/context?scenario=S1&first_name=רון&day_id=2027-03-17-zoom", headers: AUTH });
     expect(over.json().variables).toMatchObject({ first_name: "רון", interested_day_id: "2027-03-17-zoom" });
@@ -71,7 +71,7 @@ describe("a follow-up call: the contact's notes reach the bot", () => {
     const kb = loadKnowledge(join(findRepoRoot(__dirname), "config", "knowledge"), join(findRepoRoot(__dirname), "tests", "fixtures", "days"));
     const v = buildCallVariables(kb, { first_name: "גיא", gender: "male", notes: "ביקש הנחה · מוכן לשלם 590" }, FIXED_NOW);
     // at the end, after the whole catalog and "לא ידוע באיזה יום", the bot asked "זום או מלון?" despite them (26.11)
-    expect(v.customer_context).toMatch(/^הלקוח גיא – גבר\. מה ידוע על הלקוח – ההערות בגולד .*: ביקש הנחה · מוכן לשלם 590 /);
+    expect(v.customer_context).toMatch(/^הלקוח גיא – גבר \(.*\)\. מה ידוע על הלקוח – ההערות בגולד .*: ביקש הנחה · מוכן לשלם 590 /);
     expect(v.customer_context).not.toContain("לא ידוע באיזה יום");
     expect(v.interested_day_id).toContain("ההערות");
     const none = buildCallVariables(kb, { first_name: "גיא" }, FIXED_NOW);

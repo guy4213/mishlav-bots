@@ -1,6 +1,6 @@
 // Fixed sentences played by our code, in the bot's own voice - not left to the model.
 //
-// "אני שולחת לך עכשיו את הקישור בוואטסאפ, רק רגע." is said while the WhatsApp link is sent (send_purchase_link waits
+// "אני שולחת עכשיו את הקישור בוואטסאפ, רק רגע." is said while the WhatsApp link is sent (send_purchase_link waits
 // ~3 s for Texter, and Gemini can't speak while a tool runs). When the model was asked to say it before calling the
 // tool, it said it twice and didn't call (26.11, 16:34) - the prompt said "say it", the tool said "say nothing".
 // Now the model only calls the tool, and the line plays this sentence the moment the call comes: always the same
@@ -11,7 +11,8 @@
 import { Downsampler, pcmView } from './audio.js';
 import { buildSetup, GeminiLive } from './gemini-live.js';
 
-export const SAY_LINK_SENDING = 'אני שולחת לך עכשיו את הקישור בוואטסאפ, רק רגע.';
+// no "לך": a man and a woman hear it the same (לְךָ / לָךְ is said differently, 28.11)
+export const SAY_LINK_SENDING = 'אני שולחת עכשיו את הקישור בוואטסאפ, רק רגע.';
 
 const READER = 'את קריינית. בכל הודעה יש משפט אחד בעברית: לומר אותו בקול, מילה במילה, בטון חם, רגוע ושירותי, ולעצור. לא להוסיף שום מילה ולא לענות על המשפט.';
 const MAKE_TIMEOUT_MS = 20000;

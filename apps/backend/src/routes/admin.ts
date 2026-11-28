@@ -134,6 +134,7 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRoute
   // ---- the automatic-dialing test (admins): the real Dialer on the 10 TEST- contacts, dialing only the admin's phone
   const noTest = { ok: false, error: "no_test_dialer", message_he: "בדיקת החיוג לא זמינה: Supabase לא מחובר" };
   const myPhone = (req: { principal: { user: { phone: string } | null } | null }) => req.principal?.user?.phone ?? null;
+  const myName = (req: { principal: { user: { name: string } | null } | null }) => req.principal?.user?.name ?? null;
   const needPhone = { ok: false, error: "not_a_user", message_he: "צריך להיכנס עם מספר טלפון וסיסמה: הבדיקה מחייגת רק למספר שלך" };
   app.get("/api/admin/test-dialer", async (req, reply) => {
     if (!deps.testDialer) return reply.code(409).send(noTest);
@@ -174,7 +175,20 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRoute
       const phone = myPhone(req);
       if (!phone) return reply.code(409).send(needPhone);
       try {
-        if (action === "start") return { ok: true, status: await deps.testDialer.start(phone) };
+        if (action === "start") {
+          // it dials the phone the test contacts are on (whoever reset them last), and only an admin's phone - so
+          // Yair resets and starts, and his phone rings, whoever presses start (Guy, 28.11)
+          const owner = toE164((await deps.testDialer.contacts())[0]?.phone ?? "");
+          if (!owner) return reply.code(409).send({ ok: false, error: "start", message_he: "אין לקוחות דמה – קודם ללחוץ \"אפס את לקוחות הדמה\"" });
+          const users = deps.users ? await deps.users.dashboardUsers() : null;
+          const isAdmin = users
+            ? users.some((u) => u.active && u.role === "admin" && toE164(u.phone) === owner)
+            : owner === toE164(phone); // no users table (the secret): only the one pressing
+          if (!isAdmin) {
+            return reply.code(409).send({ ok: false, error: "start", message_he: "לקוחות הדמה רשומים על מספר שאינו של מנהל – קודם לאפס אותם" });
+          }
+          return { ok: true, status: await deps.testDialer.start(owner, myName(req)) };
+        }
         return { ok: true, reset: await deps.testDialer.reset(phone) };
       } catch (err) {
         return reply.code(409).send({ ok: false, error: action, message_he: (err as Error).message });

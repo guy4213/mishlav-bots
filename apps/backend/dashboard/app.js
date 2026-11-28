@@ -97,8 +97,9 @@ function renderTop() {
     const tone = !on ? "" : d.state === "error" ? "bad" : d.state === "running" || d.state === "in_call" ? "ok" : "warn";
     const title = [d.reason && `סיבה: ${d.reason}`, d.changed_at && `שונה: ${fmtDateTime(d.changed_at)}`, d.last_error && `תקלה אחרונה: ${d.last_error.message}`].filter(Boolean).join("\n");
     // the switch is ours (admin); Mishlav's users see the state only
-    const btn = !isAdmin() ? "" : on ? `<button class="btn danger" id="dialerStop">⏹ עצור חיוג</button>` : `<button class="btn success" id="dialerStart">▶ הפעל חיוג</button>`;
-    dialer = `<span class="dialer-ctl"><span class="pill" title="${esc(title)}"><span class="ldot ${tone}"></span><span class="hide-sm">חיוג אוטומטי</span> <b>${on ? esc(DIALER_STATE_HE[d.state] ?? d.state) : "כבוי"}</b></span>${btn}</span>`;
+    // the REAL dialer (real customers): its own colour and name, never mistaken for the test's switch (28.11)
+    const btn = !isAdmin() ? "" : on ? `<button class="btn danger" id="dialerStop">⏹ עצור חיוג ללקוחות</button>` : `<button class="btn prod" id="dialerStart">▶ חיוג ללקוחות אמיתיים</button>`;
+    dialer = `<span class="dialer-ctl"><span class="pill" title="${esc(title)}"><span class="ldot ${tone}"></span>חיוג ללקוחות <b>${on ? esc(DIALER_STATE_HE[d.state] ?? d.state) : "כבוי"}</b></span>${btn}</span>`;
   }
   // each part only when it changed: a button replaced under the pointer would lose the click
   const parts = { envPill, linePill, callPill, dialer };
@@ -131,10 +132,10 @@ async function stopDialer() {
 async function startDialer() {
   const only = live.dialer?.only_numbers;
   const r = await confirmDialog({
-    title: "להפעיל את החיוג האוטומטי?",
-    text: `הבוט יתחיל להתקשר ללקוחות שבתור, אחד אחרי השני, בשעות הפעילות בלבד. ההפעלה נשמרת במסד ונשארת גם אחרי הפעלה מחדש, עד שעוצרים.${only ? "<br><b>מוגבל למספרים ב-DIALER_ONLY_NUMBERS.</b>" : ""}`,
+    title: "להפעיל חיוג ללקוחות אמיתיים?",
+    text: `<b>זה לא הבדיקה.</b> הבוט יתחיל להתקשר ללקוחות האמיתיים שבתור, אחד אחרי השני, בשעות הפעילות בלבד. ההפעלה נשמרת במסד ונשארת גם אחרי הפעלה מחדש, עד שעוצרים.${only ? "<br><b>מוגבל למספרים ב-DIALER_ONLY_NUMBERS.</b>" : ""}`,
     input: { label: "סיבה (רשות)", placeholder: "למשל: תחילת יום" },
-    okLabel: "▶ הפעל חיוג",
+    okLabel: "▶ הפעל חיוג ללקוחות",
   });
   if (!r.ok) return;
   try {

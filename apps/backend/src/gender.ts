@@ -82,7 +82,9 @@ export function geminiGenderClassifier(opts: {
 
 /** The fact for customer_context (the prompt says what to do with it). */
 export function genderFactHe(firstName: string, gender: Gender): string {
-  if (gender === "male") return `הלקוח ${firstName} – גבר.`;
-  if (gender === "female") return `הלקוחה ${firstName} – אישה.`;
-  return `לא ידוע אם ${firstName} גבר או אישה.`;
+  // the words ending in ך sound different by gender (לְךָ / לָךְ) and are written the same: spelled out here, with
+  // their vowels, so the bot says them right (Guy, 28.11: it still said "לָךְ" to a man at times)
+  if (gender === "male") return `הלקוח ${firstName} – גבר (לְךָ, אֵלֶיךָ, שֶׁלְּךָ, אוֹתְךָ – "כָה" בסוף).`;
+  if (gender === "female") return `הלקוחה ${firstName} – אישה (לָךְ, אֵלַיִךְ, שֶׁלָּךְ, אוֹתָךְ – "אַח" בסוף).`;
+  return `לא ידוע אם ${firstName} גבר או אישה (לנסח בלי לך / אליך / שלך / אותך).`;
 }

@@ -191,6 +191,9 @@ svg.i { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none;
 .btn.danger:hover:not(:disabled) { filter: brightness(0.93); background: var(--danger); }
 .btn.success { background: var(--success); border-color: var(--success); color: #fff; }
 .btn.success:hover:not(:disabled) { filter: brightness(0.93); background: var(--success); }
+/* the real dialer's switch (real customers): amber, unlike any other button */
+.btn.prod { background: var(--warning); border-color: var(--warning); color: #1f1300; font-weight: 600; }
+.btn.prod:hover:not(:disabled) { filter: brightness(0.93); background: var(--warning); }
 .btn.ghost { border-color: transparent; background: transparent; color: var(--text-2); }
 .btn.ghost:hover:not(:disabled) { background: var(--surface-3); color: var(--text); }
 .btn.sm { height: 30px; padding: 0 10px; font-size: 13px; }

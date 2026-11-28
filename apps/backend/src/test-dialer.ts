@@ -35,6 +35,8 @@ export interface TestDialerDeps {
 export interface TestDialerStatus extends DialerStatus {
   /** the only number it may dial (the admin who started it) */
   allowed_number: string | null;
+  /** who started it (while it runs): every admin sees it is running, and by whom */
+  started_by: { phone: string; name: string | null } | null;
 }
 
 export class TestDialer {
@@ -42,6 +44,7 @@ export class TestDialer {
   private readonly allowed = new Set<string>();
   private control: DialerControl = { enabled: false, changed_at: new Date(0).toISOString(), reason: "כבוי", daily_limit: null };
   private readonly dialer: Dialer;
+  private startedBy: { phone: string; name: string | null } | null = null;
 
   constructor(private readonly deps: TestDialerDeps) {
     const self = this;
@@ -85,10 +88,19 @@ export class TestDialer {
     return this.deps.store.resetTests(number);
   }
 
-  /** Starts the test: it dials only `phone` (the admin who pressed start). */
-  async start(phone: string): Promise<TestDialerStatus> {
+  /**
+   * Starts the test: it dials only `phone` (the admin phone the test contacts are on - routes/admin.ts checks it);
+   * `name`: who pressed start. Not while it runs: a second admin pressing start (an old screen) took it over in
+   * silence - now they are told who runs it; anyone may stop it.
+   */
+  async start(phone: string, name: string | null = null): Promise<TestDialerStatus> {
     const number = toE164(phone);
     if (!number) throw new Error("מספר הטלפון של המשתמש לא תקין");
+    if (this.control.enabled) {
+      const by = this.startedBy?.name ?? this.startedBy?.phone ?? "משתמש אחר";
+      throw new Error(`הבדיקה כבר רצה אצל ${by}. אפשר לעצור אותה ואז להפעיל מחדש.`);
+    }
+    this.startedBy = { phone: number, name };
     this.allowed.clear();
     this.allowed.add(number);
     await this.dialer.start("בדיקת חיוג אוטומטי");
@@ -101,7 +113,8 @@ export class TestDialer {
   }
 
   status(): TestDialerStatus {
-    return { ...this.dialer.status(), only_numbers: true, allowed_number: [...this.allowed][0] ?? null };
+    const s = this.dialer.status();
+    return { ...s, only_numbers: true, allowed_number: [...this.allowed][0] ?? null, started_by: s.enabled ? this.startedBy : null };
   }
 
   contacts() {
