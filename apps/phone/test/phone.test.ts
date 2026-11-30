@@ -877,6 +877,79 @@ describe("call agent", () => {
       agent.end();
     });
 
+    describe("echo of the bot in the room (speakerphone, 30.11)", () => {
+      /** Live that keeps how many voiced samples Gemini got (silence is sent as zeros). */
+      class EarLive extends FakeLive {
+        voiced = 0;
+        sendAudio = (b: Buffer) => {
+          for (let i = 0; i + 1 < b.length; i += 2) if (b.readInt16LE(i) !== 0) this.voiced++;
+        };
+      }
+      const at = (rms: number) => new Int16Array(160).fill(Math.round(rms * 32768));
+      /** The line for `ms`: the caller's frame in, the bot's frame out, every 20 ms. */
+      const line = async (rtp: FakeRtp, f: Int16Array, ms: number) => {
+        const end = performance.now() + ms;
+        while (performance.now() < end) {
+          rtp.nextFrame();
+          rtp.emit("audio", f);
+          await wait(20);
+        }
+      };
+      const second = () => Buffer.alloc(24000 * 1 * 2, 1); // 1 s of the bot
+
+      it("a voice that started with the bot's sentence (its echo) is not sent when it finishes", async () => {
+        const live = new EarLive();
+        const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 0 });
+        const rtp = new FakeRtp();
+        agent.start(rtp);
+        live.emit("audio", second());
+        live.emit("turnComplete");
+        // the echo of its first words, as loud as a voice but too short to cut in (30.11: it came back at 0.07)
+        await line(rtp, at(0), 300);
+        await line(rtp, at(0.05), 550);
+        await line(rtp, at(0), 1000);
+        expect(agent.queued).toBe(0);
+        expect(live.voiced).toBe(0); // Gemini never heard the bot's own voice as the caller's
+        agent.end();
+      });
+
+      it("a loud echo doesn't cut the bot once its level is known; the caller, louder than it, still does", async () => {
+        const live = new EarLive();
+        const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 0 });
+        const rtp = new FakeRtp();
+        agent.start(rtp);
+        const lines: string[] = [];
+        agent.on("line", (l: { text: string }) => lines.push(l.text));
+        await line(rtp, at(0.1), 800); // the caller answers, the bot silent: their level is 0.1 (cut-in: 0.05)
+        live.emit("audio", Buffer.alloc(24000 * 6 * 2, 1)); // 6 s of the bot
+        live.emit("turnComplete");
+        await line(rtp, at(0.03), 2500); // its echo all along: the echo's level becomes 0.03 (cut-in: 0.06)
+        expect(agent.echoLevel()).toBeCloseTo(0.03, 2);
+        await line(rtp, at(0.055), 900); // the echo louder for a moment: over the caller's 0.05, under 0.06
+        expect(agent.queued).toBeGreaterThan(0); // the bot goes on
+        await line(rtp, at(0.1), 700); // the caller themself
+        expect(agent.queued).toBe(0);
+        expect(lines.some((t) => /bot stopped/.test(t) && /echo 0\.03/.test(t))).toBe(true);
+        agent.end();
+      });
+
+      it("the caller answering over the bot's last words is sent, from just before they started", async () => {
+        const live = new EarLive();
+        const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 0 });
+        const rtp = new FakeRtp();
+        agent.start(rtp);
+        live.emit("audio", second());
+        live.emit("turnComplete");
+        await line(rtp, at(0), 800); // the bot talks, the line is quiet
+        await line(rtp, at(0.05), 500); // "כן, בטח" over its last 0.2 s, on after it
+        await line(rtp, at(0), 500);
+        const ms = live.voiced / 8;
+        expect(ms).toBeGreaterThan(350); // the answer reached Gemini
+        expect(ms).toBeLessThan(800);
+        agent.end();
+      });
+    });
+
     it("heardPart: the share of the text that was played, cut at a word", () => {
       expect(heardPart("אחת שתיים שלוש ארבע", 60, 100)).toBe("אחת שתיים…"); // a half-said word is left out
       expect(heardPart("אחת שתיים", 99, 100)).toBe("אחת שתיים");

@@ -34,6 +34,18 @@ describe("call recordings", () => {
     expect(m.length).toBeGreaterThan(150_000); // 16 kbps x 120 s = 240 KB: the whole call is there
   });
 
+  it("a call is kept as a stereo MP3: the caller left, the bot right (to tell echo from the caller, 30.11)", () => {
+    const rate = 8000;
+    const n = rate * 10;
+    const samples = new Int16Array(n * 2);
+    for (let i = 0; i < n; i++) samples[2 * i] = Math.round(8000 * Math.sin((2 * Math.PI * 300 * i) / rate)); // caller only
+    const m: Buffer = mp3({ samples, rate, channels: 2 });
+    expect(m[0]).toBe(0xff);
+    // the frame header's channel mode (bits 6-7 of the 4th byte): 3 = mono, anything else = two channels
+    expect(m[3]! >> 6).not.toBe(3);
+    expect(m.length).toBeGreaterThan(30_000); // 32 kbps x 10 s = 40 KB
+  });
+
   it("Storage: upload to the private bucket, link the call, then an hour-long signed link to play it", async () => {
     const sent: { url: string; method: string; body?: unknown; type?: string }[] = [];
     const fetchImpl = (async (url: string, init: RequestInit) => {

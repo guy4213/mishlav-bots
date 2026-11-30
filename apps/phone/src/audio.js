@@ -187,12 +187,28 @@ export function wav({ samples, rate, channels }) {
 /* ---------------- MP3 (call recordings) ---------------- */
 
 /** A mono recording as MP3 at 16 kbps: a 2-minute call is ~240 KB (the WAV is ~1.9 MB). Speech stays clear. */
-export function mp3({ samples, rate }, kbps = 16) {
-  const enc = new Mp3Encoder(1, rate, kbps);
+/** MP3 of 1 or 2 channels (interleaved, as recording() gives them); stereo gets twice the bit rate. */
+export function mp3({ samples, rate, channels = 1 }, kbps = 16 * channels) {
+  const enc = new Mp3Encoder(channels, rate, kbps);
   const parts = [];
-  for (let i = 0; i < samples.length; i += 1152) {
-    const out = enc.encodeBuffer(samples.subarray(i, i + 1152));
-    if (out.length) parts.push(Buffer.from(out));
+  const step = 1152;
+  if (channels === 2) {
+    const n = samples.length / 2;
+    const left = new Int16Array(n);
+    const right = new Int16Array(n);
+    for (let i = 0; i < n; i++) {
+      left[i] = samples[2 * i];
+      right[i] = samples[2 * i + 1];
+    }
+    for (let i = 0; i < n; i += step) {
+      const out = enc.encodeBuffer(left.subarray(i, i + step), right.subarray(i, i + step));
+      if (out.length) parts.push(Buffer.from(out));
+    }
+  } else {
+    for (let i = 0; i < samples.length; i += step) {
+      const out = enc.encodeBuffer(samples.subarray(i, i + step));
+      if (out.length) parts.push(Buffer.from(out));
+    }
   }
   const tail = enc.flush();
   if (tail.length) parts.push(Buffer.from(tail));

@@ -19,6 +19,13 @@ const BARGE_REL = 0.5;
 const BARGE_DEFAULT_RMS = 0.04;
 const CALLER_LEVEL_MIN_FRAMES = 25; // 0.5 s of the caller's speech before their level counts
 const CALLER_LEVEL_FRAMES = 150; // the last 3 s of it
+// The echo's level: the line's typical level while the bot is audible (the median of the last 10 s of it). Without
+// echo the callee is mostly silent while the bot talks, and it is ~0. In a room with echo (speakerphone, 30.11) the
+// bot's voice came back at 0.07 against the caller's 0.08 and cut the bot off again and again: to cut in, a voice must
+// be ECHO_MARGIN times louder than the echo.
+const ECHO_LEVEL_FRAMES = 500;
+const ECHO_LEVEL_MIN_FRAMES = 100; // 2 s of the bot talking before it counts
+const ECHO_MARGIN = 2;
 // Silence on a real phone line is very faint noise (samples of ±8, about -72 dB) and Gemini's end-of-speech
 // detection thinks the caller is still talking: on a real call it detected the end only after 14 s and the bot
 // never answered. Such a frame is sent as clean silence, and the end of speech is detected at once.
@@ -33,7 +40,17 @@ const HOLD_MS = 2000; // the last 2 s the caller said are kept, and sent when th
 const BARGE_MS = 600; // 600 ms of continuous speech cuts the bot off (a lone "מעולה" is ~0.5 s)
 const WORD_GAP_MS = 400; // a shorter pause is still the same sentence ("רגע... רגע" cuts in too)
 const ANSWER_MS = 1000; // speech in the last second before the bot finished is sent when it finishes
-const ECHO_TAIL_MS = 250; // keep holding a moment after the bot stops being audible
+// ...but only speech that STARTED near the bot's end. In a room with echo (speakerphone, 30.11) the bot's own voice
+// comes back on the line through its whole sentence: sent to Gemini when the bot finished, it was taken for the
+// caller's words and transcribed as another language ("No, para mí no", "C'est dégueulasse"). An answer starts
+// around the bot's last words; the echo started with its first.
+const ANSWER_START_MS = 500;
+// The held audio sent on a cut-in or as the answer starts this much before the caller's speech, not 2 s back: the
+// rest of those 2 s is the bot's echo.
+const PREROLL_MS = 200;
+// keep holding a moment after the bot stops being audible: the line's delay plus a room's reverb (250 ms let the
+// end of the echo through on 30.11)
+const ECHO_TAIL_MS = 450;
 const START_BUFFER = 3 * FRAME_SAMPLES; // 60 ms of audio before playback starts, against network jitter
 
 const CALLER_SPOKE_FRAMES = 5; // 100 ms of voice = the callee said something ("הלו")
@@ -162,6 +179,7 @@ export class CallAgent extends EventEmitter {
     // updates from the server for the bot (notify): sent when it isn't mid-answer (the WhatsApp link's result)
     this.pendingNotes = [];
     this.callerLevels = []; // the caller's speech levels while the bot is silent (callerLevel)
+    this.lineLevels = []; // the line's level while the bot is audible, every frame (echoLevel)
     this.preTalkAt = 0; // the callee's own voice before the opening made while ringing played
     this.toolAnsweredAt = 0;
     this.turnCompletedAt = 0;
@@ -608,6 +626,10 @@ export class CallAgent extends EventEmitter {
       this.callerLevels.push(level);
       if (this.callerLevels.length > CALLER_LEVEL_FRAMES) this.callerLevels.shift();
     }
+    if (this.queued > 0) {
+      this.lineLevels.push(voiced ? level : 0); // a voice (the echo is one), not cars or wind
+      if (this.lineLevels.length > ECHO_LEVEL_FRAMES) this.lineLevels.shift();
+    }
     if (voiced) {
       this.lastVoice = now;
       this.leadVoicedFrames++;
@@ -658,15 +680,17 @@ export class CallAgent extends EventEmitter {
         this.bargedIn = true;
         this.emit('line', { who: 'note', text: `caller talked ${this._segMs()}ms over the bot (${this._levels()}): bot stopped` });
         this._cutIn();
-        this._releaseHeld();
+        this._releaseHeld(this.seg.start);
         return;
       }
       this._toAgent(new Int16Array(samples.length));
       return;
     }
     if (this.holding) {
-      // The bot finished: what the caller said in the last second is probably the answer
-      if (this.seg && now - this.seg.last < ANSWER_MS) this._releaseHeld();
+      // The bot finished: what the caller started saying around its last words is probably the answer
+      const s = this.seg;
+      if (s && now - s.last < ANSWER_MS && s.start >= this.botEndedAt - ANSWER_START_MS) this._releaseHeld(s.start);
+      else if (s && now - s.last < ANSWER_MS) this.emit('line', { who: 'note', text: `voice over the bot from its start (${this._segMs()}ms, ${this._levels()}): echo / people around, not sent` });
       Object.assign(this, { holding: false, held: [], seg: null });
     }
     this._toAgent(frame);
@@ -719,26 +743,34 @@ export class CallAgent extends EventEmitter {
     return [...l].sort((a, b) => a - b)[Math.floor(l.length * 0.6)];
   }
 
+  /** The echo's level on the line (the median while the bot talks); 0 until 2 s of the bot. */
+  echoLevel() {
+    const l = this.lineLevels;
+    if (l.length < ECHO_LEVEL_MIN_FRAMES) return 0;
+    return [...l].sort((a, b) => a - b)[Math.floor(l.length / 2)];
+  }
+
   /** How loud speech over the bot must be to cut it off. */
   _bargeLevel() {
     const c = this.callerLevel();
-    return c ? Math.max(VOICE_RMS, c * BARGE_REL) : BARGE_DEFAULT_RMS;
+    return Math.max(c ? Math.max(VOICE_RMS, c * BARGE_REL) : BARGE_DEFAULT_RMS, this.echoLevel() * ECHO_MARGIN);
   }
 
   /** For the log: the segment's peak against the level needed, and the caller's own level. */
   _levels() {
     const c = this.callerLevel();
-    return `peak ${(this.seg?.peak ?? 0).toFixed(3)}, needs ${this._bargeLevel().toFixed(3)}, caller ${c ? c.toFixed(3) : '?'}`;
+    return `peak ${(this.seg?.peak ?? 0).toFixed(3)}, needs ${this._bargeLevel().toFixed(3)}, caller ${c ? c.toFixed(3) : '?'}, echo ${this.echoLevel().toFixed(3)}`;
   }
 
   _segMs() {
     return Math.round(this.seg.last - this.seg.start + 20);
   }
 
-  /** Sends what was held aside. */
-  _releaseHeld() {
-    const held = this.held;
+  /** Sends what was held aside: all of it, or from PREROLL_MS before `from` (the caller's speech started). */
+  _releaseHeld(from) {
+    let held = this.held;
     this.held = [];
+    if (from !== undefined) held = held.slice(-Math.ceil((performance.now() - from + PREROLL_MS) / 20));
     if (!held.length) return;
     this._flushToAgent();
     for (const frame of held) this.inFrames.push(frame);
