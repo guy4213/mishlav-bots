@@ -266,7 +266,7 @@ describe("call agent", () => {
     agent.on("hangup", (r: string) => reasons.push(r));
     const rtp = new FakeRtp();
     agent.start(rtp);
-    live.emit("toolCall", [{ id: "1", name: "send_purchase_link", args: { day_id: "x" } }]);
+    live.emit("toolCall", [{ id: "1", name: "send_purchase_link", args: { day_id: "x", registration: "private" } }]);
     await wait(10);
     live.emit("audio", Buffer.alloc(4800, 1)); // "הקישור נשלח עכשיו בוואטסאפ. יום נעים, להתראות."
     live.emit("turnComplete");
@@ -302,7 +302,7 @@ describe("call agent", () => {
     agent.on("hangup", (r: string) => reasons.push(r));
     const rtp = new FakeRtp();
     agent.start(rtp);
-    live.emit("toolCall", [{ id: "1", name: "send_purchase_link", args: { day_id: "x" } }]);
+    live.emit("toolCall", [{ id: "1", name: "send_purchase_link", args: { day_id: "x", registration: "private" } }]);
     await wait(10);
     live.emit("audio", Buffer.alloc(4800, 1));
     live.emit("turnComplete");
@@ -358,7 +358,7 @@ describe("call agent", () => {
     agent.on("hangup", (r: string) => reasons.push(r));
     const rtp = new FakeRtp();
     agent.start(rtp);
-    live.emit("toolCall", [{ id: "1", name: "send_purchase_link", args: { day_id: "x" } }]);
+    live.emit("toolCall", [{ id: "1", name: "send_purchase_link", args: { day_id: "x", registration: "private" } }]);
     await wait(10);
     live.emit("audio", Buffer.alloc(4800, 1)); // "הקישור נשלח בוואטסאפ. יום נעים, להתראות."
     live.emit("turnComplete");
@@ -425,7 +425,7 @@ describe("call agent", () => {
     const live = new FakeLive();
     const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true, status: "sending" }) }, openAfterSilenceMs: 60_000 });
     agent.start(new FakeRtp());
-    live.emit("toolCall", [{ id: "1", name: "send_purchase_link", args: { day_id: "d" } }]);
+    live.emit("toolCall", [{ id: "1", name: "send_purchase_link", args: { day_id: "d", registration: "private" } }]);
     await wait(10);
     live.emit("outputTranscript", "אני שולחת לך עכשיו את הקישור בוואטסאפ, רק רגע.");
     live.emit("audio", Buffer.alloc(4800, 1)); // the bot is saying it
@@ -468,7 +468,7 @@ describe("call agent", () => {
     const live = new FakeLive();
     const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true, status: "sending" }) }, openAfterSilenceMs: 60_000 });
     agent.start(new FakeRtp());
-    live.emit("toolCall", [{ id: "1", name: "send_purchase_link", args: { day_id: "d" } }]);
+    live.emit("toolCall", [{ id: "1", name: "send_purchase_link", args: { day_id: "d", registration: "private" } }]);
     await wait(10);
     live.emit("outputTranscript", "אני שולחת לך עכשיו את הקישור בוואטסאפ, רק רגע.");
     live.emit("audio", Buffer.alloc(4800, 1));
@@ -480,7 +480,7 @@ describe("call agent", () => {
 
   describe("the fixed 'sending' sentence (the bot said it twice and didn't send, 26.11 16:34)", () => {
     const clip = new Int16Array(8000 * 3).fill(2000); // 3 s in the bot's voice (fixed-lines.js)
-    const linkCall = [{ id: "1", name: "send_purchase_link", args: { day_id: "d" } }];
+    const linkCall = [{ id: "1", name: "send_purchase_link", args: { day_id: "d", registration: "private" } }];
 
     it("the tool is called: the line plays the sentence at once, while the link is sent, and writes it once", async () => {
       const live = new FakeLive();
@@ -903,13 +903,21 @@ describe("call agent", () => {
         };
       }
       const at = (rms: number) => new Int16Array(160).fill(Math.round(rms * 32768));
-      /** The line for `ms`: the caller's frame in, the bot's frame out, every 20 ms. */
+      /**
+       * The line for `ms`: the caller's frame in, the bot's frame out, one of each per 20 ms of the clock - as many as
+       * the time that passed, like a real line. On Windows a 20 ms timer fires every ~31 ms: one frame per timer made
+       * the bot's frames lag the clock (two tests below failed there since v1.41).
+       */
       const line = async (rtp: FakeRtp, f: Int16Array, ms: number) => {
-        const end = performance.now() + ms;
-        while (performance.now() < end) {
-          rtp.nextFrame();
-          rtp.emit("audio", f);
-          await wait(20);
+        const start = performance.now();
+        const frames = Math.round(ms / 20);
+        for (let sent = 0; sent < frames; ) {
+          const due = Math.min(frames, Math.floor((performance.now() - start) / 20) + 1);
+          for (; sent < due; sent++) {
+            rtp.nextFrame();
+            rtp.emit("audio", f);
+          }
+          await wait(5);
         }
       };
       const second = () => Buffer.alloc(24000 * 1 * 2, 1); // 1 s of the bot
@@ -963,6 +971,20 @@ describe("call agent", () => {
         const ms = live.voiced / 8;
         expect(ms).toBeGreaterThan(350); // the answer reached Gemini
         expect(ms).toBeLessThan(800);
+        agent.end();
+      });
+
+      it("a soft 'כן' as the bot ends (under the cut-in bar, louder than the echo) is sent too (30.11)", async () => {
+        const live = new EarLive();
+        const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 0 });
+        const rtp = new FakeRtp();
+        agent.start(rtp);
+        live.emit("audio", second());
+        live.emit("turnComplete");
+        await line(rtp, at(0), 900); // the bot talks, the line is quiet
+        await line(rtp, at(0.03), 300); // "כן", soft: under the 0.04 needed to cut in
+        await line(rtp, at(0), 600);
+        expect(live.voiced / 8).toBeGreaterThan(250); // it reached Gemini
         agent.end();
       });
     });

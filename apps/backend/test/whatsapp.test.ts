@@ -96,25 +96,40 @@ describe("send_purchase_link on WhatsApp", () => {
 
   it("waits for Texter and answers once: 'sent' with the goodbye (the bot said 'שולחת…' before calling)", async () => {
     const wa = new FakeWa();
-    const r = await toolHandlers.send_purchase_link({ day_id: "2027-02-21-zoom" }, ctx(wa));
+    const r = await toolHandlers.send_purchase_link({ day_id: "2027-02-21-zoom", registration: "private" }, ctx(wa));
     expect(r).toMatchObject({ ok: true, status: "sent", closing: true, say_he: "הקישור נשלח בוואטסאפ. יום נעים, להתראות." });
     expect(wa.sent[0]![0]).toBe("+972534271418");
     expect(wa.sent[0]![1]).toMatchObject({ body: ["גיא", "דיני עבודה ומס הכנסה", expect.stringContaining("בזום")], buttonPayload: "2027-02-21-zoom" });
   });
 
+  it("private or company first (Eden, 30.11): no answer -> nothing sent, ask; company -> the company form", async () => {
+    const wa = new FakeWa();
+    expect(await toolHandlers.send_purchase_link({ day_id: "2027-02-21-zoom" }, ctx(wa))).toMatchObject({
+      ok: false,
+      error: "ask_private_or_company",
+      message_he: expect.stringContaining("ההרשמה היא באופן פרטי או דרך החברה?"),
+    });
+    expect(await toolHandlers.send_purchase_link({ day_id: "2027-02-21-zoom", registration: "company" }, ctx(wa))).toMatchObject({
+      ok: false,
+      error: "company_registration",
+      message_he: expect.stringContaining("send_company_form"),
+    });
+    expect(wa.sent).toHaveLength(0);
+  });
+
   it("no number, or a link the button can't take: not sent, and the bot offers a rep", async () => {
     const wa = new FakeWa();
-    expect(await toolHandlers.send_purchase_link({ day_id: "2027-02-21-zoom" }, ctx(wa, { recipient: null }))).toMatchObject({ ok: false, error: "no_phone" });
+    expect(await toolHandlers.send_purchase_link({ day_id: "2027-02-21-zoom", registration: "private" }, ctx(wa, { recipient: null }))).toMatchObject({ ok: false, error: "no_phone" });
     const other = ctx(new FakeWa());
     other.settings.whatsapp.url_prefix = "https://other.example/";
-    expect(await toolHandlers.send_purchase_link({ day_id: "2027-02-21-zoom" }, other)).toMatchObject({ ok: false, error: "link_not_in_template" });
+    expect(await toolHandlers.send_purchase_link({ day_id: "2027-02-21-zoom", registration: "private" }, other)).toMatchObject({ ok: false, error: "link_not_in_template" });
   });
 
   it("a Texter failure: the bot says a rep will bring the link, and onLinkFailed opens the rep task", async () => {
     const wa = new FakeWa();
     wa.fail = true;
     const failed: [string, string][] = [];
-    const r = await toolHandlers.send_purchase_link({ day_id: "2027-02-21-zoom" }, ctx(wa, { onLinkFailed: (e, d) => failed.push([e, d]) }));
+    const r = await toolHandlers.send_purchase_link({ day_id: "2027-02-21-zoom", registration: "private" }, ctx(wa, { onLinkFailed: (e, d) => failed.push([e, d]) }));
     expect(r).toMatchObject({ ok: false, error: "whatsapp_failed", say_he: expect.stringContaining("נציג יחזור עם הקישור") });
     expect(failed).toEqual([["down", "דיני עבודה ומס הכנסה – 21–22.2.2027 · בזום"]]);
   });
@@ -172,6 +187,11 @@ describe("send_catalog and send_company_form", () => {
     const r = await toolHandlers.send_catalog({}, c);
     expect(r).toMatchObject({ ok: true, status: "sent", wait_s: 90, callback_if_undecided: { requested_time: "2026-11-30T12:00:00+02:00" } });
     expect(r.closing).toBeUndefined(); // the call goes on
+    // both options in one fixed sentence before any silence: look now (the bot waits), or a callback in two days
+    expect(r.say_he).toBe(
+      "הרשימה של כל ימי העיון נשלחה עכשיו בוואטסאפ. אפשר להסתכל עליה עכשיו ולומר לי איזה יום עיון מתאים – אני ממתינה על הקו. " +
+        "ואם צריך זמן לחשוב, אחזור ביום שני, 30 בנובמבר, בשתים עשרה בצהריים. מה מעדיפים?",
+    );
     expect(wa.sent[0]![1]).toEqual({ template: "mishlav_doc", body: ["גיא", doc.url] });
     expect(await toolHandlers.send_catalog({}, c)).toMatchObject({ ok: true, status: "already_sent" }); // not twice
     expect(wa.sent).toHaveLength(1);

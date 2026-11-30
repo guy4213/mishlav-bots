@@ -90,7 +90,7 @@ async function setup(whatsapp: WhatsAppSender = new FakeWa()) {
         method: "POST",
         url: "/tools/send_purchase_link",
         headers: { ...AUTH, ...(callId && { "x-call-id": callId }) },
-        payload: { day_id: DAY },
+        payload: { day_id: DAY, registration: "private" },
       })
     ).json();
   const rawLog = () => readFileSync(join(config.logDir, "tool-calls.jsonl"), "utf8");
@@ -184,7 +184,7 @@ describe("send_purchase_link sends the WhatsApp to the number on the call", () =
     const knowledge = loadKnowledge(config.knowledgeDir, config.offlineDaysDir);
     knowledge.days.set(DAY, { ...knowledge.days.get(DAY)!, purchase_url: undefined });
     const wa = new FakeWa();
-    const r = await toolHandlers.send_purchase_link({ day_id: DAY }, { knowledge, settings: config.settings, now: () => FIXED_NOW, whatsapp: wa, recipient: "+972501234567" });
+    const r = await toolHandlers.send_purchase_link({ day_id: DAY, registration: "private" }, { knowledge, settings: config.settings, now: () => FIXED_NOW, whatsapp: wa, recipient: "+972501234567" });
     expect(r).toMatchObject({ ok: false, error: "no_purchase_url" });
     expect(r.ok === false && r.message_he).toContain("נציג");
     expect(wa.sent).toEqual([]);

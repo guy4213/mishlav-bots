@@ -6,7 +6,23 @@
 export const GENDERS = ["male", "female", "unknown"] as const;
 export type Gender = (typeof GENDERS)[number];
 
-export type GenderClassifier = (firstName: string) => Promise<Gender>;
+/**
+ * The gender of a first name; `spoken(name)` after it: the name with its vowels (ניקוד) as said in Israel, from the
+ * same answer - the bot said names wrong ("אפי" as Affi, Guy 30.11). undefined: not known (no answer, or the vowelled
+ * name's letters were not the name's).
+ */
+export type GenderClassifier = ((firstName: string) => Promise<Gender>) & { spoken?: (firstName: string) => string | undefined };
+
+/** Hebrew vowel points and cantillation marks: a name's letters without them. */
+const NIKUD = /[֑-ׇ]/g;
+export const withoutNikud = (s: string) => s.replace(NIKUD, "");
+
+/** The vowelled name, only if it is the same name: the same letters once the vowels are taken out. */
+export function checkedSpoken(name: string, spoken: unknown): string | undefined {
+  if (typeof spoken !== "string") return undefined;
+  const s = spoken.trim();
+  return s && s !== name && withoutNikud(s) === name ? s : undefined;
+}
 
 // gemini-2.5-flash-lite: 404 "no longer available to new users" (Nov 2026). The 3.1 lite models with minimal thinking
 // answer in ~1 s, but under Google's load some requests hang or get 503: two models are asked at once and the first
@@ -25,17 +41,26 @@ export function geminiGenderClassifier(opts: {
 }): GenderClassifier {
   const onError = opts.onError ?? ((text: string) => console.warn(text));
   const cache = new Map<string, Gender>();
+  const spokenCache = new Map<string, string>();
   const doFetch = opts.fetchImpl ?? fetch;
   const models = opts.models ?? MODELS;
-  return async (firstName) => {
+  const classify: GenderClassifier = async (firstName) => {
     const name = firstName.trim();
     if (!name) return "unknown";
     const hit = cache.get(name);
     if (hit) return hit;
-    const askAll = () => Promise.any(models.map((m) => ask(m, name)));
+    // the first answer with the vowelled name (one model writes it without its vowel letters - רֹעִי for רועי - and
+    // that is refused); none has it: the first answer at all, for the gender
+    const askAll = () => {
+      const answers = models.map((m) => ask(m, name));
+      const vowelled = answers.map((p) => p.then((r) => (r.spoken ? r : Promise.reject(new Error("no vowelled name")))));
+      return Promise.any(vowelled).catch(() => Promise.any(answers));
+    };
     let gender: Gender = "unknown";
     try {
-      gender = await askAll().catch(askAll);
+      const r = await askAll().catch(askAll);
+      gender = r.gender;
+      if (r.spoken) spokenCache.set(name, r.spoken);
     } catch (err) {
       // every model failed twice (network / timeout / HTTP error / bad JSON): speak gender-neutral
       const first = err instanceof AggregateError ? (err.errors[0] as Error) : (err as Error);
@@ -44,8 +69,10 @@ export function geminiGenderClassifier(opts: {
     if (gender !== "unknown") cache.set(name, gender); // an error is not cached: the next call asks again
     return gender;
   };
+  classify.spoken = (firstName) => spokenCache.get(firstName.trim());
+  return classify;
 
-  async function ask(model: string, name: string): Promise<Gender> {
+  async function ask(model: string, name: string): Promise<{ gender: Gender; spoken?: string }> {
     const res = await doFetch(URL(model), {
       method: "POST",
       headers: { "content-type": "application/json", "x-goog-api-key": opts.apiKey },
@@ -57,7 +84,9 @@ export function geminiGenderClassifier(opts: {
               {
                 text:
                   `First name of an Israeli customer: "${name}". Is this a man's or a woman's name? ` +
-                  `Answer "unknown" if it is commonly used for both (e.g. שי, טל, נוי) or you are not sure.`,
+                  `Answer "unknown" if it is commonly used for both (e.g. שי, טל, נוי) or you are not sure. ` +
+                  `Also write the same name with full Hebrew vowel points (ניקוד) as it is usually pronounced in Israel ` +
+                  `(e.g. אפי -> אֶפִי, רועי -> רוֹעִי) - the same letters, only the points added.`,
               },
             ],
           },
@@ -66,7 +95,11 @@ export function geminiGenderClassifier(opts: {
           temperature: 0,
           thinkingConfig: { thinkingLevel: "minimal" },
           responseMimeType: "application/json",
-          responseSchema: { type: "OBJECT", properties: { gender: { type: "STRING", enum: [...GENDERS] } }, required: ["gender"] },
+          responseSchema: {
+            type: "OBJECT",
+            properties: { gender: { type: "STRING", enum: [...GENDERS] }, nikud: { type: "STRING" } },
+            required: ["gender"],
+          },
         },
       }),
       signal: AbortSignal.timeout(opts.timeoutMs ?? 4000), // before dialing: the customer doesn't wait on it
@@ -75,16 +108,19 @@ export function geminiGenderClassifier(opts: {
     const body = (await res.json()) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] };
     const parts = body.candidates?.[0]?.content?.parts ?? [];
     const text = parts.find((p) => p.text && !p.thought)?.text ?? "";
-    const g = (JSON.parse(text) as { gender?: string }).gender;
-    return GENDERS.includes(g as Gender) ? (g as Gender) : "unknown";
+    const answer = JSON.parse(text) as { gender?: string; nikud?: unknown };
+    const g = answer.gender;
+    return { gender: GENDERS.includes(g as Gender) ? (g as Gender) : "unknown", spoken: checkedSpoken(name, answer.nikud) };
   }
 }
 
 /** The fact for customer_context (the prompt says what to do with it). */
-export function genderFactHe(firstName: string, gender: Gender): string {
+export function genderFactHe(firstName: string, gender: Gender, spoken?: string): string {
+  // how the name is said, with its vowels (Guy, 30.11: names said wrong)
+  const name = spoken ? `${firstName} (נהגה: ${spoken})` : firstName;
   // the words ending in ך sound different by gender (לְךָ / לָךְ) and are written the same: spelled out here, with
   // their vowels, so the bot says them right (Guy, 28.11: it still said "לָךְ" to a man at times)
-  if (gender === "male") return `הלקוח ${firstName} – גבר (לְךָ, אֵלֶיךָ, שֶׁלְּךָ, אוֹתְךָ – "כָה" בסוף).`;
-  if (gender === "female") return `הלקוחה ${firstName} – אישה (לָךְ, אֵלַיִךְ, שֶׁלָּךְ, אוֹתָךְ – "אַח" בסוף).`;
-  return `לא ידוע אם ${firstName} גבר או אישה (לנסח בלי לך / אליך / שלך / אותך).`;
+  if (gender === "male") return `הלקוח ${name} – גבר (לְךָ, אֵלֶיךָ, שֶׁלְּךָ, אוֹתְךָ – "כָה" בסוף).`;
+  if (gender === "female") return `הלקוחה ${name} – אישה (לָךְ, אֵלַיִךְ, שֶׁלָּךְ, אוֹתָךְ – "אַח" בסוף).`;
+  return `לא ידוע אם ${name} גבר או אישה (לנסח בלי לך / אליך / שלך / אותך).`;
 }

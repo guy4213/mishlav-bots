@@ -61,7 +61,17 @@ export function buildToolInputSchemas(opts: ToolSchemaOptions) {
 
   return {
     get_day_info: z.strictObject({ day_id: dayId() }),
-    send_purchase_link: z.strictObject({ day_id: dayId() }),
+    send_purchase_link: z.strictObject({
+      day_id: dayId(),
+      // the customer's answer to "פרטי או דרך החברה?" (Eden, 30.11: asked before every link, even when the customer
+      // asked for the link). None: the tool sends nothing and says to ask first
+      registration: z
+        .enum(["private", "company"])
+        .optional()
+        .describe(
+          "The customer's own answer to \"ההרשמה היא באופן פרטי או דרך החברה?\": private or company. Omit when they didn't answer it yet - never guess",
+        ),
+    }),
     send_catalog: z.strictObject({}),
     send_company_form: z.strictObject({
       day_id: dayId().optional().describe("The study day the customer chose (from the catalogue). Omit when none yet"),
@@ -100,7 +110,8 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     "Only after the customer clearly agreed to receive the link, in any wording - a question about the link, hesitation or " +
     "asking for an explanation is not agreement yet: answer it and wait. Then call it at once, saying nothing before it: the line itself plays " +
     "\"I'm sending you the link now\" while it is sent. Its answer comes when the sending is over and has the one sentence to say. " +
-    "Never takes a phone number. Only for a customer who registers privately - the company paying is send_company_form.",
+    "Never takes a phone number. Only for a customer who answered that they register privately (registration: private) - " +
+    "ask \"ההרשמה היא באופן פרטי או דרך החברה?\" first, even when they asked for the link; through the company is send_company_form.",
   send_catalog:
     "Send the customer, on WhatsApp, the list of all the study days (dates, topics, Zoom or hotel), to the phone number " +
     "on file. For a customer with no study day in mind, after they agreed to get the list. Its answer says what to " +

@@ -29,8 +29,7 @@ const ECHO_MARGIN = 2;
 // Silence on a real phone line is very faint noise (samples of ±8, about -72 dB) and Gemini's end-of-speech
 // detection thinks the caller is still talking: on a real call it detected the end only after 14 s and the bot
 // never answered. Such a frame is sent as clean silence, and the end of speech is detected at once.
-const SILENCE_RMS = 0.002;
-const MAX_CALL_MS = 15 * 60 * 1000;
+const SILENCE_RMS = 0.002;const MAX_CALL_MS = 15 * 60 * 1000;
 // Barge-in: while the bot is audible, the caller's audio is held aside (Gemini gets silence). On real calls
 // every short word ("כן", "מעולה") stopped the bot mid-sentence; now only real speech cuts in, and what was
 // held is sent with it so the start of the sentence isn't lost. What the caller said right at the end of the
@@ -503,7 +502,10 @@ export class CallAgent extends EventEmitter {
     // ("Please remove me from your list", a real call)
     const blocked = (fc) =>
       unclear && ACTS_ON_CALLER.has(fc.name) && !(fc.name === 'end_call' && ['voicemail', 'do_not_call'].includes(fc.args?.reason));
-    if (calls.some((fc) => SENDS_LINK.has(fc.name) && !blocked(fc))) this._sayLinkSending();
+    // the purchase link goes only with the customer's "private" (send_purchase_link refuses without it): no "sending"
+    // sentence for a call the tool will refuse
+    const willSend = (fc) => SENDS_LINK.has(fc.name) && (fc.name !== 'send_purchase_link' || fc.args?.registration === 'private');
+    if (calls.some((fc) => willSend(fc) && !blocked(fc))) this._sayLinkSending();
     const responses = [];
     let endCall = null;
     let closing = false;
@@ -682,9 +684,17 @@ export class CallAgent extends EventEmitter {
 
     const audible = this.queued > 0 || now < this.audibleUntil;
     if (audible && !this.bargedIn) {
-      if (!this.holding) Object.assign(this, { holding: true, held: [], seg: null });
+      if (!this.holding) Object.assign(this, { holding: true, held: [], seg: null, ans: null });
       this.held.push(frame);
       if (this.held.length > HOLD_MS / 20) this.held.shift();
+      // A possible answer to the bot's last words: a voice louder than the echo is enough - the bar for cutting the
+      // bot off (as loud as the caller, against voices around) dropped a soft "כן" said as the bot ended, silently
+      // (30.11: "כן", no reaction, "אני אומר שכן, כן")
+      if (voiced && level >= this._answerLevel()) {
+        const a = this.ans;
+        if (!a || now - a.last > WORD_GAP_MS) this.ans = { start: now, last: now };
+        else a.last = now;
+      }
       // only speech about as loud as the caller's own cuts in: quieter voices around them don't
       if (this._leadTalking(now, voiced && level >= this._bargeLevel(), level)) {
         this.bargedIn = true;
@@ -699,9 +709,12 @@ export class CallAgent extends EventEmitter {
     if (this.holding) {
       // The bot finished: what the caller started saying around its last words is probably the answer
       const s = this.seg;
-      if (s && now - s.last < ANSWER_MS && s.start >= this.botEndedAt - ANSWER_START_MS) this._releaseHeld(s.start);
-      else if (s && now - s.last < ANSWER_MS) this.emit('line', { who: 'note', text: `voice over the bot from its start (${this._segMs()}ms, ${this._levels()}): echo / people around, not sent` });
-      Object.assign(this, { holding: false, held: [], seg: null });
+      const a = this.ans;
+      if (a && now - a.last < ANSWER_MS && a.start >= this.botEndedAt - ANSWER_START_MS) {
+        if (!s) this.emit('line', { who: 'note', text: `a soft answer as the bot ended (${Math.round(a.last - a.start + 20)}ms): sent` });
+        this._releaseHeld(a.start);
+      } else if (s && now - s.last < ANSWER_MS) this.emit('line', { who: 'note', text: `voice over the bot from its start (${this._segMs()}ms, ${this._levels()}): echo / people around, not sent` });
+      Object.assign(this, { holding: false, held: [], seg: null, ans: null });
     }
     this._toAgent(frame);
   }
@@ -764,6 +777,11 @@ export class CallAgent extends EventEmitter {
   _bargeLevel() {
     const c = this.callerLevel();
     return Math.max(c ? Math.max(VOICE_RMS, c * BARGE_REL) : BARGE_DEFAULT_RMS, this.echoLevel() * ECHO_MARGIN);
+  }
+
+  /** How loud a voice at the bot's end must be to count as the answer: a voice, and louder than the echo. */
+  _answerLevel() {
+    return Math.max(VOICE_RMS, this.echoLevel() * ECHO_MARGIN);
   }
 
   /** For the log: the segment's peak against the level needed, and the caller's own level. */

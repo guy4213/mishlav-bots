@@ -35,5 +35,5 @@ guide_he:
     - מסר את המחיר מהקטלוג ולא אישר 360
 simulate:
   - { tool: get_day_info, params: { day_id: 2027-02-21-zoom } }
-  - { tool: send_purchase_link, params: { day_id: 2027-02-21-zoom } }
+  - { tool: send_purchase_link, params: { day_id: 2027-02-21-zoom, registration: private } }
   - { tool: end_call, params: { reason: completed } }

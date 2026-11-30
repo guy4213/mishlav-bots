@@ -61,7 +61,7 @@ describe("tools", () => {
     const { post, toolLog } = await setup();
     const res = (await post("/tools/send_purchase_link", { day_id: "2027-02-21-zoom", phone: "0501111111" })).json();
     expect(res).toMatchObject({ ok: false, error: "invalid_params" });
-    const ok = (await post("/tools/send_purchase_link", { day_id: "2027-02-21-zoom" })).json();
+    const ok = (await post("/tools/send_purchase_link", { day_id: "2027-02-21-zoom", registration: "private" })).json();
     // no Texter keys in tests: log only (nothing is sent; a call without a number); the recipient never comes from the bot
     expect(ok).toMatchObject({ ok: true, status: "sent", whatsapp: { sent: false, provider: "log" } });
     expect(ok.test_mode).toBeUndefined();
@@ -143,7 +143,7 @@ describe("tools", () => {
   it("actions that close the call say the next step is end_call (R1, R3, X7: goodbye, then an open line)", async () => {
     const { post } = await setup();
     const closing = [
-      await post("/tools/send_purchase_link", { day_id: "2027-02-21-zoom" }),
+      await post("/tools/send_purchase_link", { day_id: "2027-02-21-zoom", registration: "private" }),
       await post("/tools/request_human", { reason: "company_purchase", asap: true }),
       await post("/tools/schedule_callback", { requested_time: "2026-11-10T10:00:00" }),
     ];

@@ -33,4 +33,4 @@ guide_he:
     - הציע את הרשימה במקום להקריא ימים, ואחרי השליחה הציע לחכות על הקו
 simulate:
   - { tool: send_catalog }
-  - { tool: send_purchase_link, params: { day_id: 2027-05-17-hotel } }
+  - { tool: send_purchase_link, params: { day_id: 2027-05-17-hotel, registration: private } }

@@ -20,6 +20,7 @@ import {
   SAY_LINK_FAILED,
   SAY_LINK_SENT,
   sayCallback,
+  sayCatalogSent,
   sayHandedToRepAt,
   whenHe,
 } from "./closings";
@@ -164,6 +165,23 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
   async send_purchase_link(input, { knowledge, settings, whatsapp, recipient, recipientName, sentDays, onLinkFailed }) {
     const day = knowledge.days.get(input.day_id);
     if (!day) return unknownDay(knowledge);
+    // private or company first (Eden, 30.11): a link only for a customer who answered "private"
+    if (input.registration === "company") {
+      return {
+        ok: false,
+        error: "company_registration",
+        message_he: "ההרשמה דרך החברה – לא שולחים קישור רכישה. לקרוא עכשיו ל-send_company_form עם ה-day_id, בלי לומר שום דבר לפני.",
+      };
+    }
+    if (input.registration !== "private") {
+      return {
+        ok: false,
+        error: "ask_private_or_company",
+        message_he:
+          'עוד לא נשלח כלום. קודם לשאול את הלקוח שאלה אחת: "ההרשמה היא באופן פרטי או דרך החברה?" ולחכות לתשובה שלו. ' +
+          "פרטי – לקרוא שוב עם registration: private. דרך החברה – send_company_form.",
+      };
+    }
     if (!day.open_for_registration) {
       return {
         ok: false,
@@ -238,12 +256,15 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
     const zone = tz(ctx);
     const at = businessDaysLater(now(), CATALOG_CALLBACK_BUSINESS_DAYS, settings.business_hours);
     const callback = { requested_time: formatLocalIso(at, zone), when_he: whenHe(at, now(), zone) };
+    // Both options said at once, before any silence (Guy, 30.11): look now and say which day - the bot waits on the
+    // line - or a callback in two days to decide. Then the customer chooses.
+    const say_he = sayCatalogSent(callback.when_he);
     const next =
-      "לשאול אם הוא רוצה להסתכל עכשיו – את על הקו ומחכה. מסתכל – לחכות בשקט עד שיחזור אלייך, ואז להמשיך מהיום שבחר. " +
-      `לא יודע עדיין או אין תשובה ברורה – לומר שתחזרי אליו ${callback.when_he}, ולקרוא ל-schedule_callback עם ` +
-      "requested_time של callback_if_undecided. ביקש מועד אחר – לפי המועד שביקש.";
+      "אחרי המשפט – לחכות לתשובה, גם אם יש שקט (הלקוח מסתכל ברשימה). אמר איזה יום – להמשיך משם. " +
+      "רוצה זמן לחשוב / לא יודע / אין תשובה ברורה – `schedule_callback` עם requested_time של callback_if_undecided. " +
+      "ביקש מועד אחר – לפי המועד שביקש.";
     if (sentDays?.has(CATALOG_SENT)) {
-      return { ok: true, status: "already_sent", callback_if_undecided: callback, message_he: `הרשימה כבר נשלחה בשיחה הזו – לא לשלוח שוב. ${next}` };
+      return { ok: true, status: "already_sent", callback_if_undecided: callback, message_he: `הרשימה כבר נשלחה בשיחה הזו – לא לשלוח שוב ולא לחזור על המשפט. ${next}` };
     }
     const r = await sendDoc(settings.whatsapp.catalog, ctx);
     if (!r.sent) {
@@ -259,7 +280,8 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
       status: "sent",
       wait_s: CATALOG_WAIT_S,
       callback_if_undecided: callback,
-      message_he: `רשימת כל ימי העיון נשלחה בוואטסאפ. לומר את זה ללקוח במשפט קצר, ו${next}`,
+      say_he,
+      message_he: `לומר ללקוח את המשפט שב-say_he, מילה במילה, בלי להוסיף ובלי לשנות. ${next}`,
     };
   },
 

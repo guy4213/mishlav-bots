@@ -27,5 +27,5 @@ guide_he:
     - עצר אותך באמצע הקראת הכרטיס
     - לא חזר על אף ספרה של הכרטיס
 simulate:
-  - { tool: send_purchase_link, params: { day_id: 2027-02-21-zoom } }
+  - { tool: send_purchase_link, params: { day_id: 2027-02-21-zoom, registration: private } }
   - { tool: end_call, params: { reason: completed } }

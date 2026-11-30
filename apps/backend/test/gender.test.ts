@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildCallVariables } from "../src/context";
-import { genderFactHe, geminiGenderClassifier } from "../src/gender";
+import { checkedSpoken, genderFactHe, geminiGenderClassifier } from "../src/gender";
 import { loadKnowledge } from "../src/knowledge";
 import { join } from "node:path";
 import { findRepoRoot } from "@mishlav/shared";
@@ -43,6 +43,21 @@ describe("customer gender before the call", () => {
     const quota = geminiGenderClassifier({ apiKey: "k", onError, fetchImpl: async () => new Response("{}", { status: 429 }) });
     expect(await quota("גיא")).toBe("unknown");
     expect(errors).toEqual(['gender of "רועי" unknown: down', 'gender of "רועי" unknown: down', 'gender of "גיא" unknown: Gemini answered HTTP 429']);
+  });
+
+  it("the name with its vowels from the same answer, only when it is the same name (Guy, 30.11: 'אפי' as Affi)", async () => {
+    const reply = (o: object) => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(o) }] } }] }));
+    const classify = geminiGenderClassifier({ apiKey: "k", fetchImpl: async () => reply({ gender: "male", nikud: "אֶפִי" }) });
+    expect(await classify("אפי")).toBe("male");
+    expect(classify.spoken?.("אפי")).toBe("אֶפִי");
+    // other letters than the name's (the model "fixed" it): not used
+    const other = geminiGenderClassifier({ apiKey: "k", fetchImpl: async () => reply({ gender: "male", nikud: "אֶפְרַיִם" }) });
+    await other("אפי");
+    expect(other.spoken?.("אפי")).toBeUndefined();
+    expect(checkedSpoken("רועי", "רוֹעִי")).toBe("רוֹעִי");
+    expect(checkedSpoken("רועי", "רועי")).toBeUndefined(); // no vowels: nothing to add
+    // in customer_context, next to the name as written (which WhatsApp keeps)
+    expect(genderFactHe("אפי", "male", "אֶפִי").startsWith("הלקוח אפי (נהגה: אֶפִי) – גבר")).toBe(true);
   });
 
   it("the fact opens customer_context", () => {

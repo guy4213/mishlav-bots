@@ -104,6 +104,8 @@ export async function registerTestRoutes(app: FastifyInstance, deps: TestRouteDe
         bot_name: deps.botName,
         gender,
         notes: str(q.notes) ?? str(ctx.notes), // a follow-up call: the contact's notes (dial.ts)
+        // how the name is said (its vowels), from the same answer as the gender (none when it wasn't asked)
+        spoken_name: firstName ? deps.classifyGender?.spoken?.(firstName) : undefined,
         // the list on WhatsApp is offered only once its Texter template and link are set (settings whatsapp.catalog)
         catalog_ready: deps.settings ? docTemplateValues(deps.settings.whatsapp.catalog, null) !== null : undefined,
       },

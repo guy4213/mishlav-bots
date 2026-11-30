@@ -69,6 +69,15 @@ export function whenHe(t: Date, now: Date, tz: string): string {
   return `ב${day}, ${time}`;
 }
 
+/**
+ * After the study-day list went on WhatsApp (send_catalog): both options at once, before the bot waits in silence
+ * (Guy, 30.11) - look now and say which day while the bot waits on the line, or a callback in two days. Not a goodbye:
+ * the call goes on. No "לך"/"אליך": the same words for a man and a woman.
+ */
+export const sayCatalogSent = (whenHe: string) =>
+  `הרשימה של כל ימי העיון נשלחה עכשיו בוואטסאפ. אפשר להסתכל עליה עכשיו ולומר לי איזה יום עיון מתאים – אני ממתינה על הקו. ` +
+  `ואם צריך זמן לחשוב, אחזור ${whenHe}. מה מעדיפים?`;
+
 export const sayCallback = (t: Date, now: Date, tz: string) => `בסדר גמור, נדבר ${whenHe(t, now, tz)}. ${GOODBYE}`;
 export const sayHandedToRepAt = (t: Date, now: Date, tz: string) =>
   `העברתי את הבקשה, נציג יחזור ${whenHe(t, now, tz)}. ${GOODBYE}`;

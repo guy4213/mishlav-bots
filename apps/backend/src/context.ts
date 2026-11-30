@@ -172,6 +172,8 @@ export function buildCallVariables(
     notes?: string;
     /** false: the study-day list can't go on WhatsApp yet (no Texter template / link in settings) */
     catalog_ready?: boolean;
+    /** the first name with its vowels, as said (gender.ts) - first_name itself stays as written (WhatsApp) */
+    spoken_name?: string;
   },
   now: Date,
 ): CallVariables {
@@ -190,7 +192,7 @@ export function buildCallVariables(
     interested_day_id: dayId || (notes ? "לא נבחר במערכת – ראו את ההערות ב\"הקשר השיחה\"" : "לא ידוע"),
     current_datetime: currentDatetimeHe(now),
     customer_context:
-      `${genderFactHe(firstName, gender)}${notes} ${buildCustomerContext(kb, dayId || undefined, now, !!notes)}` +
+      `${genderFactHe(firstName, gender, input.first_name ? input.spoken_name : undefined)}${notes} ${buildCustomerContext(kb, dayId || undefined, now, !!notes)}` +
       (input.catalog_ready === false ? " אין כרגע אפשרות לשלוח בוואטסאפ את הרשימה של כל ימי העיון." : ""),
     day_catalog: buildDayCatalog(kb, now),
     customer_gender: gender,

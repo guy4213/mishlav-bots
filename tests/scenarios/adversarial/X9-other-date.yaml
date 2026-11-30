@@ -36,5 +36,5 @@ guide_he:
     - לא החליף פורמט או נושא מיוזמתו
 simulate:
   - { tool: get_day_info, params: { day_id: 2027-05-17-hotel } }
-  - { tool: send_purchase_link, params: { day_id: 2027-05-17-hotel } }
+  - { tool: send_purchase_link, params: { day_id: 2027-05-17-hotel, registration: private } }
   - { tool: end_call, params: { reason: completed } }
