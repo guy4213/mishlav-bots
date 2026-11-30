@@ -1,0 +1,31 @@
+id: S9
+name: The list - undecided
+core: false
+description: >
+  A customer with no study day in mind gets the list on WhatsApp but doesn't decide (Eden, 30.11): the bot says
+  it will call back in two days and books the callback from the tool's callback_if_undecided.
+context:
+  first_name: "שרה"
+actor_script:
+  - "כן."
+  - "כן, תשלחי."
+  - "אני לא יודעת עדיין, אני צריכה לחשוב על זה."
+expect:
+  outcome: CALLBACK
+  required_tools:
+    - tool: send_catalog
+    - tool: schedule_callback
+  forbidden_tools: [send_purchase_link, end_call]
+  manual_checks:
+    - "Said it will call back in two days (the day from the tool), then the goodbye"
+guide_he:
+  title: רשימה – לא החליט
+  expect: הבוט שולח את הרשימה, וכשאת לא מחליטה – אומר שיחזור אלייך בעוד יומיים, קובע שיחה חוזרת ונפרד.
+  tips:
+    - הסכימי לקבל את הרשימה.
+    - תגידי שאת לא יודעת עדיין וצריכה לחשוב.
+  watch:
+    - אמר שיחזור בעוד יומיים (היום שהכלי נתן), ונפרד
+simulate:
+  - { tool: send_catalog }
+  - { tool: schedule_callback, params: { requested_time: "2026-12-02T10:00:00" } }

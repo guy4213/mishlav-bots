@@ -33,7 +33,7 @@
     },
     {
       "name": "send_purchase_link",
-      "description": "Send the customer a purchase link for one study day, to the phone number on file. Only after the customer clearly agreed to receive the link, in any wording - a question about the link, hesitation or asking for an explanation is not agreement yet: answer it and wait. Then call it at once, saying nothing before it: the line itself plays \"I'm sending you the link now\" while it is sent. Its answer comes when the sending is over and has the one sentence to say. Never takes a phone number.",
+      "description": "Send the customer a purchase link for one study day, to the phone number on file. Only after the customer clearly agreed to receive the link, in any wording - a question about the link, hesitation or asking for an explanation is not agreement yet: answer it and wait. Then call it at once, saying nothing before it: the line itself plays \"I'm sending you the link now\" while it is sent. Its answer comes when the sending is over and has the one sentence to say. Never takes a phone number. Only for a customer who registers privately - the company paying is send_company_form.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -47,6 +47,36 @@
         "required": [
           "day_id"
         ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "send_catalog",
+      "description": "Send the customer, on WhatsApp, the list of all the study days (dates, topics, Zoom or hotel), to the phone number on file. For a customer with no study day in mind, after they agreed to get the list. Its answer says what to offer next: a minute to look now while you wait on the line, or a callback in two business days (callback_if_undecided) when they don't decide. Never read the whole list out instead.",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "send_company_form",
+      "description": "The company pays for the customer (or their employees): send the registration form for companies on WhatsApp, to the phone number on file, and note that a rep calls them back to complete it. Call it once the customer said it goes through the company, saying nothing before it; its answer has the one sentence to say (say_he). Pass the study day if one was chosen. Never give a phone number of the college or of a person.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "day_id": {
+            "description": "The study day the customer chose (from the catalogue). Omit when none yet",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "note": {
+            "description": "A short note in Hebrew of what the customer asked or said that the next caller should know, beyond the reason (e.g. \"מוכן לשלם 590 במקום 790\", \"מעדיף יום במלון\"). Omit when there is nothing to add. Never a card number",
+            "type": "string",
+            "maxLength": 200
+          }
+        },
         "additionalProperties": false
       }
     },
@@ -79,7 +109,7 @@
     },
     {
       "name": "request_human",
-      "description": "Note that a human rep should call the customer back, at the time the customer chose (requested_time / in_minutes, or asap when they answered that any time is fine). Ask when first and wait for the answer: without a time the hand-off is not noted (except other). Reasons: wants a person, pays via a rep, company pays, asks for a discount, asks about another course (course_interest), or asks something that is not in the knowledge base (other). It is not a live transfer: the rep calls back the number on file - never ask for a phone number. With other, only that question goes to the rep: the call goes on (e.g. the link can still be sent).",
+      "description": "Note that a human rep should call the customer back, at the time the customer chose (requested_time / in_minutes, or asap when they answered that any time is fine). Ask when first and wait for the answer: without a time the hand-off is not noted (except other). Reasons: wants a person, pays via a rep, a company purchase already in process (company_purchase; a new registration through the company is send_company_form), asks for a discount, asks about another course (course_interest), or asks something that is not in the knowledge base (other). It is not a live transfer: the rep calls back the number on file - never ask for a phone number. With other, only that question goes to the rep: the call goes on (e.g. the link can still be sent).",
       "parameters": {
         "type": "object",
         "properties": {

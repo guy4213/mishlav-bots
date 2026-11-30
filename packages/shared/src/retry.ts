@@ -45,3 +45,16 @@ export function noAnswerRetryTimes(
     return at(next.d, next.open);
   });
 }
+
+/**
+ * The same time of day `businessDays` business days after `from` (holidays and weekends skipped), kept inside that
+ * day's hours and rounded up to 5 minutes. "I'll call you back in two days" (send_catalog: undecided customer).
+ */
+export function businessDaysLater(from: Date, businessDays: number, bh: BusinessHours): Date {
+  const tz = bh.timezone;
+  const p = toLocalParts(from, tz);
+  let day = nextBusinessDay(p, bh);
+  for (let i = 1; i < businessDays; i++) day = nextBusinessDay(day.d, bh);
+  const minute = Math.min(Math.max(p.hour * 60 + p.minute, day.open), day.close - 30);
+  return ceilToMinutes(fromLocal(day.d.year, day.d.month, day.d.day, Math.floor(minute / 60), minute % 60, tz), 5);
+}

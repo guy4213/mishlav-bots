@@ -302,6 +302,15 @@ async function main() {
   mkdirSync(runDir, { recursive: true });
   loadDotEnv(base.root);
   const config = loadAppConfig({ ...process.env, LOG_DIR: runDir, PORT: "0" });
+  // The study-day list and the company form before their Texter templates exist: the run checks the flow as it
+  // will be (nothing is sent anyway - log only)
+  const wa = config.settings.whatsapp;
+  // the run's study days are tests/fixtures/days (no Supabase), whose purchase links are placeholders: the real
+  // shop's button prefix refused every one (link_not_in_template), so no text run could send a link
+  wa.url_prefix = "https://example.com/mishlav/purchase/";
+  for (const doc of ["catalog", "company_form"] as const) {
+    if (!wa[doc].template) wa[doc] = { template: `text_run_${doc}`, url: `https://example.com/${doc}`, button_prefix: "" };
+  }
   const googleKey = process.env.GOOGLE_API_KEY;
   const app = await buildServer(config, {
     logger: false,

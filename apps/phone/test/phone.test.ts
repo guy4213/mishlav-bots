@@ -278,6 +278,23 @@ describe("call agent", () => {
     agent.end();
   });
 
+  it("the study-day list went out (wait_s): a quiet line is the customer looking at it - no silence check, no hang-up", async () => {
+    const live = new FakeLive();
+    const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true, status: "sent", wait_s: 90 }) }, openAfterSilenceMs: 0 });
+    const reasons: string[] = [];
+    agent.on("hangup", (r: string) => reasons.push(r));
+    agent.start(new FakeRtp());
+    const before = performance.now();
+    live.emit("toolCall", [{ id: "1", name: "send_catalog", args: {} }]);
+    await wait(20);
+    // the window: 90 s from the tool's answer (capped at 3 minutes whatever a tool says)
+    expect(agent.lookingUntil - before).toBeGreaterThan(89_000);
+    expect(agent.lookingUntil - before).toBeLessThan(91_000);
+    expect(live.toolResponses).toHaveLength(1);
+    expect(reasons).toEqual([]);
+    agent.end();
+  });
+
   it("a closing action: talk on the line after the goodbye doesn't hold it (a room with several people, 30.11)", async () => {
     const live = new FakeLive();
     const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true, closing: true }) }, openAfterSilenceMs: 0 });

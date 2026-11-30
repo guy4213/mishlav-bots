@@ -135,6 +135,19 @@ M1 ──► M2 ──► M3 ──┐
 - [ ] Adversarial scripts on the production stack
 - [ ] Mishlav sign-off on 4.7 defaults
 
+## Feedback round with Eden (30.11)
+- [x] Opening: "בימי העיון לחשבי שכר בפיקוח לשכת רואי החשבון" (was "בחשבונאות")
+- [x] Private or company after a day is chosen: company → `send_company_form` (the form on WhatsApp + a rep task, status "דרך החברה"); no phone number is ever given
+- [x] A customer with no day in mind: the list of all study days on WhatsApp (`send_catalog`); a minute to look on the line (the line allows `wait_s` of silence), or a callback in 2 business days when undecided
+- [x] Dashboard: "לידים חמים (נשלחו קישורים)", "הביעו עניין" (rep + company); a call summary in the call drawer (Gemini, after the call); add a lead by hand; export the contacts screen to Excel (with "לא להתקשר": the removal list)
+- [ ] Texter templates + links for the list (Canva) and the company form → `config/settings.yaml` whatsapp.catalog / company_form (until then: not offered / a rep brings the form)
+- [ ] Pilot: daily limit 80 in the dashboard
+- [ ] Caller id 03 / 052 instead of 055 (Zadarma)
+- [ ] Lecturer names said wrong ("אפי"): nikud in the "ימי עיון" tab, once we know how it is said; gender mistakes: examples from real calls
+- [ ] Ofer: what "categories by field / a separate customer list" means · Tzachi: what of ours shows in Gold, and where
+- [ ] Gold: leads added by hand have ids `MANUAL-…` - does Gold take them in its pull?
+- [ ] Later: "did you already do a study day this year?"; Mishlav editing details themselves
+
 ## Open with Mishlav (non-blocking)
 - [ ] Sample Gold Excel (columns, activity id, notes content)
 - [ ] How Gold pulls results

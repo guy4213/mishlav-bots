@@ -213,6 +213,9 @@ describe("provider evaluation and decision", () => {
 describe("end-to-end: simulate every scenario through the real server", () => {
   it("each scenario's ideal tool calls score PASS (or PENDING on manual checks)", async () => {
     const config = testConfig();
+    // the study-day list and the company form set up, as text-run.ts does before their Texter templates exist
+    const doc = { template: "sim", url: "https://example.com/doc", button_prefix: "" };
+    config.settings.whatsapp = { ...config.settings.whatsapp, catalog: doc, company_form: doc };
     let clock = new Date(FIXED_NOW);
     const app = await buildServer(config, { now: () => clock, logger: false, whatsapp: new LogOnlyWhatsApp(() => {}) });
     try {

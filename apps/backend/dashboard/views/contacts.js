@@ -1,7 +1,7 @@
 // לקוחות: three views - the bot's activity (the call in progress first), the dialer's next ones, and all contacts
 // (searched and paged by the server); they re-read when the server says a contact changed (live.js). A contact
 // opens with its Gold fields, the bot's state, its calls and its rep tasks, and a test-dial button.
-import { isAdmin, get, post } from "../api.js";
+import { authHeaders, isAdmin, get, post } from "../api.js";
 import {
   chip, CONTACT_STATUS_HE, confirmDialog, emptyState, errorState, esc, every, fmtDateTime, fmtRel, GENDER_HE, GOLD_FIELDS, icon,
   loadingState, notesHtml, openDrawer, originChip, outcomeChip, outcomeLabel, pager, PHONE_COL, phoneLink, REP_REASON_HE, statusChip,
@@ -69,6 +69,9 @@ export default {
         <label class="search" id="cSearchWrap">${icon("search")}<input type="search" id="cSearch" placeholder="חיפוש לפי שם, טלפון, קורס, עיר…"></label>
         <select id="cStatus"><option value="">כל המצבים</option>${Object.entries(CONTACT_STATUS_HE).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("")}</select>
         <span class="muted small" id="cCount"></span>
+        <span class="spacer"></span>
+        <button class="btn sm" id="cExport" title="כל הלקוחות שמתאימים לחיפוש ולמצב, בקובץ שנפתח באקסל">${icon("download")} ייצוא לאקסל</button>
+        <button class="btn primary sm" id="cAdd">${icon("plus")} הוספת לקוח</button>
       </div>
       <div class="card"><div id="cBody">${loadingState(8)}</div><div id="cPager"></div></div>`;
     const $ = (id) => root.querySelector(`#${id}`);
@@ -79,6 +82,7 @@ export default {
       const all = view === "all";
       $("cSearchWrap").hidden = !all;
       $("cStatus").hidden = !all;
+      $("cExport").hidden = !all;
       if (!all) pages.set(1, 1);
     };
     const load = async () => {
@@ -117,6 +121,21 @@ export default {
     let typing = null;
     $("cSearch").addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(() => { page = 1; load(); }, 300); });
     $("cStatus").addEventListener("change", () => { page = 1; load(); });
+    $("cExport").addEventListener("click", async (e) => {
+      const params = new URLSearchParams();
+      const q = $("cSearch").value.trim();
+      if (q) params.set("q", q);
+      if ($("cStatus").value) params.set("status", $("cStatus").value);
+      e.currentTarget.disabled = true;
+      try {
+        await download(`/api/admin/contacts-export?${params}`);
+      } catch (err) {
+        toast(err.message, "bad");
+      } finally {
+        $("cExport").disabled = false;
+      }
+    });
+    $("cAdd").addEventListener("click", () => openAddContact());
     body.addEventListener("click", (e) => {
       const tr = e.target.closest("tr[data-id]");
       if (tr) openContact(tr.dataset.id);
@@ -130,6 +149,67 @@ export default {
   },
   unmount() { stopPoll?.(); },
 };
+
+/** A file from the server (the Excel export), saved by the browser under the name the server gives. */
+async function download(path) {
+  const res = await fetch(path, { credentials: "same-origin", headers: authHeaders() });
+  if (!res.ok) {
+    const json = await res.json().catch(() => ({}));
+    throw new Error(json.message_he || `HTTP ${res.status}`);
+  }
+  const name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "contacts.csv";
+  const url = URL.createObjectURL(await res.blob());
+  const a = Object.assign(document.createElement("a"), { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  toast("הקובץ ירד – אפשר לפתוח אותו באקסל", "ok");
+}
+
+/**
+ * A lead added by hand (Eden, 30.11): one who called the college or wrote by email, not through Gold. The bot
+ * calls it like any lead; a phone already on a contact is refused, with a link to that contact.
+ */
+function openAddContact() {
+  const d = openDrawer({ title: "הוספת לקוח", sub: "לקוח שלא הגיע דרך גולד – התקשר למכללה או כתב במייל" });
+  d.body.innerHTML = `<form class="stack" id="acForm" novalidate>
+      <label class="field full">שם מלא <input id="acName" required maxlength="100" autocomplete="off"></label>
+      <label class="field full">טלפון <input id="acPhone" required inputmode="tel" class="ltr" maxlength="30" placeholder="050-1234567" autocomplete="off"></label>
+      <label class="field full">אימייל (לא חובה) <input id="acEmail" type="email" class="ltr" maxlength="120" autocomplete="off"></label>
+      <label class="field full">חברה (לא חובה) <input id="acCompany" maxlength="120" autocomplete="off"></label>
+      <label class="field full">הערות – במה התעניין, מה ביקש (לא חובה)
+        <textarea id="acNotes" rows="3" maxlength="500" placeholder="למשל: מתעניין ביום העיון בזום בפברואר, מעדיף שיחזרו אחרי 12"></textarea></label>
+      <div class="row"><button class="btn primary" id="acSave" type="submit">הוספה</button><span class="small" id="acNote"></span></div>
+      <p class="small muted" style="margin:0">הבוט יתקשר אליו כמו לכל ליד, ויקרא את ההערות לפני השיחה.</p>
+    </form>`;
+  const $ = (id) => d.body.querySelector(`#${id}`);
+  $("acName").focus();
+  $("acForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const lead = {
+      full_name: $("acName").value.trim(),
+      phone: $("acPhone").value.trim(),
+      ...($("acEmail").value.trim() && { email: $("acEmail").value.trim() }),
+      ...($("acCompany").value.trim() && { company: $("acCompany").value.trim() }),
+      ...($("acNotes").value.trim() && { notes: $("acNotes").value.trim() }),
+    };
+    if (lead.full_name.length < 2 || lead.phone.replace(/\D/g, "").length < 9) {
+      $("acNote").textContent = "צריך שם וטלפון";
+      return;
+    }
+    $("acSave").disabled = true;
+    $("acNote").textContent = "";
+    try {
+      const r = await post("/api/admin/contacts", lead);
+      toast("הלקוח נוסף", "ok");
+      openContact(r.gold_record_id);
+    } catch (err) {
+      $("acNote").innerHTML = esc(err.message);
+      $("acSave").disabled = false;
+    }
+  });
+}
 
 /** The contact drawer (also opened from the overview, calls and rep tasks). */
 export async function openContact(id) {

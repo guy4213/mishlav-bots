@@ -164,7 +164,15 @@ export function buildCustomerContext(kb: KnowledgeBase, interestedDayId: string 
 
 export function buildCallVariables(
   kb: KnowledgeBase,
-  input: { first_name?: string; interested_day_id?: string; bot_name?: string; gender?: Gender; notes?: string },
+  input: {
+    first_name?: string;
+    interested_day_id?: string;
+    bot_name?: string;
+    gender?: Gender;
+    notes?: string;
+    /** false: the study-day list can't go on WhatsApp yet (no Texter template / link in settings) */
+    catalog_ready?: boolean;
+  },
   now: Date,
 ): CallVariables {
   const dayId = input.interested_day_id && kb.days.has(input.interested_day_id) ? input.interested_day_id : "";
@@ -181,7 +189,9 @@ export function buildCallVariables(
     // display value, as the worker rendered it before; with notes, they say what the customer wants
     interested_day_id: dayId || (notes ? "לא נבחר במערכת – ראו את ההערות ב\"הקשר השיחה\"" : "לא ידוע"),
     current_datetime: currentDatetimeHe(now),
-    customer_context: `${genderFactHe(firstName, gender)}${notes} ${buildCustomerContext(kb, dayId || undefined, now, !!notes)}`,
+    customer_context:
+      `${genderFactHe(firstName, gender)}${notes} ${buildCustomerContext(kb, dayId || undefined, now, !!notes)}` +
+      (input.catalog_ready === false ? " אין כרגע אפשרות לשלוח בוואטסאפ את הרשימה של כל ימי העיון." : ""),
     day_catalog: buildDayCatalog(kb, now),
     customer_gender: gender,
   };

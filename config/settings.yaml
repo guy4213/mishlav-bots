@@ -65,6 +65,12 @@ whatsapp:
   template: bulk_utility_448     # Texter's id for the approved template ("mishlav_purchase_link", approved 26.11)
   language: he
   url_prefix: "https://mishlav-shop.sylla-lxp.com/product/"
+  # The list of all study days (Canva, send_catalog) and the company registration form (send_company_form, Eden
+  # 30.11). TODO(guy): the Texter templates and the links. Empty template or url: the bot says a rep will send it.
+  # Template body {{1}} = first name; the link goes in the URL button (button_prefix + the rest), or without
+  # button_prefix in the body's {{2}}.
+  catalog: { template: "", url: "", button_prefix: "" }
+  company_form: { template: "", url: "", button_prefix: "" }
 
 # Field/outcome mapping: how tool calls translate into outcomes (model proposes, backend decides).
 outcome_mapping:

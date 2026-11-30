@@ -2,8 +2,16 @@ import { join } from "node:path";
 import { findRepoRoot } from "@mishlav/shared";
 import { describe, expect, it } from "vitest";
 import { loadKnowledge } from "../src/knowledge";
-import { toolHandlers, type ToolContext } from "../src/tools/handlers";
-import { type LinkTemplateValues, linkTemplateValues, TexterWhatsApp, type WhatsAppSender, whatsappSenderFromEnv } from "../src/whatsapp";
+import { contactEvent } from "../src/routes/tools";
+import { CATALOG_SENT, toolHandlers, type ToolContext } from "../src/tools/handlers";
+import {
+  docTemplateValues,
+  type LinkTemplateValues,
+  linkTemplateValues,
+  TexterWhatsApp,
+  type WhatsAppSender,
+  whatsappSenderFromEnv,
+} from "../src/whatsapp";
 import { testConfig } from "./helpers";
 
 const root = findRepoRoot(__dirname);
@@ -82,7 +90,7 @@ describe("send_purchase_link on WhatsApp", () => {
   }
   const ctx = (wa: FakeWa, extra: Partial<ToolContext> = {}): ToolContext => {
     const settings = testConfig().settings;
-    settings.whatsapp = { template: "mishlav_purchase_link", language: "he", url_prefix: PREFIX };
+    settings.whatsapp = { ...settings.whatsapp, template: "mishlav_purchase_link", language: "he", url_prefix: PREFIX };
     return { knowledge: kb, settings, now: () => new Date("2026-11-26T10:00:00Z"), whatsapp: wa, recipient: "+972534271418", recipientName: "גיא", ...extra };
   };
 
@@ -109,5 +117,100 @@ describe("send_purchase_link on WhatsApp", () => {
     const r = await toolHandlers.send_purchase_link({ day_id: "2027-02-21-zoom" }, ctx(wa, { onLinkFailed: (e, d) => failed.push([e, d]) }));
     expect(r).toMatchObject({ ok: false, error: "whatsapp_failed", say_he: expect.stringContaining("נציג יחזור עם הקישור") });
     expect(failed).toEqual([["down", "דיני עבודה ומס הכנסה – 21–22.2.2027 · בזום"]]);
+  });
+});
+
+describe("a fixed document's template (the study-day list, the company form)", () => {
+  const CANVA = "https://www.canva.com/design/abc/view";
+  it("not set up: null; the link in the button (its prefix) or in the body's {{2}}", () => {
+    expect(docTemplateValues({ template: "", url: CANVA, button_prefix: "" }, "גיא")).toBeNull();
+    expect(docTemplateValues({ template: "t1", url: "", button_prefix: "" }, "גיא")).toBeNull();
+    expect(docTemplateValues({ template: "t1", url: CANVA, button_prefix: "" }, null)).toEqual({ template: "t1", body: ["שלום", CANVA] });
+    expect(docTemplateValues({ template: "t1", url: CANVA, button_prefix: "https://www.canva.com/design/" }, "גיא")).toEqual({
+      template: "t1",
+      body: ["גיא"],
+      buttonPayload: "abc/view",
+    });
+    expect(docTemplateValues({ template: "t1", url: CANVA, button_prefix: "https://other.example/" }, "גיא")).toBeNull();
+  });
+
+  it("Texter: another template, and no buttons when there is no button payload", async () => {
+    const sent: RequestInit[] = [];
+    const fetchImpl = (async (_url: string, init: RequestInit) => {
+      sent.push(init);
+      return new Response(JSON.stringify({ success: true }));
+    }) as unknown as typeof fetch;
+    const t = new TexterWhatsApp({ project: "p", token: "t", template: "mishlav_purchase_link", language: "he", fetchImpl, log: () => {} });
+    await t.sendLink("+972501234567", { template: "mishlav_catalog", body: ["גיא", CANVA] });
+    expect(JSON.parse(sent[0]!.body as string)).toEqual({ templateName: "mishlav_catalog", to: "+972501234567", language: "he", body: ["גיא", CANVA] });
+  });
+});
+
+describe("send_catalog and send_company_form", () => {
+  class FakeWa implements WhatsAppSender {
+    readonly provider = "fake-wa";
+    readonly live = true;
+    sent: [string, LinkTemplateValues][] = [];
+    fail = false;
+    async sendLink(to: string, v: LinkTemplateValues) {
+      this.sent.push([to, v]);
+      return this.fail ? { ok: false as const, provider: this.provider, error: "down" } : { ok: true as const, provider: this.provider, sent: true };
+    }
+  }
+  const doc = { template: "mishlav_doc", url: "https://www.canva.com/design/abc/view", button_prefix: "" };
+  // Thursday 26.11.2026, 12:00 in Israel: two business days later is Monday 30.11 (Friday, Saturday skipped)
+  const NOW = new Date("2026-11-26T10:00:00Z");
+  const ctx = (wa: FakeWa, setUp = true, extra: Partial<ToolContext> = {}): ToolContext => {
+    const settings = testConfig().settings;
+    if (setUp) settings.whatsapp = { ...settings.whatsapp, catalog: doc, company_form: { ...doc, template: "mishlav_company" } };
+    return { knowledge: kb, settings, now: () => NOW, whatsapp: wa, recipient: "+972534271418", recipientName: "גיא", sentDays: new Set(), ...extra };
+  };
+
+  it("the list: sent, the line lets the customer look (wait_s), a callback two business days later if undecided", async () => {
+    const wa = new FakeWa();
+    const c = ctx(wa);
+    const r = await toolHandlers.send_catalog({}, c);
+    expect(r).toMatchObject({ ok: true, status: "sent", wait_s: 90, callback_if_undecided: { requested_time: "2026-11-30T12:00:00+02:00" } });
+    expect(r.closing).toBeUndefined(); // the call goes on
+    expect(wa.sent[0]![1]).toEqual({ template: "mishlav_doc", body: ["גיא", doc.url] });
+    expect(await toolHandlers.send_catalog({}, c)).toMatchObject({ ok: true, status: "already_sent" }); // not twice
+    expect(wa.sent).toHaveLength(1);
+  });
+
+  it("the list not set up, or Texter down: not 'sent' - the bot goes on with Zoom or hotel", async () => {
+    expect(await toolHandlers.send_catalog({}, ctx(new FakeWa(), false))).toMatchObject({ ok: false, error: "not_configured" });
+    const wa = new FakeWa();
+    wa.fail = true;
+    expect(await toolHandlers.send_catalog({}, ctx(wa))).toMatchObject({ ok: false, error: "down", message_he: expect.stringContaining("זום") });
+  });
+
+  it("the company form: sent + handed to a rep, with the day; not set up: still handed to a rep, who brings the form", async () => {
+    const wa = new FakeWa();
+    const r = await toolHandlers.send_company_form({ day_id: "2027-02-21-zoom" }, ctx(wa));
+    expect(r).toMatchObject({ ok: true, status: "handed_to_rep", form_sent: true, closing: true, day_he: expect.stringContaining("21–22.2.2027") });
+    expect(r.say_he).toBe("טופס הרישום לחברות נשלח בוואטסאפ, ונציג יחזור בהקדם להשלמת ההרשמה. יום נעים, להתראות.");
+    expect(wa.sent[0]![1]).toMatchObject({ template: "mishlav_company" });
+    const notSetUp = await toolHandlers.send_company_form({}, ctx(new FakeWa(), false));
+    expect(notSetUp).toMatchObject({ ok: true, status: "handed_to_rep", form_sent: false, say_he: expect.stringContaining("נציג יחזור בהקדם עם טופס") });
+  });
+});
+
+describe("what the new tools write on the contact", () => {
+  const ok = { ok: true as const };
+  it("the company form is a rep task (company_purchase) saying whether it went; the list writes nothing", () => {
+    expect(contactEvent("send_company_form", { day_id: "d1" }, { ...ok, form_sent: true }, undefined)).toEqual({
+      tool: "request_human",
+      params: { reason: "company_purchase", day_id: "d1", note: "נשלח טופס רישום לחברות בוואטסאפ" },
+    });
+    expect(contactEvent("send_company_form", { note: "5 עובדים" }, { ...ok, form_sent: false }, undefined)!.params).toMatchObject({
+      note: "לשלוח ללקוח טופס רישום לחברות (לא נשלח בוואטסאפ) · 5 עובדים",
+    });
+    expect(contactEvent("send_catalog", {}, ok, undefined)).toBeNull();
+  });
+
+  it("a callback after the list says the list went", () => {
+    const sent = new Set([CATALOG_SENT]);
+    expect(contactEvent("schedule_callback", { requested_time: "x" }, ok, sent)!.params).toEqual({ requested_time: "x", note: "נשלחה רשימת ימי העיון בוואטסאפ" });
+    expect(contactEvent("schedule_callback", { requested_time: "x" }, ok, new Set())!.params).toEqual({ requested_time: "x" });
   });
 });

@@ -25,11 +25,13 @@ class FakeClient:
         return self.response
 
 
-def test_all_five_tools_are_accepted_by_gemini():
+def test_all_seven_tools_are_accepted_by_gemini():
     tools = build_tools(load_tool_definitions(ROOT), FakeClient({"ok": True}))
     gemini_tools, _ = create_tools_config(llm.ToolContext(tools), tool_behavior=types.Behavior.BLOCKING)
     decls = {d.name: d for d in gemini_tools[0].function_declarations}
-    assert sorted(decls) == sorted(["get_day_info", "send_purchase_link", "schedule_callback", "request_human", "end_call"])
+    assert sorted(decls) == sorted(
+        ["get_day_info", "send_purchase_link", "send_catalog", "send_company_form", "schedule_callback", "request_human", "end_call"]
+    )
     # day_id is a plain string: the days change in the dashboard, the prompt's catalogue lists them
     assert "day_id" in str(decls["get_day_info"])
 

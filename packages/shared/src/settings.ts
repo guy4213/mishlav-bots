@@ -15,6 +15,19 @@ const NoAnswerRetry = z.union([
   z.strictObject({ business_days: z.number().int().positive() }),
 ]);
 
+/**
+ * A WhatsApp message with one fixed link (the study-day list, the company form). Empty template = not set up in
+ * Texter yet: the tool says a rep will send it. The template's body is {{1}} the first name; the link goes in its
+ * URL button (button_prefix + the rest of the link) or, without button_prefix, in the body's {{2}}.
+ */
+const whatsappDoc = z
+  .object({
+    template: z.union([z.literal(""), z.string().regex(/^[a-zA-Z0-9_-]+$/)]).default(""),
+    url: z.union([z.literal(""), z.url({ protocol: /^https$/ })]).default(""),
+    button_prefix: z.union([z.literal(""), z.url({ protocol: /^https$/ })]).default(""),
+  })
+  .default({ template: "", url: "", button_prefix: "" });
+
 export const Settings = z.object({
   business_hours: z.object({
     timezone: z.string().default("Asia/Jerusalem"),
@@ -59,6 +72,9 @@ export const Settings = z.object({
     template: z.string().regex(/^[a-zA-Z0-9_-]+$/),
     language: z.string().default("he"),
     url_prefix: z.url({ protocol: /^https$/ }),
+    /** The list of all study days (send_catalog) and the company registration form (send_company_form). */
+    catalog: whatsappDoc,
+    company_form: whatsappDoc,
   }),
   outcome_mapping: z.object({
     request_human: z.record(z.enum(REQUEST_HUMAN_REASONS), Outcome),

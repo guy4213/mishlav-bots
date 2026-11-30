@@ -81,12 +81,28 @@ const MODELS = ["gemini-3.1-flash-lite", "gemini-flash-lite-latest"]; // as gend
 const URL = (model: string) => `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 
 const INSTRUCTIONS =
-  "אלה ההערות שבוט טלפוני של מכללת מישלב כתב על לקוח אחד בשיחות איתו (ימי עיון בחשבונאות), וסיכום קודם אם יש. " +
+  "אלה ההערות שבוט טלפוני של מכללת מישלב כתב על לקוח אחד בשיחות איתו (ימי עיון לחשבי שכר), וסיכום קודם אם יש. " +
   "לסכם אותן לצ'קליסט קצר, בעברית, כדי שבשיחה הבאה יהיה ברור מה כבר נעשה ומה הלקוח רוצה. " +
   "כל פריט – משפט קצר אחד: מה הלקוח מעדיף (נושא, זום או מלון, מועד), מה ביקש, מה נעשה (קישור נשלח לאיזה יום, שיחה חוזרת נקבעה, הועבר לנציג) ומתי (תאריך). " +
   "לשמור כל עובדה חשובה מהסיכום הקודם. לא להמציא שום דבר שלא כתוב. בין 2 ל-6 פריטים.";
 
-export function geminiNotesSummarizer(opts: { apiKey: string; models?: string[]; timeoutMs?: number; fetchImpl?: typeof fetch }): NotesSummarizer {
+export interface GeminiTextOptions {
+  apiKey: string;
+  models?: string[];
+  timeoutMs?: number;
+  fetchImpl?: typeof fetch;
+}
+
+export function geminiNotesSummarizer(opts: GeminiTextOptions): NotesSummarizer {
+  const ask = geminiItems(opts);
+  return async ({ summary, lines }) => ask(`${INSTRUCTIONS}\n\n${summary ? `הסיכום הקודם:\n${summary}\n\n` : ""}ההערות מאז:\n${lines.join("\n")}`);
+}
+
+/**
+ * A short list of items (Hebrew) from a Gemini text model, as JSON: two models at once, the first answer wins, one
+ * retry. After the call - nobody waits on it. Also the call summary (call-summary.ts).
+ */
+export function geminiItems(opts: GeminiTextOptions): (text: string) => Promise<string[]> {
   const doFetch = opts.fetchImpl ?? fetch;
   const models = opts.models ?? MODELS;
   const ask = async (model: string, text: string): Promise<string[]> => {
@@ -111,8 +127,7 @@ export function geminiNotesSummarizer(opts: { apiKey: string; models?: string[];
     if (!Array.isArray(items) || !items.length) throw new Error("no items in the answer");
     return items.map(String);
   };
-  return async ({ summary, lines }) => {
-    const text = `${INSTRUCTIONS}\n\n${summary ? `הסיכום הקודם:\n${summary}\n\n` : ""}ההערות מאז:\n${lines.join("\n")}`;
+  return async (text) => {
     const askAll = () => Promise.any(models.map((m) => ask(m, text)));
     return askAll().catch(askAll);
   };

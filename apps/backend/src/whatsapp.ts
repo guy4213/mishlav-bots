@@ -14,11 +14,16 @@ import { datesHe, type StudyDay } from "./knowledge";
 
 export type WhatsAppResult = { ok: true; provider: string; sent: boolean } | { ok: false; provider: string; error: string };
 
-/** What the template needs: {{1}} the customer's first name, {{2}} the study day, {{3}} its details; the button's link. */
+/**
+ * What a template needs. The purchase link: {{1}} the customer's first name, {{2}} the study day, {{3}} its details,
+ * and the button's link. A fixed document (the study-day list, the company form): {{1}} the name (+ {{2}} the link).
+ */
 export interface LinkTemplateValues {
-  body: [string, string, string];
-  /** the end of the purchase link (after whatsapp.url_prefix), injected into the button's {{1}} */
-  buttonPayload: string;
+  body: string[];
+  /** the end of the link (after the button's fixed prefix), injected into the button's {{1}}; none: no button */
+  buttonPayload?: string;
+  /** another approved template than the purchase link's (settings whatsapp.template) */
+  template?: string;
 }
 
 export interface WhatsAppSender {
@@ -49,7 +54,7 @@ export class LogOnlyWhatsApp implements WhatsAppSender {
   readonly live = false;
   constructor(private readonly log: Log = defaultLog) {}
   async sendLink(to: string, values: LinkTemplateValues): Promise<WhatsAppResult> {
-    this.log(`NOT sent - Texter not configured (TEXTER_PROJECT + TEXTER_API_TOKEN) -> ${maskNumber(to)}: ${values.body.join(" | ")} | ${values.buttonPayload}`);
+    this.log(`NOT sent - Texter not configured (TEXTER_PROJECT + TEXTER_API_TOKEN) -> ${maskNumber(to)}: ${values.body.join(" | ")}${values.buttonPayload ? ` | ${values.buttonPayload}` : ""}`);
     return { ok: true, provider: this.provider, sent: false };
   }
 }
@@ -68,13 +73,14 @@ export class TexterWhatsApp implements WhatsAppSender {
 
   async sendLink(to: string, values: LinkTemplateValues): Promise<WhatsAppResult> {
     const masked = maskNumber(to);
+    const template = values.template ?? this.o.template;
     const request = {
-      templateName: this.o.template,
+      templateName: template,
       to,
       language: this.o.language,
       ...(this.o.from && { from: this.o.from }),
       body: values.body,
-      buttons: [{ type: "url", payload: values.buttonPayload }],
+      ...(values.buttonPayload && { buttons: [{ type: "url", payload: values.buttonPayload }] }),
     };
     const started = Date.now();
     try {
@@ -91,7 +97,7 @@ export class TexterWhatsApp implements WhatsAppSender {
         this.log(`texter refused -> ${masked} after ${Date.now() - started}ms: ${why}`);
         return { ok: false, provider: this.provider, error: why };
       }
-      this.log(`sent via texter (${this.o.template}) -> ${masked} in ${Date.now() - started}ms${body.messageId ? ` · message ${body.messageId}` : ""}`);
+      this.log(`sent via texter (${template}) ->${masked} in ${Date.now() - started}ms${body.messageId ? ` · message ${body.messageId}` : ""}`);
       return { ok: true, provider: this.provider, sent: true };
     } catch (err) {
       this.log(`texter failed -> ${masked}: ${(err as Error).message}`);
@@ -110,6 +116,25 @@ export function whatsappSenderFromEnv(
   const token = env.TEXTER_API_TOKEN?.trim();
   if (!project || !token) return new LogOnlyWhatsApp(log);
   return new TexterWhatsApp({ project, token, ...template, from: env.TEXTER_FROM?.trim() || undefined, log });
+}
+
+/** A message with one fixed link (settings whatsapp.catalog / company_form). */
+export interface WhatsAppDoc {
+  template: string;
+  url: string;
+  button_prefix: string;
+}
+
+/**
+ * The values for a fixed document: {{1}} the first name, and the link in the button (button_prefix + the rest) or
+ * in the body's {{2}}. null: not set up yet (no template or link, or the link doesn't start with the button's prefix).
+ */
+export function docTemplateValues(doc: WhatsAppDoc, firstName: string | null | undefined): LinkTemplateValues | null {
+  if (!doc.template || !doc.url) return null;
+  const name = clean(firstName || "שלום");
+  if (!doc.button_prefix) return { template: doc.template, body: [name, doc.url] };
+  if (!doc.url.startsWith(doc.button_prefix) || doc.url.length === doc.button_prefix.length) return null;
+  return { template: doc.template, body: [name], buttonPayload: doc.url.slice(doc.button_prefix.length) };
 }
 
 /** A template value can't hold line breaks, tabs or 5+ spaces in a row (Texter / WhatsApp). */

@@ -134,6 +134,8 @@ describe("tool schemas", () => {
     expect(defs.map((d) => d.name)).toEqual([
       "get_day_info",
       "send_purchase_link",
+      "send_catalog",
+      "send_company_form",
       "schedule_callback",
       "request_human",
       "end_call",

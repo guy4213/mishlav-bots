@@ -15,9 +15,10 @@ import type {
   RepTask,
   RepTaskRow,
   RepTasksQuery,
+  NewContact,
 } from "../src/contacts";
 import { mayCall } from "../src/access";
-import { searchFilter } from "../src/contacts";
+import { searchFilter, toE164 } from "../src/contacts";
 import { dayStart } from "../src/routes/admin";
 import { buildServer } from "../src/server";
 import type { TranscriptLine } from "../src/transcripts";
@@ -118,6 +119,17 @@ class FakeStore implements ContactStore, AdminStore {
   async contactsPage(query: ContactsQuery) {
     this.asked.push(["page", query]);
     return { contacts: [CONTACT], total: 123 };
+  }
+  added: NewContact[] = [];
+  async contactsExport(query: Pick<ContactsQuery, "q" | "status">) {
+    this.asked.push(["export", query]);
+    return [{ ...CONTACT, full_name: 'רועי "הגדול", כהן', status: "להסרה", bot_state: { ...CONTACT.bot_state!, attempts: 2 } }];
+  }
+  async contactsByPhone(phone: string) {
+    return toE164(phone) === toE164(CONTACT.phone) ? [CONTACT] : [];
+  }
+  async addContact(c: NewContact) {
+    this.added.push(c);
   }
   async recentContacts(limit: number) {
     this.asked.push(["recent", limit]);
@@ -278,6 +290,41 @@ describe("management API (/api/admin)", () => {
       ["page", { q: "רועי", status: "new", page: 3, size: 50 }],
       ["page", { q: undefined, status: undefined, page: 1, size: 50 }],
     ]);
+  });
+
+  it("the Excel export: the search and status, every row, a CSV Excel opens in Hebrew; open to Mishlav's users", async () => {
+    const { get, store } = await setup();
+    const r = await get(`/api/admin/contacts-export?q=${encodeURIComponent("רועי")}&status=do_not_call`);
+    expect(r.statusCode).toBe(200);
+    expect(r.headers["content-type"]).toContain("text/csv");
+    expect(r.headers["content-disposition"]).toBe('attachment; filename="contacts-do_not_call-2026-11-08.csv"');
+    expect(r.body.startsWith("﻿מזהה בגולד,שם מלא,טלפון")).toBe(true);
+    // a name with a quote and a comma stays one cell
+    expect(r.body).toContain(`${ID},"רועי ""הגדול"", כהן",053-4271418,,,,,,להסרה,,2`);
+    expect(store.asked).toContainEqual(["export", { q: "רועי", status: "do_not_call" }]);
+    expect(mayCall("mishlav", "GET", "/api/admin/contacts-export")).toBe(true);
+  });
+
+  it("a lead added by hand: dialed like Gold's leads, the phone written as Gold writes it, never twice", async () => {
+    const { post, store } = await setup();
+    const ok = await post("/api/admin/contacts", { full_name: "דנה לוי", phone: "+972-52-626-8866", notes: "התקשרה למכללה", day_id: DAY });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json().gold_record_id).toMatch(/^MANUAL-[A-Z0-9]+$/);
+    expect(store.added[0]).toMatchObject({
+      full_name: "דנה לוי",
+      phone: "0526268866",
+      requested_course: "יום עיון חשבונאות", // the dialer calls only its courses
+      source: "דשבורד – הוזן ידנית",
+      interested_day_id: DAY,
+      notes: expect.stringMatching(/^\[הוזן ידנית בדשבורד .+\] התקשרה למכללה$/),
+    });
+    const twice = await post("/api/admin/contacts", { full_name: "רועי", phone: "0534271418" });
+    expect(twice.statusCode).toBe(409);
+    expect(twice.json()).toMatchObject({ error: "phone_exists", gold_record_id: ID });
+    expect((await post("/api/admin/contacts", { full_name: "x y", phone: "123456789" })).json().error).toBe("invalid_number");
+    expect((await post("/api/admin/contacts", { phone: "0526268866" })).statusCode).toBe(400);
+    expect(store.added).toHaveLength(1);
+    expect(mayCall("mishlav", "POST", "/api/admin/contacts")).toBe(true);
   });
 
   it("the push channel: 'contacts' once for a burst of updates, open to Mishlav's users too", async () => {

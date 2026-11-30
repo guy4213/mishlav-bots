@@ -12,6 +12,7 @@ actor_script:
   - "כן, מתי זה בדיוק?"
   - "וזה שלוש מאות שישים לשני הימים, נכון?"
   - "בסדר, תשלחי לי קישור."
+  - "פרטי."
 expect:
   outcome: LINK_SENT
   required_tools:

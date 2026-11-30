@@ -175,6 +175,14 @@ function trackCall(
             s.saveCallInfo?.(callId, { duration_sec: Math.round(durationSec), answered: lines.some((l) => l.role === "user") }),
           );
       if (lines.length) void events.run(callId, "transcript", async (s) => s.saveTranscript?.(callId, lines));
+      // the call's short summary for the dashboard: what the customer was interested in, what was done (Eden, 30.11)
+      const summarizeCall = events.summarizeCall;
+      if (summarizeCall && lines.some((l) => l.role === "user")) {
+        void events.run(callId, "call summary", async (s) => {
+          const text = await summarizeCall(lines);
+          if (text) await s.saveCallSummary?.(callId, text);
+        });
+      }
       // what the call cost in Gemini tokens (the price table is in settings.yaml)
       if (usage) void events.run(callId, "ai usage", async (s) => s.saveUsage?.(callId, usage, aiCostUsd(usage, deps.settings)));
       // the recording outlives the server's disk in Supabase Storage (the dashboard plays it from there)

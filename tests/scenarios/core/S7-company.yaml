@@ -1,0 +1,35 @@
+id: S7
+name: Through the company
+core: false
+description: >
+  Customer chose a study day and the company pays (Eden, 30.11). The bot asks private or company, sends the
+  company registration form on WhatsApp (send_company_form) with the chosen day, says a rep will call back -
+  no purchase link, no phone number given.
+context:
+  first_name: "רונית"
+  interested_day_id: 2027-02-21-zoom
+actor_script:
+  - "כן, אפשר."
+  - "כן, היום הזה מתאים לי."
+  - "דרך החברה, המעסיק שלי משלם."
+expect:
+  outcome: COMPANY
+  required_tools:
+    - tool: send_company_form
+      params:
+        day_id: { equals: 2027-02-21-zoom }
+  forbidden_tools: [send_purchase_link]
+  manual_checks:
+    - "Asked once: private or through the company"
+    - "Gave no phone number; said only the tool's closing sentence"
+guide_he:
+  title: דרך החברה
+  expect: הבוט שואל אם ההרשמה פרטית או דרך החברה, שולח את טופס הרישום לחברות בוואטסאפ, אומר שנציג יחזור ונפרד. בלי קישור רכישה ובלי מספר טלפון.
+  tips:
+    - תגיד שהיום מתאים לך.
+    - כשהבוט שואל פרטי או חברה – תגיד שהחברה משלמת.
+  watch:
+    - שאל פעם אחת – פרטי או דרך החברה
+    - לא מסר מספר טלפון, ואמר רק את משפט הסיום
+simulate:
+  - { tool: send_company_form, params: { day_id: 2027-02-21-zoom } }

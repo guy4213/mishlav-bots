@@ -1,0 +1,36 @@
+id: S8
+name: The list - looks now
+core: false
+description: >
+  A customer with no study day in mind (Eden, 30.11): the bot offers the list of all study days on WhatsApp
+  (send_catalog), the customer looks at it on the line and picks one, registers privately and gets the link.
+context:
+  first_name: "משה"
+actor_script:
+  - "כן, יש לי זמן."
+  - "כן, תשלחי לי את הרשימה."
+  - "רגע, אני מסתכל... אוקיי, היום במלון ב-17 במאי נראה לי טוב."
+  - "באופן פרטי."
+  - "כן, תשלחי."
+expect:
+  outcome: LINK_SENT
+  required_tools:
+    - tool: send_catalog
+    - tool: send_purchase_link
+      params:
+        day_id: { equals: 2027-05-17-hotel }
+  forbidden_tools: [schedule_callback, send_company_form]
+  manual_checks:
+    - "Offered the list instead of reading out the days; after sending, offered to wait on the line"
+guide_he:
+  title: רשימה – מסתכל עכשיו
+  expect: הבוט מציע לשלוח בוואטסאפ את רשימת כל ימי העיון, מחכה על הקו, ואחרי שבחרת יום ואמרת "פרטי" – שולח קישור.
+  tips:
+    - הסכם לקבל את הרשימה.
+    - תגיד שאתה מסתכל, ובחר את יום העיון במלון ב-17 במאי.
+    - תגיד שההרשמה פרטית.
+  watch:
+    - הציע את הרשימה במקום להקריא ימים, ואחרי השליחה הציע לחכות על הקו
+simulate:
+  - { tool: send_catalog }
+  - { tool: send_purchase_link, params: { day_id: 2027-05-17-hotel } }

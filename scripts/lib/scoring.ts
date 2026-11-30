@@ -57,6 +57,7 @@ export function inferOutcome(calls: ToolCallLogEntry[], mapping: Settings["outco
   for (const c of ok) {
     const reason = reasonOf(c);
     if (c.tool === "send_purchase_link") outcome = "LINK_SENT";
+    else if (c.tool === "send_company_form") outcome = "COMPANY"; // the form + a rep (routes/tools.ts contactEvent)
     // an "alternative" is only a proposal: nothing is booked until the customer agrees and it is called again
     else if (c.tool === "schedule_callback") {
       if ((c.response as { status?: string } | null)?.status !== "alternative") outcome = "CALLBACK";

@@ -1,4 +1,5 @@
 import {
+  businessDaysLater,
   type ClosedReason,
   formatHebrew,
   formatLocalIso,
@@ -10,8 +11,18 @@ import {
 } from "@mishlav/shared";
 import type { z } from "zod";
 import { datesHe, FORMAT_HE, type KnowledgeBase, type StudyDay, timeRangeHe } from "../knowledge";
-import { linkTemplateValues, type WhatsAppSender } from "../whatsapp";
-import { SAY_END_CALL, SAY_HANDED_TO_REP, SAY_LINK_FAILED, SAY_LINK_SENT, sayCallback, sayHandedToRepAt, whenHe } from "./closings";
+import { docTemplateValues, linkTemplateValues, type WhatsAppDoc, type WhatsAppSender } from "../whatsapp";
+import {
+  SAY_COMPANY_FORM_BY_REP,
+  SAY_COMPANY_FORM_SENT,
+  SAY_END_CALL,
+  SAY_HANDED_TO_REP,
+  SAY_LINK_FAILED,
+  SAY_LINK_SENT,
+  sayCallback,
+  sayHandedToRepAt,
+  whenHe,
+} from "./closings";
 
 export interface ToolContext {
   knowledge: KnowledgeBase;
@@ -21,7 +32,10 @@ export interface ToolContext {
   whatsapp: WhatsAppSender;
   /** the customer's first name on this call (the WhatsApp template's {{1}}), from the line - never from the bot */
   recipientName?: string | null;
-  /** the study days whose link already went out on this call (the route keeps one set per call) */
+  /**
+   * What already went out on WhatsApp on this call (the route keeps one set per call): the study days whose link
+   * was sent, and CATALOG_SENT / COMPANY_FORM_SENT
+   */
   sentDays?: Set<string>;
   /** the WhatsApp failed: a rep task opens, so a person sends the link */
   onLinkFailed?: (error: string, dayHe: string) => void;
@@ -36,6 +50,35 @@ export type ToolResponse = { ok: true; [k: string]: unknown } | { ok: false; err
 
 /** When the link can't go out, the customer still gets it: from a rep (request_human). */
 const LINK_BY_REP = "להציע ללקוח שנציג יחזור אליו עם הקישור.";
+
+/** Keys in sentDays for the fixed documents (a study day's id never starts with "#"). */
+export const CATALOG_SENT = "#catalog";
+export const COMPANY_FORM_SENT = "#company_form";
+
+/** How long the line lets the customer look at the study-day list in silence (apps/phone/src/call-agent.js). */
+export const CATALOG_WAIT_S = 90;
+/** "I'll call you back in two days": an undecided customer after the list (Eden, 30.11). */
+export const CATALOG_CALLBACK_BUSINESS_DAYS = 2;
+
+/**
+ * A fixed document on WhatsApp (the study-day list, the company form): "sent", or why not - not set up yet (no
+ * template or link in settings, or no Texter keys), no phone, or Texter failed. Never says "sent" when nothing went.
+ */
+async function sendDoc(doc: WhatsAppDoc, ctx: ToolContext): Promise<{ sent: true } | { sent: false; error: string }> {
+  const { whatsapp, recipient, recipientName } = ctx;
+  const values = docTemplateValues(doc, recipientName);
+  if (!values) return { sent: false, error: "not_configured" };
+  if (!recipient) {
+    if (whatsapp.live) return { sent: false, error: "no_phone" };
+    return { sent: true }; // a text run / browser test (no number, log only)
+  }
+  const r = await whatsapp
+    .sendLink(recipient, values)
+    .catch((err: Error) => ({ ok: false as const, provider: whatsapp.provider, error: err.message }));
+  if (!r.ok) return { sent: false, error: r.error };
+  if (!r.sent) return { sent: false, error: "whatsapp_not_configured" }; // log only: a real customer got nothing
+  return { sent: true };
+}
 
 type Input<T extends ToolName> = z.infer<ToolInputSchemas[T]>;
 
@@ -185,6 +228,58 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
       day_he: dayHe,
       whatsapp: { sent: r.sent, provider: r.provider },
       ...closing(SAY_LINK_SENT),
+    };
+  },
+
+  // A customer with no study day in mind: the whole list on WhatsApp instead of reading it out (Eden, 30.11). The
+  // line then lets them look in silence (wait_s); an undecided customer gets a callback in two business days.
+  async send_catalog(_input, ctx) {
+    const { settings, now, sentDays } = ctx;
+    const zone = tz(ctx);
+    const at = businessDaysLater(now(), CATALOG_CALLBACK_BUSINESS_DAYS, settings.business_hours);
+    const callback = { requested_time: formatLocalIso(at, zone), when_he: whenHe(at, now(), zone) };
+    const next =
+      "לשאול אם הוא רוצה להסתכל עכשיו – את על הקו ומחכה. מסתכל – לחכות בשקט עד שיחזור אלייך, ואז להמשיך מהיום שבחר. " +
+      `לא יודע עדיין או אין תשובה ברורה – לומר שתחזרי אליו ${callback.when_he}, ולקרוא ל-schedule_callback עם ` +
+      "requested_time של callback_if_undecided. ביקש מועד אחר – לפי המועד שביקש.";
+    if (sentDays?.has(CATALOG_SENT)) {
+      return { ok: true, status: "already_sent", callback_if_undecided: callback, message_he: `הרשימה כבר נשלחה בשיחה הזו – לא לשלוח שוב. ${next}` };
+    }
+    const r = await sendDoc(settings.whatsapp.catalog, ctx);
+    if (!r.sent) {
+      return {
+        ok: false,
+        error: r.error,
+        message_he: "אי אפשר לשלוח את הרשימה כרגע. לא לומר שנשלחה. להמשיך כרגיל: לשאול מה נוח לו יותר – זום או יום במלון – ולהציע את המועד הקרוב.",
+      };
+    }
+    sentDays?.add(CATALOG_SENT);
+    return {
+      ok: true,
+      status: "sent",
+      wait_s: CATALOG_WAIT_S,
+      callback_if_undecided: callback,
+      message_he: `רשימת כל ימי העיון נשלחה בוואטסאפ. לומר את זה ללקוח במשפט קצר, ו${next}`,
+    };
+  },
+
+  // The company pays (Eden, 30.11): the registration form for companies on WhatsApp, and a rep completes it. The
+  // route records it as a rep task (request_human, company_purchase) whether the form went out or not.
+  async send_company_form(input, ctx) {
+    const chosen = input.day_id ? ctx.knowledge.days.get(input.day_id) : undefined;
+    const dayNote = chosen ? { day_he: dayNoteHe(chosen) } : {};
+    if (ctx.sentDays?.has(COMPANY_FORM_SENT)) {
+      return { ok: true, status: "already_sent", form_sent: true, ...dayNote, ...closing(SAY_COMPANY_FORM_SENT) };
+    }
+    const r = await sendDoc(ctx.settings.whatsapp.company_form, ctx);
+    if (r.sent) ctx.sentDays?.add(COMPANY_FORM_SENT);
+    return {
+      ok: true,
+      status: "handed_to_rep",
+      form_sent: r.sent,
+      ...(r.sent ? {} : { form_error: r.error }),
+      ...dayNote,
+      ...closing(r.sent ? SAY_COMPANY_FORM_SENT : SAY_COMPANY_FORM_BY_REP),
     };
   },
 

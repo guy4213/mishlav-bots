@@ -120,7 +120,10 @@ export function saysLinkSent(text) {
 }
 
 /** Tools that act on what the caller said: never on words that came through unclear (notHebrew). */
-const ACTS_ON_CALLER = new Set(['send_purchase_link', 'schedule_callback', 'request_human', 'end_call']);
+const ACTS_ON_CALLER = new Set(['send_purchase_link', 'send_catalog', 'send_company_form', 'schedule_callback', 'request_human', 'end_call']);
+// The tools that send a link on WhatsApp (~3 s for Texter): the line says the fixed "אני שולחת עכשיו את הקישור
+// בוואטסאפ" meanwhile. The study-day list is a link too (Canva); the company form's tool answers with its own sentence.
+const SENDS_LINK = new Set(['send_purchase_link', 'send_catalog']);
 const UNCLEAR_SPEECH = {
   ok: false,
   error: 'unclear_speech',
@@ -211,6 +214,9 @@ export class CallAgent extends EventEmitter {
     this.voicedRun = 0;
     this.quietSince = 0;
     this.silenceChecks = 0;
+    // a tool answered with wait_s (send_catalog): the customer is looking at the study-day list - a quiet line until
+    // then is no silence (no "are you there?", no hang-up)
+    this.lookingUntil = 0;
     this.hangupState = null; // no answer on the line: { at, spokeAt }
     this.ending = null; // after end_call: { voicemail, mute, at, replyAudio, quietSince }
     // A whole bot turn ended since the caller last spoke: the caller already heard the answer (e.g. the goodbye
@@ -479,7 +485,7 @@ export class CallAgent extends EventEmitter {
 
   /** The tools run on the tools server (validation, logging, answers); the result goes back to the model. */
   async _onToolCall(calls) {
-    if (calls.some((fc) => fc.name === 'send_purchase_link')) this.linkToolCalled = true;
+    if (calls.some((fc) => SENDS_LINK.has(fc.name))) this.linkToolCalled = true;
     if (this.warming) {
       // nothing happens before the callee answers: the tools server never hears of it (and no opening came of it)
       if (this.opening) this.opening.failed = true;
@@ -497,7 +503,7 @@ export class CallAgent extends EventEmitter {
     // ("Please remove me from your list", a real call)
     const blocked = (fc) =>
       unclear && ACTS_ON_CALLER.has(fc.name) && !(fc.name === 'end_call' && ['voicemail', 'do_not_call'].includes(fc.args?.reason));
-    if (calls.some((fc) => fc.name === 'send_purchase_link' && !blocked(fc))) this._sayLinkSending();
+    if (calls.some((fc) => SENDS_LINK.has(fc.name) && !blocked(fc))) this._sayLinkSending();
     const responses = [];
     let endCall = null;
     let closing = false;
@@ -514,6 +520,10 @@ export class CallAgent extends EventEmitter {
         responses.push({ id: fc.id, name: fc.name, response: { output: JSON.stringify(forBot) } });
         if (fc.name === 'end_call' && body.ok) endCall = { voicemail: args.reason === 'voicemail' };
         if (body.ok && body.closing) closing = true;
+        if (body.ok && body.wait_s > 0) {
+          this.lookingUntil = performance.now() + Math.min(body.wait_s, 180) * 1000;
+          this.emit('line', { who: 'note', text: `the customer may look in silence for ${body.wait_s}s` });
+        }
       }
     } finally {
       this.toolsPending--;
@@ -926,7 +936,8 @@ export class CallAgent extends EventEmitter {
 
     const speaking = this.queued > 0 || this.agentTurnActive;
     const waiting = this.toolsPending > 0 || (this.waitingSince && now - this.waitingSince < 15000);
-    if (now - this.lastVoice < 300 || speaking || waiting || !this.opened) this.quietSince = now;
+    const looking = now < this.lookingUntil; // the customer looks at the list (send_catalog's wait_s)
+    if (now - this.lastVoice < 300 || speaking || waiting || looking || !this.opened) this.quietSince = now;
 
     const h = this.hangupState;
     if (h) {

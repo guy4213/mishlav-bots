@@ -9,6 +9,8 @@
  *   GET  /api/admin/contacts?view=queue -> the next 50 the dialer will call, in its order (only its courses)
  *   GET  /api/admin/contacts?q=&status=&page= -> all contacts by name, searched in the database, 50 a page
  *   GET  /api/admin/stream              -> Server-Sent Events: "contacts" when a contact changed (re-read the screen)
+ *   GET  /api/admin/contacts-export?q=&status= -> the same contacts, every page, as a CSV for Excel
+ *   POST /api/admin/contacts            {full_name, phone, email?, company?, notes?, day_id?} -> a lead added by hand
  *   GET  /api/admin/contacts/:id        -> one contact + all its rep tasks + its calls, newest first
  *   GET  /api/admin/calls?origin=dialer|manual|all&recorded=1&page= -> calls newest first, with the contact's name, 50 a page
  *   GET  /api/admin/calls/:call_id      -> the call + its transcript (database, else this server's disk) + tool actions
@@ -25,7 +27,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import type { ServerResponse } from "node:http";
 import type { Changes } from "../changes";
-import { type AdminStore, type CallOrigin, type ContactStore, toE164 } from "../contacts";
+import { type AdminStore, type CallOrigin, type ContactRecord, type ContactStore, toE164 } from "../contacts";
 import type { Dialer } from "../dialer";
 import type { TestDialer } from "../test-dialer";
 import type { UserStore } from "../users";
@@ -75,6 +77,39 @@ const paging = (total: number, page: number) => ({ total, page, page_size: PAGE_
 const Reason = z.strictObject({ reason: z.string().trim().max(200).optional() });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const RECORD_ID = /^[\w.\-]{1,64}$/;
+
+/** A lead typed into the dashboard (POST /api/admin/contacts). */
+const NewLead = z.strictObject({
+  full_name: z.string().trim().min(2).max(100),
+  phone: z.string().trim().min(9).max(30),
+  email: z.string().trim().max(120).optional(),
+  company: z.string().trim().max(120).optional(),
+  notes: z.string().trim().max(500).optional(),
+  day_id: z.string().trim().max(100).optional(),
+});
+
+/** One CSV cell: quoted when it holds a comma, quote or line break; a leading = + - @ can't run as a formula. */
+const csvCell = (v: unknown) => {
+  let s = v === null || v === undefined ? "" : String(v);
+  if (/^[=+\-@]/.test(s)) s = `'${s}`;
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+
+/**
+ * The contacts as a CSV that Excel opens in Hebrew (a UTF-8 BOM first): what a person needs to find the lead in
+ * Gold - its record id, name, phones - and where the bot is with it (Gold's status as the bot set it, its last call).
+ */
+export function contactsCsv(rows: ContactRecord[], tz: string): string {
+  const when = (iso: string | null | undefined) =>
+    iso ? new Intl.DateTimeFormat("he-IL", { timeZone: tz, dateStyle: "short", timeStyle: "short" }).format(new Date(iso)) : "";
+  const head = ["מזהה בגולד", "שם מלא", "טלפון", "טלפון 2", "טלפון 3", "אימייל", "חברה", "קורס מבוקש", "סטטוס", "שיחה אחרונה", "מספר שיחות"];
+  const lines = rows.map((c) =>
+    [c.gold_record_id, c.full_name, c.phone, c.phone2, c.phone3, c.email, c.company, c.requested_course, c.status, when(c.bot_state?.last_call_at), c.bot_state?.attempts ?? 0]
+      .map(csvCell)
+      .join(","),
+  );
+  return `﻿${[head.join(","), ...lines].join("\r\n")}\r\n`;
+}
 
 /** Midnight today in the business time zone (Asia/Jerusalem). */
 export function dayStart(now: Date, tz: string): Date {
@@ -279,6 +314,68 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRoute
       const status = q.status && /^[a-z_]{1,32}$/.test(q.status) ? q.status : undefined;
       const { contacts, total } = await deps.admin.contactsPage({ q: search, status, page, size: PAGE_SIZE });
       return { ok: true, available: true, view, contacts, ...paging(total, page) };
+    } catch (err) {
+      return supabaseError(reply, err);
+    }
+  });
+
+  // ---- the contacts screen as an Excel file (CSV): the same search and status, every page. With the status "לא
+  // להתקשר" it is the list Mishlav removes from Gold by hand (Eden, 30.11)
+  app.get("/api/admin/contacts-export", async (req, reply) => {
+    if (!deps.admin?.contactsExport) return reply.code(409).send(noSupabase);
+    const q = query(req.query);
+    const search = q.q?.trim().slice(0, 100) || undefined;
+    const status = q.status && /^[a-z_]{1,32}$/.test(q.status) ? q.status : undefined;
+    try {
+      const rows = await deps.admin.contactsExport({ q: search, status });
+      const day = new Intl.DateTimeFormat("en-CA", { timeZone: deps.settings?.business_hours.timezone ?? "Asia/Jerusalem" }).format(now());
+      return reply
+        .header("content-type", "text/csv; charset=utf-8")
+        .header("content-disposition", `attachment; filename="contacts-${status ?? "all"}-${day}.csv"`)
+        .send(contactsCsv(rows, deps.settings?.business_hours.timezone ?? "Asia/Jerusalem"));
+    } catch (err) {
+      return supabaseError(reply, err);
+    }
+  });
+
+  // ---- a lead added by hand (Eden, 30.11): one who called the college or wrote by email, not through Gold. It is
+  // dialed like Gold's leads (the dialer's course), and it isn't added twice: a phone already on a contact is refused
+  app.post("/api/admin/contacts", async (req, reply) => {
+    if (!deps.admin?.addContact || !deps.admin.contactsByPhone) return reply.code(409).send(noSupabase);
+    const parsed = NewLead.safeParse(req.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ ok: false, error: "invalid_params", message_he: "חסר שם או טלפון" });
+    const lead = parsed.data;
+    const phone = toE164(lead.phone);
+    if (!phone) return reply.code(400).send({ ok: false, error: "invalid_number", message_he: "מספר טלפון לא תקין" });
+    const dayId = lead.day_id && deps.knowledge?.()?.days.has(lead.day_id) ? lead.day_id : undefined;
+    try {
+      const same = await deps.admin.contactsByPhone(phone);
+      if (same.length) {
+        const c = same[0]!;
+        return reply.code(409).send({
+          ok: false,
+          error: "phone_exists",
+          gold_record_id: c.gold_record_id,
+          message_he: `המספר כבר קיים אצל ${c.full_name || c.gold_record_id}`,
+        });
+      }
+      const at = now();
+      const id = `MANUAL-${at.getTime().toString(36).toUpperCase()}${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+      const added = new Intl.DateTimeFormat("he-IL", { timeZone: deps.settings?.business_hours.timezone ?? "Asia/Jerusalem", dateStyle: "short" }).format(at);
+      const who = req.principal?.user?.name;
+      await deps.admin.addContact({
+        gold_record_id: id,
+        full_name: lead.full_name,
+        phone: `0${phone.slice(4)}`, // as Gold writes it: 0501234567
+        email: lead.email || null,
+        company: lead.company || null,
+        notes: [`[הוזן ידנית בדשבורד ${added}${who ? ` · ${who}` : ""}]`, lead.notes].filter(Boolean).join(" "),
+        requested_course: deps.settings?.dialing.requested_courses[0] ?? null, // the dialer calls only its courses
+        source: "דשבורד – הוזן ידנית",
+        ...(dayId && { interested_day_id: dayId }),
+      });
+      deps.changes?.notify();
+      return { ok: true, gold_record_id: id };
     } catch (err) {
       return supabaseError(reply, err);
     }

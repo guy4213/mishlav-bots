@@ -6,7 +6,7 @@
  * its details, the bot's tools) goes out as one message.
  */
 /** ContactEvents updates that touch only the call's own row (dial.ts trackCall): no contact changed. */
-export const CALL_ONLY_UPDATES = new Set(["transcript", "ai usage", "recording"]);
+export const CALL_ONLY_UPDATES = new Set(["transcript", "ai usage", "recording", "call summary"]);
 
 export class Changes {
   private readonly subs = new Set<() => void>();

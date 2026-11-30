@@ -29,7 +29,7 @@ GOODBYE_MAX_S = 15.0  # hard cap
 INFLIGHT_WAIT_S = 5.0
 
 # Actions whose result can leave a question open for the customer (an alternative time, an error).
-ACTIONS = {"send_purchase_link", "schedule_callback", "request_human"}
+ACTIONS = {"send_purchase_link", "send_catalog", "send_company_form", "schedule_callback", "request_human"}
 # end_call's answer while such a result still waits for the customer
 END_CALL_HELD = {"ok": False, "error": "not_finished", "message_he": "השיחה עוד לא הסתיימה – הלקוח עוד לא ענה על מה שהכלי החזיר."}
 

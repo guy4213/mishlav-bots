@@ -21,6 +21,7 @@ export const REP_REASON_HE = {
 export const GENDER_HE = { male: "גבר", female: "אישה", unknown: "לא ידוע" };
 export const TOOL_HE = {
   get_day_info: "בדק פרטי יום עיון", send_purchase_link: "שלח קישור לרכישה", schedule_callback: "קבע שיחה חוזרת",
+  send_catalog: "שלח רשימת ימי עיון", send_company_form: "שלח טופס לחברה",
   request_human: "העביר לנציג", end_call: "סיים את השיחה",
 };
 export const REASON_HE = {
@@ -151,6 +152,7 @@ const P = {
   check: '<path d="M20 6 9 17l-5-5"/>',
   calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  download: '<path d="M12 3v12M7 10l5 5 5-5M4 21h16"/>',
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
 };

@@ -89,8 +89,8 @@ function kpis(s) {
   return `<div class="kpis">
     ${tile("שיחות היום", t.total, "--info", t.manual_total ? `ועוד ${t.manual_total} שיחות בדיקה (לא נספרות)` : "שיחות החיוג האוטומטי")}
     ${tile("ענו", t.answered, "--teal", t.total ? `${pct}% מהשיחות` : "")}
-    ${tile("נשלחו קישורים", o.LINK_SENT ?? 0, "--success")}
-    ${tile("לידים חמים", o.HOT_LEAD ?? 0, "--warning", o.COMPANY ? `ועוד ${o.COMPANY} דרך החברה` : "")}
+    ${tile("לידים חמים (נשלחו קישורים)", o.LINK_SENT ?? 0, "--success")}
+    ${tile("הביעו עניין", (o.HOT_LEAD ?? 0) + (o.COMPANY ?? 0), "--warning", o.COMPANY ? `מתוכם ${o.COMPANY} דרך החברה` : "הועברו לנציג")}
     ${tile("שיחות חוזרות", o.CALLBACK ?? 0, "--violet")}
     ${tile("הסרות", o.DO_NOT_CALL ?? 0, "--danger")}
   </div>`;

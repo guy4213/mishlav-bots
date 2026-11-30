@@ -1,5 +1,5 @@
 /**
- * Export the 5 tool definitions (JSON Schema) to config/tools.json — the reference for configuring
+ * Export the 7 tool definitions (JSON Schema) to config/tools.json — the reference for configuring
  * ElevenLabs webhook tools (A) and LiveKit function tools (B/C).
  *
  *   npm run tools:export

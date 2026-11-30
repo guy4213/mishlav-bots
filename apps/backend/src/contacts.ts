@@ -13,6 +13,7 @@
  * that is not a contact's (a scenario test) has no calls row, so it changes nothing.
  * Gold pulls what the bot changed with goldChanges() (GET /api/gold/changes).
  */
+import type { CallSummarizer } from "./call-summary";
 import type { NotesSummarizer } from "./notes";
 import type { AiUsage, Settings } from "@mishlav/shared";
 import type { Gender } from "./gender";
@@ -153,6 +154,8 @@ export interface ContactStore {
   callNumber(callId: string): Promise<string | null>;
   /** Stores the call's transcript (calls.transcript) so it outlives the server's disk. Card numbers already removed. */
   saveTranscript?(callId: string, lines: TranscriptLine[]): Promise<void>;
+  /** Stores the call's short summary (calls.summary, the dashboard's call drawer; call-summary.ts). */
+  saveCallSummary?(callId: string, summary: string): Promise<void>;
   /** Uploads the call's recording (an MP3 on this server's disk) to Storage and links it (calls.recording_path). */
   saveRecording?(callId: string, file: string): Promise<void>;
   /** ADDS the bot's summary line to the contact's Gold notes (notes.ts); nothing is deleted. */
@@ -275,6 +278,25 @@ export interface AdminStore {
   repTasks(query: RepTasksQuery): Promise<{ tasks: RepTaskRow[]; total: number }>;
   /** marks a task done; null when there is no such task */
   repTaskDone(id: string): Promise<RepTask | null>;
+  /** Every contact that matches the contacts screen's search and status (the Excel export), up to 20,000. */
+  contactsExport?(query: Pick<ContactsQuery, "q" | "status">): Promise<ContactRecord[]>;
+  /** The contacts with this phone (any of their three), to keep a lead added by hand from being there twice. */
+  contactsByPhone?(phone: string): Promise<ContactRecord[]>;
+  /** A lead added by hand in the dashboard (Eden: one who called the college or wrote, not in Gold). */
+  addContact?(contact: NewContact): Promise<void>;
+}
+
+/** A lead added by hand: Gold's columns that a person types in, and the study day they asked about. */
+export interface NewContact {
+  gold_record_id: string;
+  full_name: string;
+  phone: string;
+  email?: string | null;
+  company?: string | null;
+  notes?: string | null;
+  requested_course?: string | null;
+  source?: string | null;
+  interested_day_id?: string;
 }
 
 /**
@@ -350,6 +372,9 @@ export const TEST_PREFIX = "TEST-";
 const NOT_TEST = `gold_record_id=not.like.${TEST_PREFIX}*`;
 const LIST_STATE = "bot_status,attempts,no_answer_streak,last_call_at,last_outcome,next_call_at,callback_at,phone_index";
 const LIST_FIELDS = `${LIST_GOLD},bot_state(${LIST_STATE}),rep_tasks(done)`;
+/** The Excel export of the contacts screen (routes/admin.ts): what a person needs to find the lead in Gold. */
+const EXPORT_GOLD = "gold_record_id,full_name,phone,phone2,phone3,email,company,requested_course,status";
+const EXPORT_MAX = 20000;
 
 /**
  * The contacts screen's search as a PostgREST or=(...) filter: the text in the name, record id, email, company,
@@ -454,6 +479,40 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
     const path = `/contacts?select=${select}${filters.map((f) => `&${f}`).join("")}&order=full_name.asc.nullslast,gold_record_id.asc&limit=${size}&offset=${(page - 1) * size}`;
     const { rows, total } = await this.reqCounted<ContactRecord[]>(path);
     return { contacts: rows.map(normalise), total };
+  }
+
+  async contactsExport({ q, status }: Pick<ContactsQuery, "q" | "status">) {
+    const filters = [
+      NOT_TEST,
+      ...(status ? [`bot_state.bot_status=eq.${encodeURIComponent(status)}`] : []),
+      ...(q ? [`or=${encodeURIComponent(searchFilter(q))}`] : []),
+    ];
+    const select = `${EXPORT_GOLD},bot_state!inner(${LIST_STATE})`;
+    const out: ContactRecord[] = [];
+    // PostgREST hands out up to 1,000 rows a request
+    for (let offset = 0; offset < EXPORT_MAX; offset += 1000) {
+      const path = `/contacts?select=${select}${filters.map((f) => `&${f}`).join("")}&order=full_name.asc.nullslast,gold_record_id.asc&limit=1000&offset=${offset}`;
+      const rows = await this.req<ContactRecord[]>("GET", path);
+      out.push(...rows.map(normalise));
+      if (rows.length < 1000) break;
+    }
+    return out;
+  }
+
+  async contactsByPhone(phone: string) {
+    const local = (toE164(phone) ?? "").slice(-7);
+    if (local.length < 7) return [];
+    const or = ["phone", "phone2", "phone3"].map((c) => `${c}.ilike."*${local}*"`).join(",");
+    const rows = await this.req<ContactRecord[]>("GET", `/contacts?select=${LIST_FIELDS}&${NOT_TEST}&or=${encodeURIComponent(`(${or})`)}&limit=20`);
+    // the last 7 digits matched: the whole number must too (052-1234567 is not 054-1234567)
+    return rows.map(normalise).filter((c) => [c.phone, c.phone2, c.phone3].some((p) => toE164(p) === toE164(phone)));
+  }
+
+  async addContact({ interested_day_id, ...gold }: NewContact) {
+    await this.req("POST", "/contacts", gold, { prefer: "return=minimal" }); // the trigger makes its bot_state row
+    if (interested_day_id) {
+      await this.req("PATCH", `/bot_state?gold_record_id=eq.${encodeURIComponent(gold.gold_record_id)}`, { interested_day_id }, { prefer: "return=minimal" });
+    }
   }
 
   async recentContacts(limit: number) {
@@ -605,6 +664,10 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
 
   async saveTranscript(callId: string, lines: TranscriptLine[]) {
     await this.req("PATCH", `/calls?call_id=eq.${encodeURIComponent(callId)}`, { transcript: lines });
+  }
+
+  async saveCallSummary(callId: string, summary: string) {
+    await this.req("PATCH", `/calls?call_id=eq.${encodeURIComponent(callId)}`, { summary });
   }
 
   async testCallStarted(callId: string, info: CallInfo) {
@@ -873,6 +936,8 @@ export class ContactEvents {
   private readonly chains = new Map<string, Promise<unknown>>();
   /** sums up the bot's notes when they pile up (notes.ts; main.ts: Gemini). None: no summaries */
   summarizeNotes?: NotesSummarizer;
+  /** each answered call's short summary for the dashboard (call-summary.ts; main.ts: Gemini). None: no summary */
+  summarizeCall?: CallSummarizer;
   constructor(
     readonly store: ContactStore,
     private readonly onError: (callId: string, what: string, err: Error) => void,

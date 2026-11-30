@@ -59,6 +59,8 @@ export type EndCallReason = z.infer<typeof EndCallReason>;
 export const TOOL_NAMES = [
   "get_day_info",
   "send_purchase_link",
+  "send_catalog", // the list of all study days on WhatsApp (Canva) - a customer with no day in mind (Eden, 30.11)
+  "send_company_form", // the company pays: the registration form for companies on WhatsApp + a rep calls back
   "schedule_callback",
   "request_human",
   "end_call",

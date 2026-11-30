@@ -8,6 +8,7 @@ import { GENDERS, type Gender, type GenderClassifier } from "../gender";
 import type { JsonlFile } from "../jsonl";
 import type { KnowledgeBase } from "../knowledge";
 import type { SessionStore } from "../sessions";
+import { docTemplateValues } from "../whatsapp";
 
 export interface TestRouteDeps {
   /** pricing: a call's Gemini tokens -> cost_usd in the metrics log */
@@ -103,6 +104,8 @@ export async function registerTestRoutes(app: FastifyInstance, deps: TestRouteDe
         bot_name: deps.botName,
         gender,
         notes: str(q.notes) ?? str(ctx.notes), // a follow-up call: the contact's notes (dial.ts)
+        // the list on WhatsApp is offered only once its Texter template and link are set (settings whatsapp.catalog)
+        catalog_ready: deps.settings ? docTemplateValues(deps.settings.whatsapp.catalog, null) !== null : undefined,
       },
       deps.now(),
     );

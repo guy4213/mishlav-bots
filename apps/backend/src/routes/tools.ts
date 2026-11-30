@@ -7,7 +7,7 @@ import { type ContactEvents, toE164 } from "../contacts";
 import type { JsonlFile } from "../jsonl";
 import { redactDeep } from "../redact";
 import type { SessionStore } from "../sessions";
-import { toolHandlers, type ToolContext, type ToolResponse } from "../tools/handlers";
+import { CATALOG_SENT, toolHandlers, type ToolContext, type ToolResponse } from "../tools/handlers";
 import type { PhoneHolder } from "./phone";
 
 export interface ToolRouteDeps extends Omit<ToolContext, "recipient" | "recipientName" | "sentDays" | "onLinkFailed"> {
@@ -83,7 +83,7 @@ export async function registerToolRoutes(app: FastifyInstance, deps: ToolRouteDe
       } else {
         try {
           // the WhatsApp recipient comes from the call, never from the bot (the schema has no phone)
-          if (tool === "send_purchase_link") {
+          if (WHATSAPP_TOOLS.has(tool)) {
             const callId = callMeta(req).call_id;
             recipient = await recipientFor(deps, callId, req);
             recipientName = callId ? (deps.phone?.line?.nameFor?.(callId) ?? null) : null; // the WhatsApp greeting (a line without it: none)
@@ -110,10 +110,38 @@ export async function registerToolRoutes(app: FastifyInstance, deps: ToolRouteDe
       // after the answer is ready, not before: the bot never waits for Supabase. A link already sent on this call isn't
       // written again
       const again = response.ok && response.status === "already_sent";
-      if (callId && deps.contacts && !again) void deps.contacts.run(callId, tool, (s) => s.toolEvent(callId, tool, params, response));
+      const event = callId && deps.contacts && !again ? contactEvent(tool, params, response, sentByCall.get(callId)) : null;
+      if (event) void deps.contacts!.run(callId!, tool, (s) => s.toolEvent(callId!, event.tool, event.params, response));
       return response;
     });
   }
+}
+
+/** The tools that send a WhatsApp: the recipient and the greeting's name come from the call, never from the bot. */
+const WHATSAPP_TOOLS = new Set<ToolName>(["send_purchase_link", "send_catalog", "send_company_form"]);
+
+/**
+ * What a tool writes on the contact (SQL bot_tool_event). The company form is a rep task like request_human with
+ * company_purchase (status "דרך החברה"), its note saying whether the form went out. The study-day list changes no
+ * status; a callback booked after it says the list was sent, so the next call starts from there.
+ */
+export function contactEvent(
+  tool: ToolName,
+  params: unknown,
+  response: ToolResponse,
+  sentOnCall: Set<string> | undefined,
+): { tool: ToolName; params: unknown } | null {
+  const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+  const botNote = typeof p.note === "string" && p.note.trim() ? p.note.trim() : null;
+  if (tool === "send_catalog") return null;
+  if (tool === "send_company_form") {
+    const form = response.form_sent ? "נשלח טופס רישום לחברות בוואטסאפ" : "לשלוח ללקוח טופס רישום לחברות (לא נשלח בוואטסאפ)";
+    return { tool: "request_human", params: { reason: "company_purchase", day_id: p.day_id, note: [form, botNote].filter(Boolean).join(" · ") } };
+  }
+  if (tool === "schedule_callback" && sentOnCall?.has(CATALOG_SENT)) {
+    return { tool, params: { ...p, note: ["נשלחה רשימת ימי העיון בוואטסאפ", botNote].filter(Boolean).join(" · ") } };
+  }
+  return { tool, params };
 }
 
 /**

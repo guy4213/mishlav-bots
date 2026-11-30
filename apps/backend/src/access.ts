@@ -2,7 +2,8 @@
  * Who may call what. TOOLS_SECRET and admin users: everything. Mishlav's users: only the routes listed here, so a
  * route added later is closed to them until someone opens it on purpose.
  *
- * Open to Mishlav: what happened (summary, calls + recordings + transcripts, contacts, rep tasks, the dialer's state),
+ * Open to Mishlav: what happened (summary, calls + recordings + transcripts, contacts and their Excel export, a lead
+ * added by hand, rep tasks, the dialer's state),
  * the study days (they edit them), and a test call to their own phone (routes/phone.ts /api/me/*).
  * Closed: the server's logs, the dialer switch, the bot's voice, the Gold feed, test tooling (scenarios, scores,
  * dialing any number or a contact), the bot's tool endpoints and the users.
@@ -31,6 +32,8 @@ const MISHLAV: [method: string, path: RegExp][] = [
   ["GET", /^\/api\/admin\/summary$/],
   ["GET", /^\/api\/admin\/dialer$/], // its state; start / stop stay ours
   ["GET", new RegExp(`^/api/admin/contacts(/${SEG})?$`)],
+  ["GET", /^\/api\/admin\/contacts-export$/], // the contacts screen as Excel (the removal list, Eden 30.11)
+  ["POST", /^\/api\/admin\/contacts$/], // a lead added by hand (called the college, wrote by email)
   ["GET", /^\/api\/admin\/stream$/], // "the contacts changed": the screens they see re-read
   ["GET", new RegExp(`^/api/admin/calls(/${SEG}(/recording)?)?$`)],
   ["GET", /^\/api\/admin\/rep-tasks$/],

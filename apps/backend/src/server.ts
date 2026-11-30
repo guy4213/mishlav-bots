@@ -1,3 +1,4 @@
+import type { CallSummarizer } from "./call-summary";
 import type { NotesSummarizer } from "./notes";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -44,6 +45,8 @@ export interface BuildOptions {
   classifyGender?: GenderClassifier;
   /** Sums up the bot's own Gold notes when they pile up (notes.ts; main.ts: Gemini). None: no summaries. */
   summarizeNotes?: NotesSummarizer;
+  /** Each answered call's short summary for the dashboard (call-summary.ts; main.ts: Gemini). None: no summary. */
+  summarizeCall?: CallSummarizer;
   /**
    * The automatic dialer (dialer.ts), with `contacts`: its switch and queue in Supabase (main.ts: the same store).
    * run: start its loop when the server is ready (main.ts only; tests drive it through the routes).
@@ -230,7 +233,10 @@ export async function buildServer(config: AppConfig, opts: BuildOptions = {}): P
         },
       )
     : undefined;
-  if (contacts) contacts.summarizeNotes = opts.summarizeNotes;
+  if (contacts) {
+    contacts.summarizeNotes = opts.summarizeNotes;
+    contacts.summarizeCall = opts.summarizeCall;
+  }
   const dialer =
     contacts && opts.dialer
       ? new Dialer({

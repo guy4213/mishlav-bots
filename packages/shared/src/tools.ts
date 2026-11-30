@@ -23,7 +23,7 @@ const note = () =>
         "(e.g. \"מוכן לשלם 590 במקום 790\", \"מעדיף יום במלון\"). Omit when there is nothing to add. Never a card number",
     );
 
-/** Strict zod input schemas for the 5 tools. Unknown fields are rejected. */
+/** Strict zod input schemas for the 7 tools. Unknown fields are rejected. */
 export function buildToolInputSchemas(opts: ToolSchemaOptions) {
   const reason = RequestHumanReason.describe("Why a human rep is needed");
   // when the customer wants the rep to call (same two fields as schedule_callback); none = as soon as possible
@@ -62,6 +62,11 @@ export function buildToolInputSchemas(opts: ToolSchemaOptions) {
   return {
     get_day_info: z.strictObject({ day_id: dayId() }),
     send_purchase_link: z.strictObject({ day_id: dayId() }),
+    send_catalog: z.strictObject({}),
+    send_company_form: z.strictObject({
+      day_id: dayId().optional().describe("The study day the customer chose (from the catalogue). Omit when none yet"),
+      note: note(),
+    }),
     schedule_callback: z
       .strictObject({
         requested_time: requestedTime().describe(
@@ -95,7 +100,17 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     "Only after the customer clearly agreed to receive the link, in any wording - a question about the link, hesitation or " +
     "asking for an explanation is not agreement yet: answer it and wait. Then call it at once, saying nothing before it: the line itself plays " +
     "\"I'm sending you the link now\" while it is sent. Its answer comes when the sending is over and has the one sentence to say. " +
-    "Never takes a phone number.",
+    "Never takes a phone number. Only for a customer who registers privately - the company paying is send_company_form.",
+  send_catalog:
+    "Send the customer, on WhatsApp, the list of all the study days (dates, topics, Zoom or hotel), to the phone number " +
+    "on file. For a customer with no study day in mind, after they agreed to get the list. Its answer says what to " +
+    "offer next: a minute to look now while you wait on the line, or a callback in two business days " +
+    "(callback_if_undecided) when they don't decide. Never read the whole list out instead.",
+  send_company_form:
+    "The company pays for the customer (or their employees): send the registration form for companies on WhatsApp, " +
+    "to the phone number on file, and note that a rep calls them back to complete it. Call it once the customer said " +
+    "it goes through the company, saying nothing before it; its answer has the one sentence to say (say_he). " +
+    "Pass the study day if one was chosen. Never give a phone number of the college or of a person.",
   schedule_callback:
     "Only when the customer clearly asked to be called back (garbled speech or talk in the background is no request: ask again). " +
     "Note the customer's request to be called back at the time they asked for (\"in N minutes\" -> in_minutes: N). It is a note for the team " +
@@ -104,7 +119,8 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   request_human:
     "Note that a human rep should call the customer back, at the time the customer chose (requested_time / in_minutes, " +
     "or asap when they answered that any time is fine). Ask when first and wait for the answer: without a time the " +
-    "hand-off is not noted (except other). Reasons: wants a person, pays via a rep, company pays, " +
+    "hand-off is not noted (except other). Reasons: wants a person, pays via a rep, a company purchase already in " +
+    "process (company_purchase; a new registration through the company is send_company_form), " +
     "asks for a discount, asks about another course (course_interest), or asks something that is not in the knowledge base (other). It is not a live " +
     "transfer: the rep calls back the number on file - never ask for a phone number. With other, only that " +
     "question goes to the rep: the call goes on (e.g. the link can still be sent).",
