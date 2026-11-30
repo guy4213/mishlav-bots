@@ -97,6 +97,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     "\"I'm sending you the link now\" while it is sent. Its answer comes when the sending is over and has the one sentence to say. " +
     "Never takes a phone number.",
   schedule_callback:
+    "Only when the customer clearly asked to be called back (garbled speech or talk in the background is no request: ask again). " +
     "Note the customer's request to be called back at the time they asked for (\"in N minutes\" -> in_minutes: N). It is a note for the team " +
     "that calls back - you have no calendar and see no one's schedule. If the time is outside business hours, " +
     "the response proposes an alternative - confirm it with the customer before ending.",
@@ -108,6 +109,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     "transfer: the rep calls back the number on file - never ask for a phone number. With other, only that " +
     "question goes to the rep: the call goes on (e.g. the link can still be sent).",
   end_call:
+    "Only on a clear statement of the customer (garbled speech, a lone word or talk in the background is not one: ask them to repeat). " +
     "End the call. Its answer carries the closing sentence (say_he): say it word for word unless you already " +
     "said a closing sentence; never hang up in silence, except on voicemail. Pass the reason: completed, not_interested, do_not_call (asked to be removed), " +
     "voicemail (reached an answering machine - say nothing), already_registered, wrong_number.",

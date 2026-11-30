@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JS module (apps/phone is not type-checked)
 import { decodeG711, Downsampler, encodeG711, FRAME_SAMPLES } from "../src/audio.js";
 // @ts-expect-error plain JS module
-import { asksToSendLink, CallAgent, CUES, heardPart, isHebrewOpening, saysLinkSent } from "../src/call-agent.js";
+import { asksToSendLink, CallAgent, CUES, heardPart, isHebrewOpening, notHebrew, saysLinkSent } from "../src/call-agent.js";
 // @ts-expect-error plain JS module
 import { createDenoiser } from "../src/denoise.js";
 // @ts-expect-error plain JS module
@@ -278,7 +278,7 @@ describe("call agent", () => {
     agent.end();
   });
 
-  it("a closing action: the call goes on when the caller has more to say", async () => {
+  it("a closing action: talk on the line after the goodbye doesn't hold it (a room with several people, 30.11)", async () => {
     const live = new FakeLive();
     const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true, closing: true }) }, openAfterSilenceMs: 0 });
     const reasons: string[] = [];
@@ -292,10 +292,46 @@ describe("call agent", () => {
     while (rtp.nextFrame());
     await wait(100);
     const voice = new Int16Array(160).fill(3000);
-    for (let i = 0; i < 100; i++) rtp.emit("audio", voice); // 2 s: "רגע, עוד שאלה..."
+    for (let i = 0; i < 100; i++) rtp.emit("audio", voice); // 2 s of talk in the room
     await wait(2300);
-    expect(reasons).toEqual([]);
+    expect(reasons).toEqual(["closing"]);
     agent.end();
+  });
+
+  describe("unclear speech: no action on words that came through as another language (30.11, a room with echo)", () => {
+    const run = async (heard: string, call: { name: string; args: Record<string, unknown> }) => {
+      const live = new FakeLive();
+      const ran: string[] = [];
+      const agent = new CallAgent({ live, tools: { callTool: async (n: string) => (ran.push(n), { ok: true, status: "ending" }) }, openAfterSilenceMs: 60_000 });
+      agent.start(new FakeRtp());
+      live.emit("inputTranscript", heard);
+      live.emit("toolCall", [{ id: "1", ...call }]);
+      await wait(20);
+      agent.end();
+      return { ran, answer: JSON.parse((live.toolResponses[0] as { response: { output: string } }).response.output) };
+    };
+
+    it("'No, para mí no.' -> wrong_number is not run: the bot is told to ask again", async () => {
+      const r = await run("No, para mí no.", { name: "end_call", args: { reason: "wrong_number" } });
+      expect(r.ran).toEqual([]);
+      expect(r.answer).toMatchObject({ ok: false, error: "unclear_speech" });
+      expect((await run("C'est dégueulasse.", { name: "schedule_callback", args: { in_minutes: 60 } })).ran).toEqual([]);
+    });
+
+    it("Hebrew, a short word, voicemail or a removal request in English: run as before", async () => {
+      expect((await run("טעות במספר, אין פה עדן", { name: "end_call", args: { reason: "wrong_number" } })).ran).toEqual(["end_call"]);
+      expect((await run("כן", { name: "schedule_callback", args: { in_minutes: 10 } })).ran).toEqual(["schedule_callback"]);
+      expect((await run("The number you have dialed is not available", { name: "end_call", args: { reason: "voicemail" } })).ran).toEqual(["end_call"]);
+      expect((await run("Please remove me from your list", { name: "end_call", args: { reason: "do_not_call" } })).ran).toEqual(["end_call"]);
+    });
+
+    it("notHebrew: another script or Latin letters; too few letters is not judged", () => {
+      expect(notHebrew("यह लो, वह नहीं है")).toBe(true);
+      expect(notHebrew("Good morning. Mo ko e?")).toBe(true);
+      expect(notHebrew("לא, בסדר")).toBe(false);
+      expect(notHebrew("da")).toBe(false);
+      expect(notHebrew("אוקיי, send me the link")).toBe(true);
+    });
   });
 
   it("after the goodbye, its reply to a short word isn't played (it asked 'יש משהו נוסף?', 26.11 18:02)", async () => {
