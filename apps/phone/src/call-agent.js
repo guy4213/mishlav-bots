@@ -57,12 +57,10 @@ const NOTE_AFTER_TOOL_MS = 4000; // after the last words, so the goodbye isn't c
 const END_MAX_MS = 15000;
 const TURN_MIN_VOICED_FRAMES = 10;
 // After an action that ends the call (link sent, callback booked, handed to a rep: `closing: true` in the tool
-// answer) the line drops once the closing sentence played and the line is quiet this long - also when the model
-// never calls end_call (on real calls it said goodbye and left the line open).
+// answer) the line drops this long after the closing sentence played - also when the model never calls end_call
+// (on real calls it said goodbye and left the line open). Talk on the line doesn't hold it: in a room with several
+// people it went on and on after the goodbye, the bot cut again and again (30.11, 13:49).
 const CLOSE_WAIT_MS = 2000;
-// The caller talking this long after the goodbye is a new request ("רגע, עוד שאלה"), not a "תודה, ביי":
-// the call goes on.
-const CLOSE_CANCEL_MS = 1500;
 // Every fixed closing sentence ends with "יום נעים, להתראות." (apps/backend/src/tools/closings.ts): once the bot
 // said it since the caller last spoke, the reply to end_call is not played (it repeated the goodbye).
 const GOODBYE_WORD = 'להתראות'; // a caller turn for the latency metric: at least 200 ms of voice
@@ -102,6 +100,26 @@ export function saysLinkSent(text) {
   // קישור", "הקישור נשלח". An explanation ("התשלום נעשה בקישור מאובטח שאני שולחת") is no claim: matching it made the
   // bot send a link nobody agreed to, twice (26.11, 18:01 and 18:49) - a link is sent only on the customer's yes.
   return /(שולחת|שלחתי) (לך )?(עכשיו )?(את )?ה?קישור|הקישור נשלח/.test(t);
+}
+
+/** Tools that act on what the caller said: never on words that came through unclear (notHebrew). */
+const ACTS_ON_CALLER = new Set(['send_purchase_link', 'schedule_callback', 'request_human', 'end_call']);
+const UNCLEAR_SPEECH = {
+  ok: false,
+  error: 'unclear_speech',
+  message_he: 'מה שהלקוח אמר לא נשמע ברור (הגיע משובש, לא בעברית). לא לבצע שום פעולה: לבקש ממנו לחזור על זה – "סליחה, לא שמעתי טוב, אפשר לחזור על זה?"',
+};
+
+/**
+ * The caller's words came through as another language: the line was too bad to understand them (echo, several
+ * people talking; 30.11 it heard Spanish, French and Hindi from Hebrew speakers). The customers speak Hebrew.
+ * Too few letters to tell: not judged.
+ */
+export function notHebrew(text) {
+  const letters = (text ?? '').match(/\p{L}/gu) ?? [];
+  if (letters.length < 4) return false;
+  const he = letters.filter((c) => /[\u05d0-\u05ea]/.test(c)).length;
+  return he / letters.length < 0.5;
 }
 
 /** The answer ends asking whether to send the link ("אפשר לשלוח לך את הקישור?"): it waits for a yes. */
@@ -168,6 +186,7 @@ export class CallAgent extends EventEmitter {
     this.agentTurnActive = false;
     this.turnText = '';
     this.leadText = '';
+    this.lastLeadText = ''; // the caller's last words, as Gemini transcribed them
     this.waitingSince = 0; // a cue or tool result was sent and the bot hasn't started answering
     this.lastVoice = 0;
     this.lastAudioAt = 0; // last audio chunk from Gemini
@@ -452,14 +471,23 @@ export class CallAgent extends EventEmitter {
     }
     this.toolsPending++;
     this._logAgent(false); // the words before the tool call come first in the transcript
-    if (calls.some((fc) => fc.name === 'send_purchase_link')) this._sayLinkSending();
+    // The caller's last words came through as another language (a room with echo and several people: "No, para mí
+    // no." -> "wrong number", hung up; 30.11): no action is taken on them - the bot is told to ask again.
+    const heardLast = this.leadText.replace(/\s+/g, ' ').trim() || this.lastLeadText;
+    const unclear = notHebrew(heardLast);
+    // not voicemail (its greeting may well be in English), and not a removal request: honoured in any language
+    // ("Please remove me from your list", a real call)
+    const blocked = (fc) =>
+      unclear && ACTS_ON_CALLER.has(fc.name) && !(fc.name === 'end_call' && ['voicemail', 'do_not_call'].includes(fc.args?.reason));
+    if (calls.some((fc) => fc.name === 'send_purchase_link' && !blocked(fc))) this._sayLinkSending();
     const responses = [];
     let endCall = null;
     let closing = false;
     try {
       for (const fc of calls) {
         const args = fc.args ?? {};
-        const body = await this.tools.callTool(fc.name, args);
+        if (blocked(fc)) this.emit('line', { who: 'note', text: `${fc.name} not run: the caller's words were unclear («${heardLast.slice(0, 60)}»)` });
+        const body = blocked(fc) ? UNCLEAR_SPEECH : await this.tools.callTool(fc.name, args);
         const result = body.status ?? (body.ok ? 'ok' : body.error);
         this.emit('line', { who: 'tool', text: `${fc.name}(${JSON.stringify(args)}) → ${result}` });
         if (this.cancelled.has(fc.id)) continue;
@@ -513,7 +541,7 @@ export class CallAgent extends EventEmitter {
   /**
    * The closing sentence of a closing action played to its end, and the caller said something short ("תודה", "ביי"):
    * Gemini's reply to it is not played and the line drops as usual. It asked "יש משהו נוסף שאוכל לעזור בו?" after
-   * "יום נעים, להתראות." (26.11, 18:02). The caller talking CLOSE_CANCEL_MS cancels the closing: then it answers.
+   * "יום נעים, להתראות." (26.11, 18:02).
    */
   _afterGoodbye() {
     if (!this.closing?.doneAt) return false;
@@ -588,10 +616,6 @@ export class CallAgent extends EventEmitter {
         this.answeredSinceLead = false;
         this.saidSinceLead = '';
         this.callerVoiceAt = now;
-      }
-      if (this.closing?.doneAt && (this.closing.voiced += 20) >= CLOSE_CANCEL_MS) {
-        this.closing = null;
-        this.emit('line', { who: 'note', text: 'the caller went on talking after the goodbye: the call goes on' });
       }
     } else this.voicedRun = 0;
     this.rec?.lead.push(samples); // the recording keeps what the caller really sounded like
@@ -839,7 +863,7 @@ export class CallAgent extends EventEmitter {
       if (this.queued > 0 || this.agentTurnActive || this.toolsPending > 0) c.doneAt = 0;
       else {
         c.doneAt ||= now;
-        if (now - Math.max(c.doneAt, this.callerVoiceAt) >= CLOSE_WAIT_MS) return this._hangup('closing');
+        if (now - c.doneAt >= CLOSE_WAIT_MS) return this._hangup('closing');
       }
     }
 
@@ -898,6 +922,7 @@ export class CallAgent extends EventEmitter {
   _logLead() {
     const text = this.leadText.replace(/\s+/g, ' ').trim();
     this.leadText = '';
+    if (text) this.lastLeadText = text; // what the caller said last (the unclear-speech check of the tools)
     if (text) this.emit('line', { who: 'lead', text });
   }
 
