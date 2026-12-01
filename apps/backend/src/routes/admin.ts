@@ -138,8 +138,9 @@ const statusOf = (s: string | undefined) => (s && STATUS_RE.test(s) ? s : undefi
 export type Period = "today" | "week" | "month" | "all" | "custom";
 
 /**
- * The overview's period (Guy, 1.12), in the business time zone: today from midnight, this week from Sunday, this month
- * from the 1st, all time, or a range of days (from..to, both whole days). until null: up to now.
+ * The overview's period (Guy, 1.12), in the business time zone: today from midnight, the last 7 days, the last 30 days
+ * (both with today; rolling, so the numbers don't restart on a Sunday or the 1st), all time, or a range of days
+ * (from..to, both whole days). until null: up to now.
  */
 export function periodRange(
   period: string | undefined,
@@ -151,11 +152,10 @@ export function periodRange(
   const p = toLocalParts(now, tz);
   const day = (y: number, m: number, d: number) => fromLocal(y, m, d, 0, 0, tz);
   const parse = (s?: string) => (s && /^\d{4}-\d{2}-\d{2}$/.test(s) ? s.split("-").map(Number) : null);
-  if (period === "week") {
-    const sunday = new Date(Date.UTC(p.year, p.month - 1, p.day - new Date(Date.UTC(p.year, p.month - 1, p.day)).getUTCDay()));
-    return { period, start: day(sunday.getUTCFullYear(), sunday.getUTCMonth() + 1, sunday.getUTCDate()), until: null };
+  if (period === "week" || period === "month") {
+    const first = new Date(Date.UTC(p.year, p.month - 1, p.day - (period === "week" ? 6 : 29)));
+    return { period, start: day(first.getUTCFullYear(), first.getUTCMonth() + 1, first.getUTCDate()), until: null };
   }
-  if (period === "month") return { period, start: day(p.year, p.month, 1), until: null };
   if (period === "all") return { period, start: new Date(0), until: null };
   const f = parse(from);
   const t = parse(to);

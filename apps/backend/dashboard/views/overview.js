@@ -83,7 +83,7 @@ async function voiceCard(el) {
 }
 
 // ---- the period of the calls' numbers
-const PERIODS = [["today", "היום"], ["week", "השבוע"], ["month", "החודש"], ["all", "מכל הזמנים"], ["custom", "טווח תאריכים"]];
+const PERIODS = [["today", "היום"], ["week", "7 ימים אחרונים"], ["month", "30 ימים אחרונים"], ["all", "מכל הזמנים"], ["custom", "טווח תאריכים"]];
 const PERIOD_KEY = "overview-period";
 function loadPeriod() {
   try {
@@ -169,8 +169,8 @@ export default {
     root.innerHTML = `
       <div class="toolbar" style="margin-bottom:12px">
         <div class="seg" id="ovPeriod">${PERIODS.map(([k, l]) => `<button data-p="${k}">${esc(l)}</button>`).join("")}</div>
-        <span id="ovRange" hidden>
-          <input type="date" id="ovFrom" class="ltr"> – <input type="date" id="ovTo" class="ltr">
+        <span class="range" id="ovRange" hidden>
+          <input type="date" id="ovFrom" class="ltr" aria-label="מתאריך"><span class="muted">עד</span><input type="date" id="ovTo" class="ltr" aria-label="עד תאריך">
           <button class="btn sm" id="ovRangeGo">הצג</button>
         </span>
       </div>

@@ -246,6 +246,9 @@ input[readonly] { background: var(--surface-2); color: var(--text-2); }
 .toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
 .toolbar .search { flex: 1 1 260px; max-width: 420px; }
 .toolbar select { width: auto; }
+.toolbar .range { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.toolbar .range[hidden] { display: none; }
+.toolbar .range input[type="date"] { width: auto; }
 
 /* KPI tiles */
 .kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }

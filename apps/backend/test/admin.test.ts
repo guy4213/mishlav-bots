@@ -267,13 +267,14 @@ describe("management API (/api/admin)", () => {
     expect(local).toMatchObject({ env: "local", commit: null, supabase: false, gold_api_key_set: false });
   });
 
-  it("the overview's period, in Israel time: week from Sunday, month from the 1st, a range takes all of its last day", async () => {
+  it("the overview's period, in Israel time: the last 7 / 30 days with today, a range takes all of its last day", async () => {
     const tz = "Asia/Jerusalem"; // FIXED_NOW = Sunday 8.11.2026 10:00 in Israel (UTC+2)
     const iso = (r: { start: Date; until: Date | null }) => [r.start.toISOString(), r.until?.toISOString() ?? null];
     expect(iso(periodRange("today", FIXED_NOW, tz))).toEqual(["2026-11-07T22:00:00.000Z", null]);
-    expect(iso(periodRange("week", FIXED_NOW, tz))).toEqual(["2026-11-07T22:00:00.000Z", null]); // it is Sunday
-    expect(iso(periodRange("week", new Date("2026-11-12T08:00:00Z"), tz))).toEqual(["2026-11-07T22:00:00.000Z", null]); // Thursday
-    expect(iso(periodRange("month", FIXED_NOW, tz))).toEqual(["2026-10-31T22:00:00.000Z", null]);
+    expect(iso(periodRange("week", FIXED_NOW, tz))).toEqual(["2026-11-01T22:00:00.000Z", null]); // 2.11 .. 8.11: 7 days
+    expect(iso(periodRange("month", FIXED_NOW, tz))).toEqual(["2026-10-09T21:00:00.000Z", null]); // 10.10 .. 8.11: 30 days (still summer time: UTC+3)
+    // not restarting on the 1st: Dec 1 (22:00 UTC on Nov 30 is its midnight in Israel) still has Nov 2 .. Dec 1
+    expect(iso(periodRange("month", new Date("2026-12-01T19:00:00Z"), tz))[0]).toBe("2026-11-01T22:00:00.000Z");
     expect(iso(periodRange("all", FIXED_NOW, tz))).toEqual(["1970-01-01T00:00:00.000Z", null]);
     expect(iso(periodRange("custom", FIXED_NOW, tz, "2026-11-01", "2026-11-07"))).toEqual(["2026-10-31T22:00:00.000Z", "2026-11-07T22:00:00.000Z"]);
     expect(periodRange("custom", FIXED_NOW, tz, "bad", "2026-11-07").period).toBe("today"); // no range: today
