@@ -294,7 +294,7 @@ describe("Supabase contacts: which record, when", () => {
     expect(set.json()).toMatchObject({ ok: true, voice: "Leda" });
     expect(store.voice).toBe("Leda");
     const got = await app.inject({ method: "GET", url: "/api/admin/voice", headers: AUTH });
-    expect(got.json()).toMatchObject({ ok: true, voice: "Leda", server_voice: "Kore" });
+    expect(got.json()).toMatchObject({ ok: true, voice: "Leda", server_voice: "Callirrhoe" });
     expect(got.json().voices).toContain("Aoede");
     await post("/test/phone/call", { contact_id: ID });
     expect((line.dialed[0] as [string, { voice?: string }])[1].voice).toBe("Leda");

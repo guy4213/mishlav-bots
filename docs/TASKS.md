@@ -148,6 +148,17 @@ M1 ──► M2 ──► M3 ──┐
 - [ ] Gold: leads added by hand have ids `MANUAL-…` - does Gold take them in its pull?
 - [ ] Later: "did you already do a study day this year?"; Mishlav editing details themselves
 
+## The bot's voice and gendered words (1.12)
+Gemini Live's voice decides how "לך / שלך / אותך / אליך" sound (lecha or lach); the prompt only partly steers it
+(Hebrew vowels since v1.39, Latin letters since v1.48). It depends on the voice.
+- [x] Kore: "lach" to a man whatever the prompt said - out as the default
+- [x] Callirrhoe: right for a man and a woman (Guy's test calls) - the default since v1.49
+- [x] Pulcherrima: right for a man and a woman (Guy's test calls)
+- [ ] The other 10 voices, each with a man (גיא) AND a woman (דנה), in a sentence with "לך" / "שלך": Leda, Zephyr,
+      Aoede, Laomedeia, Autonoe, Despina, Erinome, Achernar, Vindemiatrix, Sulafat. Faster: generate one clip per
+      voice and gender with the Gemini key and listen (needs `GOOGLE_API_KEY` in the session). Then drop the failed
+      voices from the dashboard's list (`apps/phone/src/voices.js`), and Kore with them
+
 ## Open with Mishlav (non-blocking)
 - [ ] Sample Gold Excel (columns, activity id, notes content)
 - [ ] How Gold pulls results
