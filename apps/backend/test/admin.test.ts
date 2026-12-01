@@ -123,7 +123,16 @@ class FakeStore implements ContactStore, AdminStore {
   added: NewContact[] = [];
   async contactsExport(query: Pick<ContactsQuery, "q" | "status">) {
     this.asked.push(["export", query]);
-    return [{ ...CONTACT, full_name: 'רועי "הגדול", כהן', status: "להסרה", bot_state: { ...CONTACT.bot_state!, attempts: 2 } }];
+    return [
+      {
+        ...CONTACT,
+        full_name: 'רועי "הגדול", כהן',
+        status: "להסרה",
+        notes: "נציג: חזר ממילואים\n[סיכום הבוט] 30.11.2026 10:00 – ✓ שיחה\n[הערת הבוט] 1.12.2026 09:00 – ביקש לא להתקשר",
+        bot_state: { ...CONTACT.bot_state!, attempts: 2 },
+        calls: [{ summary: "ביקש להסיר אותו מהרשימה.", started_at: "2026-12-01T07:00:00Z" }],
+      },
+    ];
   }
   async contactsByPhone(phone: string) {
     return toE164(phone) === toE164(CONTACT.phone) ? [CONTACT] : [];
@@ -300,7 +309,11 @@ describe("management API (/api/admin)", () => {
     expect(r.headers["content-disposition"]).toBe('attachment; filename="contacts-do_not_call-2026-11-08.csv"');
     expect(r.body.startsWith("﻿מזהה בגולד,שם מלא,טלפון")).toBe(true);
     // a name with a quote and a comma stays one cell
-    expect(r.body).toContain(`${ID},"רועי ""הגדול"", כהן",053-4271418,,,,,,להסרה,,2`);
+    expect(r.body).toContain(`${ID},"רועי ""הגדול"", כהן",053-4271418,,,,,,להסרה,,2,ביקש להסיר אותו מהרשימה.,`);
+    // the bot's lines in one cell (line breaks inside it); the reps' notes are in Gold already - left out
+    expect(r.body).toContain('"[סיכום הבוט] 30.11.2026 10:00 – ✓ שיחה\n[הערת הבוט] 1.12.2026 09:00 – ביקש לא להתקשר"');
+    expect(r.body).not.toContain("חזר ממילואים");
+    expect(r.body.split("\r\n")[0]).toContain("סיכום שיחה אחרונה,הערות הבוט");
     expect(store.asked).toContainEqual(["export", { q: "רועי", status: "do_not_call" }]);
     expect(mayCall("mishlav", "GET", "/api/admin/contacts-export")).toBe(true);
   });

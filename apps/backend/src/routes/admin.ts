@@ -35,6 +35,7 @@ import type { JsonlFile } from "../jsonl";
 import type { KnowledgeBase } from "../knowledge";
 import type { ServerLog } from "../serverlog";
 import { linkTemplateValues, type WhatsAppSender } from "../whatsapp";
+import { splitNotes } from "../notes";
 import { DEFAULT_VOICE, PHONE_VOICES, VOICE_HE } from "../../../phone/src/voices.js";
 import { CALL_ID, readTranscript } from "../transcripts";
 import type { PhoneHolder } from "./phone";
@@ -97,14 +98,20 @@ const csvCell = (v: unknown) => {
 
 /**
  * The contacts as a CSV that Excel opens in Hebrew (a UTF-8 BOM first): what a person needs to find the lead in
- * Gold - its record id, name, phones - and where the bot is with it (Gold's status as the bot set it, its last call).
+ * Gold - its record id, name, phones - and where the bot is with it (Gold's status as the bot set it, its last call),
+ * with the last call's summary and the bot's lines in the notes (Guy, 1.12: Mishlav gets the calls' results this way
+ * until Gold is connected). The reps' own notes are left out: they are in Gold already.
  */
 export function contactsCsv(rows: ContactRecord[], tz: string): string {
   const when = (iso: string | null | undefined) =>
     iso ? new Intl.DateTimeFormat("he-IL", { timeZone: tz, dateStyle: "short", timeStyle: "short" }).format(new Date(iso)) : "";
-  const head = ["מזהה בגולד", "שם מלא", "טלפון", "טלפון 2", "טלפון 3", "אימייל", "חברה", "קורס מבוקש", "סטטוס", "שיחה אחרונה", "מספר שיחות"];
+  const head = ["מזהה בגולד", "שם מלא", "טלפון", "טלפון 2", "טלפון 3", "אימייל", "חברה", "קורס מבוקש", "סטטוס", "שיחה אחרונה", "מספר שיחות", "סיכום שיחה אחרונה", "הערות הבוט"];
+  const botNotes = (notes: string | null) => {
+    const n = splitNotes(notes);
+    return [n.summary, ...n.botSince].filter(Boolean).join("\n");
+  };
   const lines = rows.map((c) =>
-    [c.gold_record_id, c.full_name, c.phone, c.phone2, c.phone3, c.email, c.company, c.requested_course, c.status, when(c.bot_state?.last_call_at), c.bot_state?.attempts ?? 0]
+    [c.gold_record_id, c.full_name, c.phone, c.phone2, c.phone3, c.email, c.company, c.requested_course, c.status, when(c.bot_state?.last_call_at), c.bot_state?.attempts ?? 0, c.calls?.[0]?.summary ?? "", botNotes(c.notes)]
       .map(csvCell)
       .join(","),
   );

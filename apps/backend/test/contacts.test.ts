@@ -405,6 +405,19 @@ describe("Supabase contacts: which record, when", () => {
     expect((await s.recentContacts(50)).map((c) => c.gold_record_id)).toEqual(["now", "dup", "old"]);
   });
 
+  it("the Excel export brings the notes and only the latest call that has a summary", async () => {
+    const urls: string[] = [];
+    const fetchImpl = (async (url: string) => {
+      urls.push(decodeURIComponent(url));
+      return Response.json([]);
+    }) as unknown as typeof fetch;
+    const s = new SupabaseContacts("https://x.supabase.co", "k", fetchImpl);
+    await s.contactsExport({ status: "do_not_call" });
+    expect(urls[0]).toContain(",notes,bot_state!inner(");
+    expect(urls[0]).toContain(",calls(summary,started_at)");
+    expect(urls[0]).toContain("&calls.summary=not.is.null&calls.order=started_at.desc&calls.limit=1");
+  });
+
   it("phone and name come from Gold's columns at dial time", () => {
     expect(["053-4271418", "053 4271418", "0534271418", "+972-53-4271418", "972534271418"].map(toE164)).toEqual(Array(5).fill("+972534271418"));
     expect(toE164("03-1234567")).toBe("+97231234567");

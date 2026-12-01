@@ -66,6 +66,8 @@ export interface BotState {
 export interface ContactRecord extends Contact {
   bot_state: BotState | null;
   rep_tasks?: { reason: string; callback_at: string | null; done: boolean; created_at: string }[];
+  /** the contacts export only: its latest call with a summary */
+  calls?: { summary: string | null; started_at: string }[];
 }
 
 /** What Gold receives: the changed contacts (Gold's columns only) and the `since` for the next pull. */
@@ -373,7 +375,7 @@ const NOT_TEST = `gold_record_id=not.like.${TEST_PREFIX}*`;
 const LIST_STATE = "bot_status,attempts,no_answer_streak,last_call_at,last_outcome,next_call_at,callback_at,phone_index";
 const LIST_FIELDS = `${LIST_GOLD},bot_state(${LIST_STATE}),rep_tasks(done)`;
 /** The Excel export of the contacts screen (routes/admin.ts): what a person needs to find the lead in Gold. */
-const EXPORT_GOLD = "gold_record_id,full_name,phone,phone2,phone3,email,company,requested_course,status";
+const EXPORT_GOLD = "gold_record_id,full_name,phone,phone2,phone3,email,company,requested_course,status,notes";
 const EXPORT_MAX = 20000;
 
 /**
@@ -487,11 +489,13 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
       ...(status ? [`bot_state.bot_status=eq.${encodeURIComponent(status)}`] : []),
       ...(q ? [`or=${encodeURIComponent(searchFilter(q))}`] : []),
     ];
-    const select = `${EXPORT_GOLD},bot_state!inner(${LIST_STATE})`;
+    // its latest call that has a summary (the call drawer's), for the file's "סיכום שיחה אחרונה"
+    const select = `${EXPORT_GOLD},bot_state!inner(${LIST_STATE}),calls(summary,started_at)`;
+    const lastSummary = "calls.summary=not.is.null&calls.order=started_at.desc&calls.limit=1";
     const out: ContactRecord[] = [];
     // PostgREST hands out up to 1,000 rows a request
     for (let offset = 0; offset < EXPORT_MAX; offset += 1000) {
-      const path = `/contacts?select=${select}${filters.map((f) => `&${f}`).join("")}&order=full_name.asc.nullslast,gold_record_id.asc&limit=1000&offset=${offset}`;
+      const path = `/contacts?select=${select}${filters.map((f) => `&${f}`).join("")}&${lastSummary}&order=full_name.asc.nullslast,gold_record_id.asc&limit=1000&offset=${offset}`;
       const rows = await this.req<ContactRecord[]>("GET", path);
       out.push(...rows.map(normalise));
       if (rows.length < 1000) break;
