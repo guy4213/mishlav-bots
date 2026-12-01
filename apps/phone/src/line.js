@@ -36,8 +36,10 @@ export function phoneEnv(env = process.env, root) {
     voice: env.PHONE_VOICE || env.GEMINI_VOICE || DEFAULT_VOICE,
     // every call is recorded (logs/recordings, then the tools server keeps it in Supabase); PHONE_RECORD=0: none
     record: env.PHONE_RECORD !== '0',
-    // the caller's noise filter (denoise.js): street noise doesn't cut the bot. PHONE_DENOISE=0: by volume, as before
-    denoise: env.PHONE_DENOISE !== '0',
+    // the caller's noise filter (denoise.js): street noise doesn't cut the bot.
+    // TEST (1.12): OFF unless PHONE_DENOISE=1 - does the filter weaken the start of a short "כן" so Gemini mishears it
+    // (07:41: "כן", 0.2 s, heard as "אני רוצה לדעת מה זה התקשרות באנגלית")? Back to on after the test calls.
+    denoise: env.PHONE_DENOISE === '1',
     temperature: Number(env.GEMINI_TEMPERATURE ?? 0.6),
     // the callee answered and said nothing: the bot opens after this. 2.5 s + the bot starting to speak was 3.2 s
     // on calls (Nov 2026): 1.3 s makes it about 2 s (Guy / Yair)
