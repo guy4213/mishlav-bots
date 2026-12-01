@@ -66,11 +66,18 @@ whatsapp:
   language: he
   url_prefix: "https://mishlav-shop.sylla-lxp.com/product/"
   # The list of all study days (Canva, send_catalog) and the company registration form (send_company_form, Eden
-  # 30.11). TODO(guy): the Texter templates and the links. Empty template or url: the bot says a rep will send it.
+  # 30.11). The files are in Supabase Storage, bucket "public-files" (public: a customer's phone opens them; 1.12).
+  # TODO(guy): the Texter templates. Empty template or url: the bot says a rep will send it.
   # Template body {{1}} = first name; the link goes in the URL button (button_prefix + the rest), or without
   # button_prefix in the body's {{2}}.
-  catalog: { template: "", url: "", button_prefix: "" }
-  company_form: { template: "", url: "", button_prefix: "" }
+  catalog:
+    template: ""
+    url: "https://otimdvfajyywwkkwccyz.supabase.co/storage/v1/object/public/public-files/study-days-2027.jpg"
+    button_prefix: "https://otimdvfajyywwkkwccyz.supabase.co/storage/v1/object/public/public-files/"
+  company_form:
+    template: ""
+    url: "https://otimdvfajyywwkkwccyz.supabase.co/storage/v1/object/public/public-files/company-registration-form-2027.pdf"
+    button_prefix: "https://otimdvfajyywwkkwccyz.supabase.co/storage/v1/object/public/public-files/"
 
 # Field/outcome mapping: how tool calls translate into outcomes (model proposes, backend decides).
 outcome_mapping:
