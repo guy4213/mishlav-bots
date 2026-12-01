@@ -11,7 +11,7 @@ import {
 } from "@mishlav/shared";
 import type { z } from "zod";
 import { datesHe, FORMAT_HE, type KnowledgeBase, type StudyDay, timeRangeHe } from "../knowledge";
-import { docTemplateValues, linkTemplateValues, type WhatsAppDoc, type WhatsAppSender } from "../whatsapp";
+import { docTemplateValues, type LinkTemplateValues, linkTemplateValues, type WhatsAppDoc, type WhatsAppSender } from "../whatsapp";
 import {
   SAY_COMPANY_FORM_BY_REP,
   SAY_COMPANY_FORM_SENT,
@@ -19,6 +19,8 @@ import {
   SAY_HANDED_TO_REP,
   SAY_LINK_FAILED,
   SAY_LINK_SENT,
+  SAY_LINKS_PARTLY_SENT,
+  SAY_LINKS_SENT,
   sayCallback,
   sayCatalogSent,
   sayHandedToRepAt,
@@ -163,8 +165,15 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
   },
 
   async send_purchase_link(input, { knowledge, settings, whatsapp, recipient, recipientName, sentDays, onLinkFailed }) {
-    const day = knowledge.days.get(input.day_id);
-    if (!day) return unknownDay(knowledge);
+    // A customer registering for several study days (Guy, 1.12): one call, a link for each. A second call never came:
+    // the first answer closes the conversation.
+    const ids = [...new Set([input.day_id, ...(input.more_day_ids ?? [])])];
+    const days: StudyDay[] = [];
+    for (const id of ids) {
+      const d = knowledge.days.get(id);
+      if (!d) return unknownDay(knowledge);
+      days.push(d);
+    }
     // private or company first (Eden, 30.11): a link only for a customer who answered "private"
     if (input.registration === "company") {
       return {
@@ -182,70 +191,106 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
           "פרטי – לקרוא שוב עם registration: private. דרך החברה – send_company_form.",
       };
     }
-    if (!day.open_for_registration) {
-      return {
-        ok: false,
-        error: "registration_closed",
-        message_he: "ההרשמה ליום הזה סגורה. להציע יום אחר מהקטלוג או נציג.",
-      };
-    }
-    if (!day.purchase_url) {
-      return { ok: false, error: "no_purchase_url", message_he: `אין עדיין קישור רכישה ליום הזה. ${LINK_BY_REP}` };
+    // every day is checked before any link goes: not a half-sent list
+    const values: LinkTemplateValues[] = [];
+    for (const day of days) {
+      if (!day.open_for_registration) {
+        return {
+          ok: false,
+          error: "registration_closed",
+          message_he: `ההרשמה ליום ${dayNoteHe(day)} סגורה. להציע יום אחר מהקטלוג או נציג.`,
+        };
+      }
+      if (!day.purchase_url) {
+        return { ok: false, error: "no_purchase_url", message_he: `אין עדיין קישור רכישה ליום ${dayNoteHe(day)}. ${LINK_BY_REP}` };
+      }
+      const v = linkTemplateValues(day, recipientName, settings.whatsapp.url_prefix);
+      if (!v) {
+        return { ok: false, error: "link_not_in_template", message_he: `הקישור של היום ${dayNoteHe(day)} לא מתאים לתבנית הוואטסאפ. ${LINK_BY_REP}` };
+      }
+      values.push(v);
     }
     // Only by WhatsApp. A text run / browser test (no number) goes through with the log-only sender.
     if (!recipient && whatsapp.live) {
       return { ok: false, error: "no_phone", message_he: `אין מספר טלפון לשליחת ההודעה. ${LINK_BY_REP}` };
     }
-    const values = linkTemplateValues(day, recipientName, settings.whatsapp.url_prefix);
-    if (!values) {
-      return { ok: false, error: "link_not_in_template", message_he: `הקישור של היום הזה לא מתאים לתבנית הוואטסאפ. ${LINK_BY_REP}` };
-    }
     // A real customer never hears "sent" when nothing can go (no Texter keys: the log-only sender sends nothing)
     if (recipient && !whatsapp.live) {
-      await whatsapp.sendLink(recipient, values); // written to the log: what would have gone
+      for (const v of values) await whatsapp.sendLink(recipient, v); // written to the log: what would have gone
       return { ok: false, error: "whatsapp_not_configured", message_he: `אי אפשר לשלוח את הקישור כרגע. ${LINK_BY_REP}` };
     }
-    const dayHe = dayNoteHe(day); // for the note on the lead (Gold): dates, Zoom or in person
+    const dayHe = days.map(dayNoteHe).join(" + "); // for the note on the lead (Gold): dates, Zoom or in person
     // Asked again on the same call (after a cut-in, a "הלו"): not sent twice, and the bot is told not to ask again
-    if (sentDays?.has(day.id)) {
+    const todo = days.map((day, i) => ({ day, v: values[i]! })).filter(({ day }) => !sentDays?.has(day.id));
+    if (!todo.length) {
       return {
         ok: true,
         status: "already_sent",
-        day_id: day.id,
+        day_id: days[0]!.id,
         day_he: dayHe,
-        ...closing(SAY_LINK_SENT),
+        ...closing(days.length > 1 ? SAY_LINKS_SENT : SAY_LINK_SENT),
         message_he: `הקישור ליום הזה כבר נשלח בשיחה הזו - לא לשלוח שוב ולא לשאול שוב אם לשלוח. ${CLOSE_NEXT}`,
       };
     }
-    sentDays?.add(day.id);
+    for (const { day } of todo) sentDays?.add(day.id);
+    const sentHe = todo.map(({ day }) => dayNoteHe(day)).join(" + ");
+    const sentIds = todo.map(({ day }) => day.id);
     if (!recipient) {
       // a text run / browser test (no number, log only): nothing to wait for
-      return { ok: true, status: "sent", day_id: day.id, day_he: dayHe, whatsapp: { sent: false, provider: whatsapp.provider }, ...closing(SAY_LINK_SENT) };
+      return {
+        ok: true,
+        status: "sent",
+        day_id: days[0]!.id,
+        day_ids: sentIds,
+        day_he: sentHe,
+        whatsapp: { sent: false, provider: whatsapp.provider },
+        ...closing(todo.length > 1 ? SAY_LINKS_SENT : SAY_LINK_SENT),
+      };
     }
-    // While Texter works (~3 s) the phone line plays "אני שולחת לך עכשיו… רק רגע" itself (fixed-lines.js): the tool
-    // waits for the real result and answers once - "נשלח" or "תקלה, נציג יחזור". An early "sending" answer
-    // (v1.22-v1.29) made Gemini fill the wait with a made-up sentence (26.11, 18:07); asking the model to say the
-    // sentence itself made it say it twice and not call the tool (26.11, 16:34).
-    const r = await whatsapp
-      .sendLink(recipient, values)
-      .catch((err: Error) => ({ ok: false as const, provider: whatsapp.provider, error: err.message }));
-    if (!r.ok) {
-      onLinkFailed?.(r.error, dayHe); // a rep task: a person sends the link
+    // While Texter works (~3 s per link) the phone line plays "אני שולחת עכשיו את הקישור… רק רגע" itself
+    // (fixed-lines.js), once for the call: the tool waits for the real result and answers once - "נשלח" or "תקלה,
+    // נציג יחזור". An early "sending" answer (v1.22-v1.29) made Gemini fill the wait with a made-up sentence (26.11,
+    // 18:07); asking the model to say the sentence itself made it say it twice and not call the tool (26.11, 16:34).
+    const sent: string[] = [];
+    const failed: { day: StudyDay; error: string }[] = [];
+    let provider = whatsapp.provider;
+    for (const { day, v } of todo) {
+      const r = await whatsapp.sendLink(recipient, v).catch((err: Error) => ({ ok: false as const, provider: whatsapp.provider, error: err.message }));
+      provider = r.provider;
+      if (r.ok) sent.push(day.id);
+      else {
+        failed.push({ day, error: r.error });
+        onLinkFailed?.(r.error, dayNoteHe(day)); // a rep task: a person sends this link
+      }
+    }
+    if (!sent.length) {
       return {
         ok: false,
         error: "whatsapp_failed",
-        day_he: dayHe,
+        day_he: sentHe,
         say_he: SAY_LINK_FAILED,
         message_he: `ההודעה לא נשלחה בגלל תקלה, ונפתחה משימה לנציג. ${CLOSE_NEXT}`,
+      };
+    }
+    if (failed.length) {
+      return {
+        ok: true,
+        status: "partly_sent",
+        day_id: sent[0],
+        day_ids: sent,
+        day_he: todo.filter(({ day }) => sent.includes(day.id)).map(({ day }) => dayNoteHe(day)).join(" + "),
+        whatsapp: { sent: true, provider },
+        ...closing(SAY_LINKS_PARTLY_SENT),
       };
     }
     return {
       ok: true,
       status: "sent",
-      day_id: day.id,
-      day_he: dayHe,
-      whatsapp: { sent: r.sent, provider: r.provider },
-      ...closing(SAY_LINK_SENT),
+      day_id: sent[0],
+      day_ids: sent,
+      day_he: sentHe,
+      whatsapp: { sent: true, provider },
+      ...closing(sent.length > 1 ? SAY_LINKS_SENT : SAY_LINK_SENT),
     };
   },
 

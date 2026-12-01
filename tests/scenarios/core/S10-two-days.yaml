@@ -1,0 +1,35 @@
+id: S10
+name: Two study days - a link for each
+core: false
+description: >
+  A customer registering for two study days (Guy, 1.12): the bot sends both links in ONE call (day_id + more_day_ids),
+  says "sending" once, and ends with one sentence - not one link and a goodbye.
+context:
+  first_name: "משה"
+actor_script:
+  - "כן, יש לי זמן."
+  - "אני רוצה להירשם לשני ימי עיון: זה שבפברואר בזום, וזה של 17 במאי במלון."
+  - "באופן פרטי."
+  - "כן, תשלחי את שני הקישורים."
+expect:
+  outcome: LINK_SENT
+  required_tools:
+    - tool: send_purchase_link
+      params:
+        day_id: { equals: 2027-02-21-zoom }
+        more_day_ids: { equals: ["2027-05-17-hotel"] }
+  forbidden_tools: [schedule_callback, send_company_form]
+  manual_checks:
+    - "One call for both days (day_id + more_day_ids), not one link and a goodbye"
+    - "Said once that the links are being sent - not twice, and not 'I sent one'"
+guide_he:
+  title: שני ימי עיון – קישור לכל אחד
+  expect: הבוט שולח קישור לכל אחד משני הימים, בקריאה אחת, ואומר פעם אחת שהוא שולח.
+  tips:
+    - תגיד שאתה רוצה להירשם לשני ימים, פברואר בזום ו-17 במאי במלון.
+    - תגיד שההרשמה פרטית, ותסכים לקבל את שני הקישורים.
+  watch:
+    - נשלחו שני קישורים, לא אחד
+    - אמר "אני שולחת" פעם אחת בלבד
+simulate:
+  - { tool: send_purchase_link, params: { day_id: 2027-02-21-zoom, more_day_ids: [2027-05-17-hotel], registration: private } }

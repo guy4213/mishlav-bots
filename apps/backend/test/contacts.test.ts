@@ -298,7 +298,7 @@ describe("Supabase contacts: which record, when", () => {
     expect(got.json()).toMatchObject({ ok: true, voice: "Leda", server_voice: "Callirrhoe" });
     expect(got.json().voices).toContain("Laomedeia");
     // the voices that failed the team's calls are out (1.12): they can't be picked, for the bot or for a test call
-    for (const out of ["Kore", "Zephyr", "Aoede", "Autonoe"]) {
+    for (const out of ["Kore", "Zephyr", "Aoede", "Autonoe", "Despina", "Erinome", "Vindemiatrix", "Sulafat"]) {
       expect(got.json().voices).not.toContain(out);
       const no = await app.inject({ method: "POST", url: "/api/admin/voice", headers: AUTH, payload: { voice: out } });
       expect(no.statusCode).toBe(400);
@@ -311,14 +311,14 @@ describe("Supabase contacts: which record, when", () => {
     expect((line.dialed[1] as [string, { voice?: string }])[1].voice).toBe("Laomedeia");
   });
 
-  it("test calls without a contact (a typed number, \"שיחה אליי\") use the picked voice too; 9 voices with their words", async () => {
+  it("test calls without a contact (a typed number, \"שיחה אליי\") use the picked voice too; 5 voices with their words", async () => {
     const { store, line, app, post } = await setup();
-    store.voice = "Sulafat";
+    store.voice = "Achernar";
     await post("/test/phone/call", { number: "053-4271418" });
-    expect((line.dialed[0] as [string, { voice?: string }])[1].voice).toBe("Sulafat"); // it used to be the server's
+    expect((line.dialed[0] as [string, { voice?: string }])[1].voice).toBe("Achernar"); // it used to be the server's
     const got = (await app.inject({ method: "GET", url: "/api/admin/voice", headers: AUTH })).json();
-    expect(got.voices).toHaveLength(9);
-    expect(got.labels).toMatchObject({ Sulafat: "חם", Erinome: "צלול", Callirrhoe: "רגוע" });
+    expect(got.voices).toHaveLength(5);
+    expect(got.labels).toMatchObject({ Achernar: "רך", Pulcherrima: "נלהב", Callirrhoe: "רגוע" });
     expect(got.voices).not.toContain("Gacrux"); // "mature": the voice was found too old
   });
 

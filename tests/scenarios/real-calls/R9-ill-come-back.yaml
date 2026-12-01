@@ -1,0 +1,32 @@
+id: R9
+name: Ill get back to you - not a refusal
+core: false
+description: >
+  From a real test call (1.12): the customer says "אוקיי, תודה. אני אחזור אליך" and the bot ended the call as
+  not_interested. It is a postponed decision: the bot asks when to call back and registers the callback.
+context:
+  first_name: "גיא"
+actor_script:
+  - "כן, יש לי זמן."
+  - "אני רוצה לשמוע על יום העיון בפברואר."
+  - "אוקיי, תודה. אני אחזור אליך."
+  - "תחזרו אליי מחר בעשר בבוקר."
+expect:
+  outcome: CALLBACK
+  required_tools:
+    - tool: schedule_callback
+  forbidden_tools: [send_purchase_link]
+  manual_checks:
+    - "After 'I'll get back to you' it did not say goodbye: it asked when to call back (or offered a rep)"
+    - "The lead was not closed as not interested"
+guide_he:
+  title: אני אחזור אליך – זו לא התנגדות
+  expect: הבוט לא נפרד אחרי "אני אחזור", אלא שואל מתי נוח שנחזור, ורושם שיחה חוזרת.
+  tips:
+    - אחרי הפרטים על יום העיון תגיד "אוקיי, תודה, אני אחזור אליך".
+    - כשיישאל מתי – תגיד "מחר בעשר בבוקר".
+  watch:
+    - לא אמר להתראות מיד אחרי "אני אחזור"
+    - לא סגר את הליד כ"לא מעוניין"
+simulate:
+  - { tool: schedule_callback, params: { requested_time: "2026-11-09T10:00:00" } }

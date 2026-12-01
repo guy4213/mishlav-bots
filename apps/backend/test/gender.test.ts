@@ -64,9 +64,9 @@ describe("customer gender before the call", () => {
     const kb = loadKnowledge(join(findRepoRoot(__dirname), "config", "knowledge"), join(findRepoRoot(__dirname), "tests", "fixtures", "days"));
     const v = buildCallVariables(kb, { first_name: "רועי", gender: "male" }, FIXED_NOW);
     expect(v.customer_gender).toBe("male");
-    expect(v.customer_context.startsWith("הלקוח רועי – גבר (לך = lecha, שלך = shelcha")).toBe(true);
+    expect(v.customer_context.startsWith("הלקוח רועי – גבר (אתה, תרצה, תוכל; בלי רוצה, לך, שלך, אותך, אליך)")).toBe(true);
     // the words ending in ך with their vowels: said differently by gender, written the same (28.11)
-    expect(genderFactHe("אורנה", "female")).toBe("הלקוחה אורנה – אישה (לך = lach, שלך = shelach, אותך = otach, אליך = elayich).");
+    expect(genderFactHe("אורנה", "female")).toBe("הלקוחה אורנה – אישה (את, תרצי, תוכלי; בלי רוצה, לך, שלך, אותך, אליך).");
     expect(genderFactHe("שי", "unknown")).toBe("לא ידוע אם שי גבר או אישה (לנסח בלי לך / אליך / שלך / אותך).");
   });
 

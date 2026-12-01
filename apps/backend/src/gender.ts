@@ -118,10 +118,10 @@ export function geminiGenderClassifier(opts: {
 export function genderFactHe(firstName: string, gender: Gender, spoken?: string): string {
   // how the name is said, with its vowels (Guy, 30.11: names said wrong)
   const name = spoken ? `${firstName} (נהגה: ${spoken})` : firstName;
-  // the words ending in ך are written the same for both, and the voice said them as to a woman ("lach") even with
-  // their vowels in Hebrew letters (Guy, 1.12: "שאשלח lach" to גיא): their sound is given in Latin letters, which
-  // can't be read two ways
-  if (gender === "male") return `הלקוח ${name} – גבר (לך = lecha, שלך = shelcha, אותך = otcha, אליך = elecha).`;
-  if (gender === "female") return `הלקוחה ${name} – אישה (לך = lach, שלך = shelach, אותך = otach, אליך = elayich).`;
+  // "רוצה", the words ending in ך (לך, שלך...) and the past tense in the 2nd person are written the same for both, and
+  // the voice said them as to a woman even with their vowels or their sound in Latin letters (Guy, 1.12). So they are
+  // left out, and "תרצה" / "תרצי" (said one way only) is said instead of "רוצה" (prompt.md: לשון פנייה)
+  if (gender === "male") return `הלקוח ${name} – גבר (אתה, תרצה, תוכל; בלי רוצה, לך, שלך, אותך, אליך).`;
+  if (gender === "female") return `הלקוחה ${name} – אישה (את, תרצי, תוכלי; בלי רוצה, לך, שלך, אותך, אליך).`;
   return `לא ידוע אם ${name} גבר או אישה (לנסח בלי לך / אליך / שלך / אותך).`;
 }

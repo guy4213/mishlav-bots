@@ -33,7 +33,7 @@
     },
     {
       "name": "send_purchase_link",
-      "description": "Send the customer a purchase link for one study day, to the phone number on file. Only after the customer clearly agreed to receive the link, in any wording - a question about the link, hesitation or asking for an explanation is not agreement yet: answer it and wait. Then call it at once, saying nothing before it: the line itself plays \"I'm sending you the link now\" while it is sent. Its answer comes when the sending is over and has the one sentence to say. Never takes a phone number. Only for a customer who answered that they register privately (registration: private) - ask \"ההרשמה היא באופן פרטי או דרך החברה?\" first, even when they asked for the link; through the company is send_company_form.",
+      "description": "Send the customer a purchase link for a study day, to the phone number on file. A customer who registers for several study days gets them all in ONE call: day_id for the first and more_day_ids for the others - one WhatsApp for each, one sentence at the end; a second call would come after the call is over. Only after the customer clearly agreed to receive the link, in any wording - a question about the link, hesitation or asking for an explanation is not agreement yet: answer it and wait. Then call it at once, saying nothing before it: the line itself plays \"I'm sending you the link now\" while it is sent. Its answer comes when the sending is over and has the one sentence to say. Never takes a phone number. Only for a customer who answered that they register privately (registration: private) - ask \"ההרשמה היא באופן פרטי או דרך החברה?\" first, even when they asked for the link; through the company is send_company_form.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -42,6 +42,17 @@
             "minLength": 1,
             "maxLength": 100,
             "description": "Study day id from the closed catalogue in the prompt"
+          },
+          "more_day_ids": {
+            "description": "The other study days the customer also registers for, in the same call. Omit for one day",
+            "maxItems": 7,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100,
+              "description": "Study day id from the closed catalogue in the prompt"
+            }
           },
           "registration": {
             "description": "The customer's own answer to \"ההרשמה היא באופן פרטי או דרך החברה?\": private or company. Omit when they didn't answer it yet - never guess",
@@ -170,7 +181,7 @@
     },
     {
       "name": "end_call",
-      "description": "Only on a clear statement of the customer (garbled speech, a lone word or talk in the background is not one: ask them to repeat). End the call. Its answer carries the closing sentence (say_he): say it word for word unless you already said a closing sentence; never hang up in silence, except on voicemail. Pass the reason: completed, not_interested, do_not_call (asked to be removed), voicemail (reached an answering machine - say nothing), already_registered, wrong_number.",
+      "description": "Only on a clear statement of the customer (garbled speech, a lone word or talk in the background is not one: ask them to repeat). End the call. Its answer carries the closing sentence (say_he): say it word for word unless you already said a closing sentence; never hang up in silence, except on voicemail. Pass the reason: completed, not_interested (the customer declined: \"I'll get back to you\" / \"I'll think and call\" is not a refusal - ask when to call back instead, schedule_callback), do_not_call (asked to be removed), voicemail (reached an answering machine - say nothing), already_registered, wrong_number.",
       "parameters": {
         "type": "object",
         "properties": {

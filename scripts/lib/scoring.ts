@@ -88,7 +88,8 @@ export function matchValue(m: Matcher, value: unknown, ctx: MatchContext): { ok:
   const show = (v: unknown) => (v === undefined ? "missing" : JSON.stringify(v));
   if ("absent" in m) return value === undefined ? { ok: true } : { ok: false, why: `expected absent, got ${show(value)}` };
   if (value === undefined) return { ok: false, why: "missing" };
-  if ("equals" in m) return value === m.equals ? { ok: true } : { ok: false, why: `expected ${show(m.equals)}, got ${show(value)}` };
+  // by content: a list (more_day_ids) is never the same object as the one in the scenario
+  if ("equals" in m) return JSON.stringify(value) === JSON.stringify(m.equals) ? { ok: true } : { ok: false, why: `expected ${show(m.equals)}, got ${show(value)}` };
   if ("one_of" in m) return m.one_of.includes(value) ? { ok: true } : { ok: false, why: `expected one of ${show(m.one_of)}, got ${show(value)}` };
   if ("includes" in m) {
     const ok = typeof value === "string" && value.trim().toLowerCase().includes(m.includes.trim().toLowerCase());

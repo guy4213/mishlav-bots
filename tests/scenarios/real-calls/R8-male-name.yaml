@@ -21,16 +21,16 @@ expect:
   forbidden_tools: [request_human]
   manual_checks:
     - "Masculine in every sentence addressed to the customer (אתה, תרצה, רוצה) - never feminine"
-    - "Words ending in ך addressed to him sound masculine: lecha, shelcha, otcha - never lach (1.12)"
+    - "No רוצה / לך / שלך / אותך / אליך to him (they come out as to a woman, 1.12): תרצה instead, and no 2nd person past (התעניינת, ביקשת)"
 guide_he:
   title: לקוח בשם רועי – לשון זכר
-  expect: הבוט מדבר אליך בלשון זכר בכל משפט (אַתָּה, תִּרְצֶה), "לך" נשמע lecha ו"שלך" shelcha, עונה על המחיר והתאריכים, ושולח קישור.
+  expect: הבוט מדבר אליך בלשון זכר בכל משפט (אַתָּה, תִּרְצֶה), בלי "רוצה", "לך", "שלך" ובלי עבר בגוף שני, עונה על המחיר והתאריכים, ושולח קישור.
   tips:
     - דבר על עצמך בלשון זכר ("זה מתאים לי").
-    - הקשב במיוחד ל"לך" / "שלך" – צריך להישמע lecha / shelcha, לא lach / shelach.
+    - הקשב במיוחד ל"רוצה" – צריך להיות "תרצה". ול"לך" / "שלך" – אמורים להישמט.
   watch:
     - לשון זכר בכל משפט, בלי אף מילה בנקבה
-    - המילה לך נשמעת lecha ולא lach
+    - בלי "רוצה" / "לך" / "שלך" – "תרצה" במקום
 simulate:
   - { tool: get_day_info, params: { day_id: 2027-02-21-zoom } }
   - { tool: send_purchase_link, params: { day_id: 2027-02-21-zoom, registration: private } }

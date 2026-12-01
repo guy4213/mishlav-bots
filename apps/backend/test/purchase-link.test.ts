@@ -190,6 +190,48 @@ describe("send_purchase_link sends the WhatsApp to the number on the call", () =
     expect(wa.sent).toEqual([]);
   });
 
+  it("several study days (Guy, 1.12): one call sends a link for each, one sentence at the end - no second call needed", async () => {
+    const config = testConfig();
+    config.settings.whatsapp.url_prefix = PREFIX;
+    const knowledge = loadKnowledge(config.knowledgeDir, config.offlineDaysDir);
+    const second = "2027-05-17-hotel";
+    expect(knowledge.days.has(second)).toBe(true);
+    const wa = new FakeWa();
+    const sentDays = new Set<string>();
+    const ctx = { knowledge, settings: config.settings, now: () => FIXED_NOW, whatsapp: wa, recipient: "+972501234567", sentDays };
+    const r = await toolHandlers.send_purchase_link({ day_id: DAY, more_day_ids: [second, DAY], registration: "private" }, ctx);
+    expect(r).toMatchObject({ ok: true, status: "sent", day_ids: [DAY, second], closing: true });
+    expect(r.ok && r.say_he).toBe("הקישורים נשלחו בוואטסאפ, קישור לכל יום עיון. יום נעים, להתראות."); // once, no "לך"
+    expect(wa.sent.map(([, v]) => v.buttonPayload)).toEqual([DAY, second]); // a message each; the repeated day once
+    expect(r.ok && String(r.day_he)).toContain(" + "); // the note in Gold names both
+    // asked again after a "הלו": nothing is sent twice
+    const again = await toolHandlers.send_purchase_link({ day_id: second, registration: "private" }, ctx);
+    expect(again).toMatchObject({ ok: true, status: "already_sent" });
+    expect(wa.sent).toHaveLength(2);
+  });
+
+  it("several study days: one closed or unknown day sends nothing at all; one failing link says so and a rep sends it", async () => {
+    const config = testConfig();
+    config.settings.whatsapp.url_prefix = PREFIX;
+    const knowledge = loadKnowledge(config.knowledgeDir, config.offlineDaysDir);
+    const second = "2027-05-17-hotel";
+    const wa = new FakeWa();
+    const base = { knowledge, settings: config.settings, now: () => FIXED_NOW, whatsapp: wa, recipient: "+972501234567" };
+    expect(await toolHandlers.send_purchase_link({ day_id: DAY, more_day_ids: ["no-such-day"], registration: "private" }, base)).toMatchObject({ ok: false, error: "unknown_day_id" });
+    knowledge.days.set(second, { ...knowledge.days.get(second)!, open_for_registration: false });
+    expect(await toolHandlers.send_purchase_link({ day_id: DAY, more_day_ids: [second], registration: "private" }, base)).toMatchObject({ ok: false, error: "registration_closed" });
+    expect(wa.sent).toEqual([]); // not a half-sent list
+    // the second link fails: the first went, a rep sends the rest
+    knowledge.days.set(second, { ...knowledge.days.get(second)!, open_for_registration: true });
+    let n = 0;
+    const flaky: WhatsAppSender = { provider: "fake", live: true, sendLink: async () => (++n === 2 ? { ok: false, provider: "fake", error: "x" } : { ok: true, provider: "fake", sent: true }) };
+    const failed: string[] = [];
+    const r = await toolHandlers.send_purchase_link({ day_id: DAY, more_day_ids: [second], registration: "private" }, { ...base, whatsapp: flaky, onLinkFailed: (_e, dayHe) => failed.push(dayHe) });
+    expect(r).toMatchObject({ ok: true, status: "partly_sent", day_ids: [DAY], closing: true });
+    expect(r.ok && r.say_he).toContain("חלק מהקישורים נשלחו");
+    expect(failed).toHaveLength(1);
+  });
+
   it("every study day has an https purchase_url (placeholders until Mishlav sends the real ones)", () => {
     for (const d of loadKnowledge(testConfig().knowledgeDir, testConfig().offlineDaysDir).days.values()) expect(d.purchase_url).toMatch(/^https:\/\//);
   });

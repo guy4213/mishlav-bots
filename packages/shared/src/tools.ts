@@ -63,6 +63,13 @@ export function buildToolInputSchemas(opts: ToolSchemaOptions) {
     get_day_info: z.strictObject({ day_id: dayId() }),
     send_purchase_link: z.strictObject({
       day_id: dayId(),
+      // a customer who registers for several study days (Guy, 1.12): one call sends a link for each - a call closes
+      // the conversation after its answer, so a second call never came
+      more_day_ids: z
+        .array(dayId())
+        .max(7)
+        .optional()
+        .describe("The other study days the customer also registers for, in the same call. Omit for one day"),
       // the customer's answer to "פרטי או דרך החברה?" (Eden, 30.11: asked before every link, even when the customer
       // asked for the link). None: the tool sends nothing and says to ask first
       registration: z
@@ -106,7 +113,9 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     "The dates, hours, place, price and lecturers are in the catalogue - say those at once, without this tool. " +
     "Call it without saying anything first; never make up an answer it didn't give. Use only a day_id from the catalogue.",
   send_purchase_link:
-    "Send the customer a purchase link for one study day, to the phone number on file. " +
+    "Send the customer a purchase link for a study day, to the phone number on file. A customer who registers for several " +
+    "study days gets them all in ONE call: day_id for the first and more_day_ids for the others - one WhatsApp for each, " +
+    "one sentence at the end; a second call would come after the call is over. " +
     "Only after the customer clearly agreed to receive the link, in any wording - a question about the link, hesitation or " +
     "asking for an explanation is not agreement yet: answer it and wait. Then call it at once, saying nothing before it: the line itself plays " +
     "\"I'm sending you the link now\" while it is sent. Its answer comes when the sending is over and has the one sentence to say. " +
@@ -138,7 +147,8 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   end_call:
     "Only on a clear statement of the customer (garbled speech, a lone word or talk in the background is not one: ask them to repeat). " +
     "End the call. Its answer carries the closing sentence (say_he): say it word for word unless you already " +
-    "said a closing sentence; never hang up in silence, except on voicemail. Pass the reason: completed, not_interested, do_not_call (asked to be removed), " +
+    "said a closing sentence; never hang up in silence, except on voicemail. Pass the reason: completed, not_interested (the customer declined: " +
+    "\"I'll get back to you\" / \"I'll think and call\" is not a refusal - ask when to call back instead, schedule_callback), do_not_call (asked to be removed), " +
     "voicemail (reached an answering machine - say nothing), already_registered, wrong_number.",
 };
 

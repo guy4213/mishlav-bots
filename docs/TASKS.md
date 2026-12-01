@@ -163,6 +163,9 @@ Gemini Live's voice decides how "לך / שלך / אותך / אליך" sound (lec
 - [x] Zephyr: not good for a man (Yair, 1.12) - out
 - [x] Aoede, Autonoe: stuck a lot, a man's forms said a bit oddly (Yair, 1.12) - out
 - [x] Kore, Zephyr, Aoede, Autonoe removed from the dashboard's list (v1.56, `apps/phone/src/voices.js`)
+- [x] Despina, Erinome, Vindemiatrix, Sulafat failed too (say "רוצה" / "לך" to a man as to a woman) - removed (v1.58). Left: Callirrhoe (default), Pulcherrima, Leda, Laomedeia, Achernar - check again over a few long calls, man and woman
+- [x] The way gendered words are handled changed (v1.58, `config/prompt.md` לשון פנייה): neither Hebrew vowels nor the sound in Latin letters made the voice say "לך" / "רוצה" right. Now a sentence with "רוצה", לך / שלך / אותך / אליך or a 2nd-person past tense avoids them: "תרצה" / "תרצי" instead of "רוצה", the customer's name or nothing instead of "לך", another wording for the past. Only those sentences change. To check: R8 (a man) with the bot on text runs, then calls with a man and a woman
+- [ ] If that works: try the removed voices again (Kore sounded the best in a Hebrew listening test) - add them back to `voices.js` for the test
 - [ ] The other 5 voices, each with a man (גיא) AND a woman (דנה), in a sentence with "לך" / "שלך": Despina,
       Erinome, Achernar, Vindemiatrix, Sulafat. Faster: generate one clip per
       voice and gender with the Gemini key and listen (needs `GOOGLE_API_KEY` in the session). Then drop the failed
