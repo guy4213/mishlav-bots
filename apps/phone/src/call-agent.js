@@ -57,6 +57,10 @@ const CALLER_SPOKE_FRAMES = 5; // 100 ms of voice = the callee said something ("
 // reply until it was said again, 6-10 s later (30.11, 23:52 and 23:55). Gemini usually answers 1.1-1.7 s after the
 // caller stops; after NO_REPLY_CUE_MS of quiet with no answer started, it is told the caller is waiting.
 const NO_REPLY_CUE_MS = 1800;
+// When the line marks the turns (manualVad) Gemini answers every one, ~1.3-2.3 s after the caller stops: the cue at
+// 1.8 s came just before its answer and replaced it with "סליחה, לא שמעתי" - every turn of two calls (1.12, 08:15,
+// 08:16; Gemini had transcribed "הכל בסדר", "כן" right). There it is only a safety net, much later.
+const NO_REPLY_CUE_MANUAL_MS = 4000;
 const REPLY_MIN_MS = 60; // this much of the caller's voice after the bot finished is an answer (a "כן": 100-200 ms)
 // Only a short answer: after a longer one Gemini may take a moment more (a tool call), and a cue then made it twice
 const REPLY_MAX_MS = 1000;
@@ -1032,7 +1036,7 @@ export class CallAgent extends EventEmitter {
     const r = this.reply;
     // only an answer to something the bot said: the callee's "הלו" before it is the opening's (above)
     const busy = speaking || waiting || looking || !this.opened || !this.agentSpoke || this.hangupState || this.ending;
-    if (r && !r.cued && !busy && r.ms >= REPLY_MIN_MS && r.ms <= REPLY_MAX_MS && now - r.last >= NO_REPLY_CUE_MS) {
+    if (r && !r.cued && !busy && r.ms >= REPLY_MIN_MS && r.ms <= REPLY_MAX_MS && now - r.last >= (this.manualVad ? NO_REPLY_CUE_MANUAL_MS : NO_REPLY_CUE_MS)) {
       r.cued = true;
       const heard = this.manualVad ? 'its turn was sent' : this.geminiActivityAt >= r.first - 1000 ? 'Gemini heard speech' : 'Gemini heard no speech';
       this.emit('line', { who: 'note', text: `the caller answered (${Math.round(r.ms)}ms) and the bot stayed silent ${Math.round(now - r.last)}ms (${heard}): reply cue` });

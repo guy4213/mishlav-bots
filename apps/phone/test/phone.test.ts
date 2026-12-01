@@ -1102,6 +1102,7 @@ describe("call agent", () => {
         live.emit("turnComplete");
         await line(rtp, at(0), 1200); // played, and the echo hold is over
         live.log.length = 0;
+        live.sent.length = 0;
         return { live, agent, rtp };
       };
 
@@ -1127,6 +1128,16 @@ describe("call agent", () => {
         await line(rtp, at(0.06), 160);
         await line(rtp, at(0), 700);
         expect(+live.turns()[1]!.slice(6)).toBeGreaterThanOrEqual(160 * 17); // 0.2 s before + the word
+        agent.end();
+      });
+
+      it("Gemini answering 2.5 s after a 'כן' isn't pre-empted by the cue (it replaced the answer, 08:15); 4 s is", async () => {
+        const { live, agent, rtp } = await asked();
+        await line(rtp, at(0.06), 160);
+        await line(rtp, at(0), 2500);
+        expect(live.sent).toEqual([]);
+        await line(rtp, at(0), 1700);
+        expect(live.sent).toEqual([CUES.noReply]); // Gemini never answered: the safety net
         agent.end();
       });
 
