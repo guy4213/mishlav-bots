@@ -53,6 +53,13 @@ const ECHO_TAIL_MS = 450;
 const START_BUFFER = 3 * FRAME_SAMPLES; // 60 ms of audio before playback starts, against network jitter
 
 const CALLER_SPOKE_FRAMES = 5; // 100 ms of voice = the callee said something ("הלו")
+// The caller answered and Gemini said nothing: a short "כן" / "סבבה" to "מה נשמע?" or "זה זמן טוב לדבר?" got no
+// reply until it was said again, 6-10 s later (30.11, 23:52 and 23:55). Gemini usually answers 1.1-1.7 s after the
+// caller stops; after NO_REPLY_CUE_MS of quiet with no answer started, it is told the caller is waiting.
+const NO_REPLY_CUE_MS = 1800;
+const REPLY_MIN_MS = 60; // this much of the caller's voice after the bot finished is an answer (a "כן": 100-200 ms)
+// Only a short answer: after a longer one Gemini may take a moment more (a tool call), and a cue then made it twice
+const REPLY_MAX_MS = 1000;
 const SILENCE_CHECK_MS = 6000; // quiet line this long -> the bot checks the line; the second time it says goodbye
 // The callee said "הלו" and the bot hasn't said a word this long after: Gemini missed it (a "הלו" right at pick-up
 // is often clipped), so it gets the opening cue. Only before the bot's first word: mid-call it never comes again.
@@ -97,6 +104,7 @@ export const CUES = {
     '(הודעת מערכת: משפט הפתיחה שהכנת לא הושמע ללקוח – הוא עוד לא שמע ממך כלום. אם זה משיבון – end_call עם voicemail, בלי לומר כלום. אחרת – לפתוח עכשיו במשפט הפתיחה מהשלב הראשון בזרימת השיחה, כולל ההצגה העצמית, ולהגיב למה שאמר.)',
   open: '(הודעת מערכת: השיחה התחברה והלקוח על הקו, ועוד לא שמע ממך כלום. לפתוח את השיחה עכשיו במשפט הפתיחה מהשלב הראשון בזרימת השיחה.)',
   silence: '(הודעת מערכת: שקט על הקו כבר כמה שניות. הלקוח לא עונה.)',
+  noReply: '(הודעת מערכת: הלקוח ענה בקצרה ומחכה לתגובה שלך. להגיב למה שאמר; אם לא ברור מה אמר – לבקש בנימוס שיחזור.)',
   hangup: '(הודעת מערכת: אין מענה על הקו. לומר רק את המשפט: "נראה שלא שומעים, נדבר בהזדמנות אחרת. יום נעים, להתראות.")',
   // The caller cut in and we stopped the bot's voice ourselves: Gemini had already made the whole answer and thinks
   // it was all said. On a call (24.11) the cut answer ended with "לשלוח לך קישור?", the caller never heard it, and
@@ -234,6 +242,8 @@ export class CallAgent extends EventEmitter {
     this.turns = []; // latency per turn, for /test/metrics
     this.botEndedAt = 0;
     this.leadVoicedFrames = 0;
+    this.reply = null; // the caller's words since the bot last finished: { ms, first, last, cued } (NO_REPLY_CUE_MS)
+    this.geminiActivityAt = 0; // Gemini's own "the caller started talking" (for the log)
     this.ended = false;
     this.rec = null; // recording: { lead: [], agent: [] }
     this.warming = null; // while the warm-up turn runs: { at, done }
@@ -423,6 +433,7 @@ export class CallAgent extends EventEmitter {
     });
     a.on('voiceActivity', (va) => {
       if (va?.type === 'ACTIVITY_START') {
+        this.geminiActivityAt = performance.now();
         this.geminiHeard = true;
         this.callerSpoke = true;
         this._leadSpoke();
@@ -713,10 +724,19 @@ export class CallAgent extends EventEmitter {
       if (a && now - a.last < ANSWER_MS && a.start >= this.botEndedAt - ANSWER_START_MS) {
         if (!s) this.emit('line', { who: 'note', text: `a soft answer as the bot ended (${Math.round(a.last - a.start + 20)}ms): sent` });
         this._releaseHeld(a.start);
+        this._replyHeard(a.start, a.last);
       } else if (s && now - s.last < ANSWER_MS) this.emit('line', { who: 'note', text: `voice over the bot from its start (${this._segMs()}ms, ${this._levels()}): echo / people around, not sent` });
       Object.assign(this, { holding: false, held: [], seg: null, ans: null });
     }
+    if (voiced && level >= this._answerLevel()) this._replyHeard(now, now); // louder than the echo: the caller
     this._toAgent(frame);
+  }
+
+  /** The caller's voice from `from` to `to`, heard while the bot is silent: part of their answer. */
+  _replyHeard(from, to) {
+    const r = (this.reply ??= { ms: 0, first: from, last: to, cued: false });
+    r.ms += to - from + 20;
+    r.last = to;
   }
 
   /**
@@ -862,6 +882,7 @@ export class CallAgent extends EventEmitter {
       if (ms < 15000) this.turns.push({ turn: this.turns.length + 1, latency_ms: ms });
     }
     this.leadVoicedFrames = 0;
+    this.reply = null;
   }
 
   /** The next frame to play on the line (160 samples), or null for silence. */
@@ -956,6 +977,16 @@ export class CallAgent extends EventEmitter {
     const waiting = this.toolsPending > 0 || (this.waitingSince && now - this.waitingSince < 15000);
     const looking = now < this.lookingUntil; // the customer looks at the list (send_catalog's wait_s)
     if (now - this.lastVoice < 300 || speaking || waiting || looking || !this.opened) this.quietSince = now;
+
+    const r = this.reply;
+    // only an answer to something the bot said: the callee's "הלו" before it is the opening's (above)
+    const busy = speaking || waiting || looking || !this.opened || !this.agentSpoke || this.hangupState || this.ending;
+    if (r && !r.cued && !busy && r.ms >= REPLY_MIN_MS && r.ms <= REPLY_MAX_MS && now - r.last >= NO_REPLY_CUE_MS) {
+      r.cued = true;
+      const heard = this.geminiActivityAt >= r.first - 1000 ? 'Gemini heard speech' : 'Gemini heard no speech';
+      this.emit('line', { who: 'note', text: `the caller answered (${Math.round(r.ms)}ms) and the bot stayed silent ${Math.round(now - r.last)}ms (${heard}): reply cue` });
+      this._cue(CUES.noReply);
+    }
 
     const h = this.hangupState;
     if (h) {

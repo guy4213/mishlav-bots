@@ -989,6 +989,68 @@ describe("call agent", () => {
       });
     });
 
+    describe("a short answer Gemini doesn't answer (30.11, 23:52: 'כן', silence, 'אני אומר שכן')", () => {
+      const at = (rms: number) => new Int16Array(160).fill(Math.round(rms * 32768));
+      const line = async (rtp: FakeRtp, f: Int16Array, ms: number) => {
+        const start = performance.now();
+        const frames = Math.round(ms / 20);
+        for (let sent = 0; sent < frames; ) {
+          const due = Math.min(frames, Math.floor((performance.now() - start) / 20) + 1);
+          for (; sent < due; sent++) {
+            rtp.nextFrame();
+            rtp.emit("audio", f);
+          }
+          await wait(5);
+        }
+      };
+      /** The bot asks (0.5 s), then the line is quiet a moment. */
+      const asked = async () => {
+        const live = new FakeLive();
+        const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 0 });
+        const rtp = new FakeRtp();
+        agent.start(rtp);
+        live.emit("audio", Buffer.alloc(24000 * 0.5 * 2, 1));
+        live.emit("turnComplete");
+        await line(rtp, at(0), 1200); // played, and the echo hold is over
+        live.sent.length = 0;
+        return { live, agent, rtp };
+      };
+
+      it("a 'כן' with no reply: after 1.8 s of quiet the bot is told the caller is waiting - once", async () => {
+        const { live, agent, rtp } = await asked();
+        await line(rtp, at(0.06), 160); // "כן"
+        await line(rtp, at(0), 1500);
+        expect(live.sent).toEqual([]); // Gemini may still answer by itself
+        await line(rtp, at(0), 500);
+        expect(live.sent).toEqual([CUES.noReply]);
+        await line(rtp, at(0), 2000);
+        expect(live.sent).toEqual([CUES.noReply]); // not again
+        agent.end();
+      });
+
+      it("Gemini answers by itself: no cue", async () => {
+        const { live, agent, rtp } = await asked();
+        await line(rtp, at(0.06), 160);
+        await line(rtp, at(0), 1000);
+        live.emit("audio", Buffer.alloc(24000 * 1 * 2, 1)); // its answer
+        await line(rtp, at(0), 1500);
+        expect(live.sent).toEqual([]);
+        agent.end();
+      });
+
+      it("no cue for a long answer or a quiet line", async () => {
+        const { live, agent, rtp } = await asked();
+        await line(rtp, at(0.06), 1400); // a whole sentence: Gemini may take a moment more (a tool)
+        await line(rtp, at(0), 2500);
+        expect(live.sent).toEqual([]);
+        agent.end();
+        const quiet = await asked();
+        await line(quiet.rtp, at(0), 2500);
+        expect(quiet.live.sent).toEqual([]);
+        quiet.agent.end();
+      });
+    });
+
     it("heardPart: the share of the text that was played, cut at a word", () => {
       expect(heardPart("אחת שתיים שלוש ארבע", 60, 100)).toBe("אחת שתיים…"); // a half-said word is left out
       expect(heardPart("אחת שתיים", 99, 100)).toBe("אחת שתיים");
