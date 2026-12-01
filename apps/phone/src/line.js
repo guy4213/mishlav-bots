@@ -9,7 +9,7 @@ import { mp3, wav } from './audio.js';
 import { createDenoiser } from './denoise.js';
 import { CallAgent } from './call-agent.js';
 import { FixedLines } from './fixed-lines.js';
-import { buildSetup, DEFAULT_PHONE_MODEL, DEFAULT_VOICE, GeminiLive, PHONE_VOICES } from './gemini-live.js';
+import { buildSetup, DEFAULT_PHONE_MODEL, DEFAULT_VOICE, GeminiLive, PHONE_MODELS, PHONE_VOICES } from './gemini-live.js';
 import { buildInstructions, loadToolDefinitions, ToolsClient } from './mishlav.js';
 import { dialable, maskNumber } from './numbers.js';
 import { usageLine } from './usage.js';
@@ -82,6 +82,7 @@ export class PhoneLine extends EventEmitter {
     this.answer = answer; // answer incoming calls
     this.record = record ?? env.record ?? false;
     this.recordings = new Map(); // call_id -> its recording file, until the call's 'ended'
+    this.callModels = new Map(); // call_id -> the Gemini model it runs on (picked per call), until its 'ended'
     this.incoming = incoming; // scenario / name / day for incoming calls (default: the active test session)
     this.ua = null;
     this.registered = false;
@@ -183,7 +184,7 @@ export class PhoneLine extends EventEmitter {
    * 'ended' for that. Throws on a bad number, a busy line, or a bot that can't be prepared.
    * ringTimeoutMs: no answer by then -> the call is cancelled and ends like any unanswered call.
    */
-  async dial(rawNumber, { scenario, name, day, gender, voice, ringTimeoutMs, notes } = {}) {
+  async dial(rawNumber, { scenario, name, day, gender, voice, model, ringTimeoutMs, notes } = {}) {
     if (!this.registered) throw new Error(this.error || 'the line is not registered with Zadarma');
     if (this.call) throw new Error('a call is already running on the line');
     const number = dialable(rawNumber);
@@ -191,7 +192,7 @@ export class PhoneLine extends EventEmitter {
     this.call = { id: callId, direction: 'out', number, scenario: scenario ?? null, started_at: new Date().toISOString(), sip: null };
     let prep;
     try {
-      prep = await this._prepare(callId, { scenario, name, day, gender, voice, notes });
+      prep = await this._prepare(callId, { scenario, name, day, gender, voice, model, notes });
     } catch (err) {
       this._finish(callId, `could not prepare the bot: ${err.message}`);
       throw err;
@@ -321,14 +322,15 @@ export class PhoneLine extends EventEmitter {
     this.emit('ended', {
       call_id: callId,
       reason,
-      ...(usage?.messages && { usage: { model: this.env.model, input: usage.input, output: usage.output } }),
+      ...(usage?.messages && { usage: { model: this.callModels.get(callId) ?? this.env.model, input: usage.input, output: usage.output } }),
       ...(recording && { recording }),
       ...(talkSec !== undefined && { talk_sec: talkSec }),
     });
+    this.callModels.delete(callId);
   }
 
   /** One call's bot: prompt variables, Gemini session and tools client. */
-  async _prepare(callId, { scenario, name, day, gender, voice, notes }) {
+  async _prepare(callId, { scenario, name, day, gender, voice, model, notes }) {
     const e = this.env;
     const tools = new ToolsClient({ baseUrl: e.baseUrl, secret: e.secret, provider: 'C', callId });
     const session = await tools.currentSession();
@@ -336,8 +338,11 @@ export class PhoneLine extends EventEmitter {
     const ctx = await tools.callContext({ scenario, firstName: name, dayId: day, gender, notes });
     // a voice picked for this test call (the dashboard), else the line's
     const callVoice = PHONE_VOICES.includes(voice) ? voice : e.voice;
+    // and a model: one picked for this test call or for every call (the dashboard), else the line's PHONE_GEMINI_MODEL
+    const callModel = PHONE_MODELS.includes(model) ? model : e.model;
+    this.callModels.set(callId, callModel);
     const setup = buildSetup({
-      model: e.model,
+      model: callModel,
       voice: callVoice,
       instructions: buildInstructions(this.root, ctx.variables),
       tools: this.toolDefs,
@@ -358,13 +363,13 @@ export class PhoneLine extends EventEmitter {
       linkSending: () => this.fixed.linkSending(callVoice),
     });
     if (this.call?.id === callId) this.call.firstName = ctx.variables.first_name;
-    this.log(`call ${callId}: scenario ${ctx.scenario ?? '-'}, first_name ${ctx.variables.first_name} (${GENDER_HE[customerGender] ?? customerGender}), day ${ctx.variables.interested_day_id}, voice ${callVoice}, noise filter ${denoiser ? 'on' : 'off'}, turns by ${e.manualVad ? 'the line' : 'Gemini'}`, callId);
-    return { callId, tools, session, agent, scenario: ctx.scenario };
+    this.log(`call ${callId}: scenario ${ctx.scenario ?? '-'}, first_name ${ctx.variables.first_name} (${GENDER_HE[customerGender] ?? customerGender}), day ${ctx.variables.interested_day_id}, model ${callModel}, voice ${callVoice}, noise filter ${denoiser ? 'on' : 'off'}, turns by ${e.manualVad ? 'the line' : 'Gemini'}`, callId);
+    return { callId, tools, session, agent, scenario: ctx.scenario, model: callModel };
   }
 
   /** Runs a call that is already up on the line (SIP + RTP) to its end. Resolves with the end reason. */
   _run({ call, rtp, prep }) {
-    const { callId, tools, session, agent } = prep;
+    const { callId, tools, session, agent, model } = prep;
     if (this.call?.id === callId) this.call.agent = agent; // the server's updates for this call's bot (notify)
     const logDir = this.env.logDir;
     return new Promise((resolveCall) => {
@@ -398,8 +403,8 @@ export class PhoneLine extends EventEmitter {
           call_id: callId,
           turns: agent.turns,
           duration_sec: secs,
-          source: `zadarma-phone/${this.env.model}`,
-          ...(usage.messages && { ai_usage: { model: this.env.model, input: usage.input, output: usage.output } }),
+          source: `zadarma-phone/${model}`,
+          ...(usage.messages && { ai_usage: { model, input: usage.input, output: usage.output } }),
         });
         const lat = agent.turns.map((t) => t.latency_ms);
         this.log(`latency: ${lat.length ? `${lat.length} turns, median ${lat.sort((a, b) => a - b)[Math.floor(lat.length / 2)]}ms` : 'no turns'}${posted ? '' : ' (metrics not posted)'}`, callId);

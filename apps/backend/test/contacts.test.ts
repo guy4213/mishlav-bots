@@ -1,6 +1,7 @@
 import type { NotesSummarizer } from "../src/notes";
 import { EventEmitter } from "node:events";
 import { describe, expect, it } from "vitest";
+import { mayCall } from "../src/access";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -98,6 +99,13 @@ class FakeStore implements ContactStore {
   }
   async setBotVoice(voice: string | null) {
     this.voice = voice;
+  }
+  model: string | null = null;
+  async botModel() {
+    return this.model;
+  }
+  async setBotModel(model: string | null) {
+    this.model = model;
   }
   async saveRecording(callId: string, file: string) {
     this.recordings.push([callId, file]);
@@ -285,6 +293,25 @@ describe("Supabase contacts: which record, when", () => {
     line.emit("ended", { call_id: "call-1", reason: "local", recording: "/tmp/logs/recordings/call-1.wav" });
     await settle();
     expect(store.recordings).toEqual([["call-1", "/tmp/logs/recordings/call-1.wav"]]);
+  });
+
+  it("every call uses the model the team picked (Guy, 1.12: 3.1 / 3.8 / 3.8 Extended); a test call's own model wins", async () => {
+    const { store, line, app, post } = await setup();
+    const got = (await app.inject({ method: "GET", url: "/api/admin/model", headers: AUTH })).json();
+    expect(got).toMatchObject({ ok: true, model: null, server_model: "gemini-3.1-flash-live-preview" });
+    expect(got.models).toEqual(["gemini-3.1-flash-live-preview", "gemini-3.8-live", "gemini-3.8-live-extended-thinking"]);
+    expect(got.labels["gemini-3.8-live-extended-thinking"]).toContain("ניסיוני");
+    const bad = await app.inject({ method: "POST", url: "/api/admin/model", headers: AUTH, payload: { model: "gemini-9" } });
+    expect(bad.statusCode).toBe(400);
+    await app.inject({ method: "POST", url: "/api/admin/model", headers: AUTH, payload: { model: "gemini-3.8-live" } });
+    expect(store.model).toBe("gemini-3.8-live");
+    await post("/test/phone/call", { contact_id: ID });
+    expect((line.dialed[0] as [string, { model?: string }])[1].model).toBe("gemini-3.8-live"); // the dashboard's pick
+    line.emit("ended", { call_id: "call-1", reason: "local" });
+    await settle();
+    await post("/test/phone/call", { contact_id: ID, model: "gemini-3.8-live-extended-thinking" });
+    expect((line.dialed[1] as [string, { model?: string }])[1].model).toBe("gemini-3.8-live-extended-thinking"); // this call's own
+    expect(mayCall("mishlav", "POST", "/api/admin/model")).toBe(false); // the model is ours
   });
 
   it("every call uses the voice the team picked in the dashboard; a test call's own voice wins", async () => {

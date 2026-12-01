@@ -50,6 +50,8 @@ export interface CallOptions {
   gender?: "male" | "female" | "unknown";
   /** a Gemini voice for this call (one of PHONE_VOICES), else the line's PHONE_VOICE */
   voice?: string;
+  /** a Gemini Live model for this call (one of PHONE_MODELS), else the line's PHONE_GEMINI_MODEL */
+  model?: string;
   /** no answer by then: cancel (ends like any unanswered call). Outgoing calls only. */
   ringTimeoutMs?: number;
   /** a follow-up call: the contact's recent notes (Gold), so the bot knows what was said before */

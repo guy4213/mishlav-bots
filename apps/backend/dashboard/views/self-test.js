@@ -25,7 +25,7 @@ export default {
       $("stCard").innerHTML = errorState(e.message);
       return;
     }
-    const { phone, days, voices = [], voice } = S.info;
+    const { phone, days, voices = [], voice, models = [], model } = S.info;
     $("stCard").innerHTML = `<div class="card-head"><h2>📞 הבוט יתקשר אליך</h2></div>
       <div class="card-body stack">
         <div id="stLine"></div>
@@ -35,6 +35,9 @@ export default {
         </label>
         <label class="field full">קול הבוט בשיחה הזאת
           <select id="stVoice">${voices.map((v) => `<option value="${esc(v.id)}"${v.id === voice ? " selected" : ""}>${esc(v.id)} – ${esc(v.he)}${v.id === voice ? " (הקול הנוכחי)" : ""}</option>`).join("")}</select>
+        </label>
+        <label class="field full">מודל בשיחה הזאת
+          <select id="stModel">${models.map((m) => `<option value="${esc(m.id)}"${m.id === model ? " selected" : ""}>${esc(m.he)}${m.id === model ? " (הנוכחי)" : ""}</option>`).join("")}</select>
         </label>
         <div class="row">
           <button class="btn success lg" id="stDial">📞 התקשרו אליי</button>
@@ -77,7 +80,8 @@ export default {
       try {
         const day = $("stDay").value;
         const voice = $("stVoice")?.value;
-        const r = await post("/api/me/test-call", { ...(day ? { day_id: day } : {}), ...(voice ? { voice } : {}) });
+        const model = $("stModel")?.value;
+        const r = await post("/api/me/test-call", { ...(day ? { day_id: day } : {}), ...(voice ? { voice } : {}), ...(model ? { model } : {}) });
         S.callId = r.call_id;
         S.following = true;
         $("stConvo").innerHTML = `<p class="muted small">מחכה שתענה…</p>`;

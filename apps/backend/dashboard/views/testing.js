@@ -37,6 +37,9 @@ export default {
                 <label class="field full">קול הבוט <select id="phVoice">
                   <option value="">הקול שנבחר בסקירה</option>
                 </select></label>
+                <label class="field full">מודל <select id="phModel">
+                  <option value="">המודל שנבחר בסקירה</option>
+                </select></label>
               </div>
               <div class="row">
                 <button class="btn success lg" id="phDial">📞 חייג</button>
@@ -69,6 +72,9 @@ export default {
     get("/api/admin/voice")
       .then((r) => $("phVoice")?.insertAdjacentHTML("beforeend", r.voices.map((v) => `<option value="${esc(v)}">${esc(v)} – ${esc(r.labels?.[v] ?? "")}</option>`).join("")))
       .catch(() => {}); // no Supabase: the server's voice only
+    get("/api/admin/model")
+      .then((r) => $("phModel")?.insertAdjacentHTML("beforeend", r.models.map((m) => `<option value="${esc(m)}">${esc(r.labels?.[m] ?? m)}</option>`).join("")))
+      .catch(() => {});
     const reloadGold = mountGoldCard($("phGold"));
     // a test WhatsApp: the approved template with a real study day and its link, without a call
     $("waNumber").value = (() => { try { return localStorage.getItem("mishlav_phone") ?? ""; } catch { return ""; } })();
@@ -245,7 +251,8 @@ export default {
         const body = contactId ? { contact_id: contactId } : { number, ...($("phName").value.trim() ? { name: $("phName").value.trim() } : {}) };
         if (!contactId) saveNumber(number);
         const voice = $("phVoice").value;
-        const r = await post("/test/phone/call", { ...body, ...(sc ? { scenario: sc } : {}), ...(voice ? { voice } : {}) });
+        const model = $("phModel").value;
+        const r = await post("/test/phone/call", { ...body, ...(sc ? { scenario: sc } : {}), ...(voice ? { voice } : {}), ...(model ? { model } : {}) });
         S.callId = r.call_id;
         S.calls = [];
         $("phTranscript").innerHTML = `<p class="muted small">מחכה שיענו...</p>`;

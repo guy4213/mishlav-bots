@@ -3,7 +3,9 @@
 // Mishlav prompt + knowledge and the 5 Mishlav tools instead of web search.
 import { EventEmitter } from 'node:events';
 
-export const DEFAULT_PHONE_MODEL = 'gemini-3.1-flash-live-preview';
+import { DEFAULT_PHONE_MODEL, MODEL_HE, PHONE_MODELS } from './models.js';
+
+export { DEFAULT_PHONE_MODEL, MODEL_HE, PHONE_MODELS };
 import { DEFAULT_VOICE, PHONE_VOICES } from './voices.js';
 
 export { DEFAULT_VOICE, PHONE_VOICES };
@@ -24,12 +26,17 @@ const LIVE_URL =
  */
 function modelSetup(model) {
   if (model.startsWith('gemini-2.5-')) return { generation: { thinkingConfig: { thinkingBudget: 0 } }, defaultVad: true };
+  // 3.8 Extended thinks before it answers: low, for the delay. It refuses tools it must wait for (the LiveKit worker
+  // saw it), so its tools go as they come: it may talk while one runs (Guy, 1.12: try it anyway)
+  if (model.includes('extended-thinking')) return { generation: { thinkingConfig: { thinkingLevel: 'low' } }, defaultVad: false };
+  // 3.8 doesn't wait for a tool's answer unless told: the line is built on waiting (the link, the goodbye)
+  if (model.startsWith('gemini-3.8-')) return { generation: {}, defaultVad: false, toolBehavior: 'BLOCKING' };
   return { generation: {}, defaultVad: false };
 }
 
 /** config/tools.json entries -> Live API function declarations (JSON Schema, as live_text.py sends them). */
-export function functionDeclarations(tools) {
-  return tools.map((t) => ({ name: t.name, description: t.description, parametersJsonSchema: t.parameters }));
+export function functionDeclarations(tools, behavior) {
+  return tools.map((t) => ({ name: t.name, description: t.description, parametersJsonSchema: t.parameters, ...(behavior && { behavior }) }));
 }
 
 /** The Live API `setup` message. */
@@ -42,9 +49,6 @@ export function buildSetup({
   silenceMs = DEFAULT_SILENCE_MS,
   manualVad = false,
 }) {
-  if (model.includes('extended-thinking')) {
-    throw new Error(`${model} needs non-blocking tools; the phone line supports the standard Live models only`);
-  }
   const info = modelSetup(model);
   return {
     model: `models/${model}`,
@@ -55,7 +59,7 @@ export function buildSetup({
       ...info.generation,
     },
     systemInstruction: { parts: [{ text: instructions }] },
-    ...(tools?.length && { tools: [{ functionDeclarations: functionDeclarations(tools) }] }),
+    ...(tools?.length && { tools: [{ functionDeclarations: functionDeclarations(tools, info.toolBehavior) }] }),
     // manualVad: the line tells Gemini when the caller starts and stops talking (activityStart / activityEnd).
     // Gemini's own detection missed short answers on the phone line - a "כן", "לא", "הכל טוב" of 0.1-0.4 s got no
     // transcript and no reply, or half of one became a made-up sentence (1.12, 07:41-07:54).

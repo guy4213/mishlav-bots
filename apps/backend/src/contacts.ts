@@ -171,6 +171,9 @@ export interface ContactStore {
   /** The voice the team picked in the dashboard for every call (dialer_control.voice); null: PHONE_VOICE. */
   botVoice?(): Promise<string | null>;
   setBotVoice?(voice: string | null): Promise<void>;
+  /** The Gemini Live model the team picked for every call (dialer_control.model); null: PHONE_GEMINI_MODEL. */
+  botModel?(): Promise<string | null>;
+  setBotModel?(model: string | null): Promise<void>;
 }
 
 /** One row of calls (the list leaves the transcript out). */
@@ -806,6 +809,15 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
 
   async setBotVoice(voice: string | null) {
     await this.req("PATCH", "/dialer_control?id=eq.true", { voice });
+  }
+
+  async botModel() {
+    const rows = await this.req<{ model: string | null }[]>("GET", "/dialer_control?select=model");
+    return rows[0]?.model ?? null;
+  }
+
+  async setBotModel(model: string | null) {
+    await this.req("PATCH", "/dialer_control?id=eq.true", { model });
   }
 
   // ---- the study days (study-days.ts): the dashboard edits them, the bot reads them every minute

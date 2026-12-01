@@ -44,6 +44,7 @@ import { ImportFileError, planImport, readGoldExcel } from "../gold-import";
 const IMPORT_MAX_BYTES = 25 * 1024 * 1024;
 const XLSX_TYPES = ["application/octet-stream", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"];
 import { DEFAULT_VOICE, PHONE_VOICES, VOICE_HE } from "../../../phone/src/voices.js";
+import { DEFAULT_PHONE_MODEL, MODEL_HE, PHONE_MODELS } from "../../../phone/src/models.js";
 import { CALL_ID, readTranscript } from "../transcripts";
 import type { PhoneHolder } from "./phone";
 import { toolCallsWhere } from "./test";
@@ -328,6 +329,29 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRoute
     try {
       await deps.contacts.setBotVoice(parsed.data.voice);
       return { ok: true, voice: parsed.data.voice, server_voice: serverVoice() };
+    } catch (err) {
+      return supabaseError(reply, err);
+    }
+  });
+
+  // ---- the Gemini Live model for every call (Guy, 1.12): compared on test calls, then picked here (kept in Supabase)
+  const serverModel = () => (PHONE_MODELS.includes(env.PHONE_GEMINI_MODEL ?? "") ? env.PHONE_GEMINI_MODEL! : DEFAULT_PHONE_MODEL);
+  app.get("/api/admin/model", async (_req, reply) => {
+    if (!deps.contacts?.botModel) return reply.code(409).send(noSupabase);
+    try {
+      return { ok: true, model: await deps.contacts.botModel(), server_model: serverModel(), models: PHONE_MODELS, labels: MODEL_HE };
+    } catch (err) {
+      return supabaseError(reply, err);
+    }
+  });
+  const ModelBody = z.strictObject({ model: z.enum(PHONE_MODELS as [string, ...string[]]).nullable() });
+  app.post("/api/admin/model", async (req, reply) => {
+    if (!deps.contacts?.setBotModel) return reply.code(409).send(noSupabase);
+    const parsed = ModelBody.safeParse(req.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ ok: false, error: "invalid_params", details: z.prettifyError(parsed.error) });
+    try {
+      await deps.contacts.setBotModel(parsed.data.model);
+      return { ok: true, model: parsed.data.model, server_model: serverModel() };
     } catch (err) {
       return supabaseError(reply, err);
     }

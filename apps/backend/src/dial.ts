@@ -74,11 +74,14 @@ export async function dialContact(deps: DialDeps, goldRecordId: string, opts: Di
   const watch = watchEnded(line);
   // the voice the team picked in the dashboard (a test call can try another); Supabase down: the line's own
   const voice = callOpts.voice || ((await deps.contacts.store.botVoice?.().catch(() => null)) ?? undefined);
+  // and the model picked for every call (סקירה → מודל הבוט), unless a test call tries another
+  const model = callOpts.model || ((await deps.contacts.store.botModel?.().catch(() => null)) ?? undefined);
   let callId: string;
   try {
     ({ call_id: callId } = await line.dial(toDial, {
       ...callOpts,
       voice,
+      model,
       name: callOpts.name ?? firstName(contact.full_name) ?? undefined,
       day: callOpts.day ?? contact.bot_state?.interested_day_id ?? undefined,
       gender: contact.bot_state?.customer_gender ?? undefined,
@@ -115,9 +118,10 @@ export async function dialTestCall(
   // the voice picked in the dashboard (סקירה → קול הבוט), unless this call tries another: "שיחה אליי" used to ignore
   // it and every self-call had the server's voice, so the voices "sounded the same" (Guy, 25.11)
   const voice = opts.voice || ((await contacts?.store.botVoice?.().catch(() => null)) ?? undefined);
+  const model = opts.model || ((await contacts?.store.botModel?.().catch(() => null)) ?? undefined);
   let callId: string;
   try {
-    ({ call_id: callId } = await line.dial(number, { ...opts, voice }));
+    ({ call_id: callId } = await line.dial(number, { ...opts, voice, model }));
   } catch (err) {
     if (watch) line.off("ended", watch.onEnded);
     throw err;

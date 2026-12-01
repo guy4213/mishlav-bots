@@ -11,6 +11,7 @@
  */
 import type { Settings } from "@mishlav/shared";
 import { PHONE_VOICES, VOICE_HE } from "../../../phone/src/voices.js";
+import { MODEL_HE, PHONE_MODELS } from "../../../phone/src/models.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { PhoneLine } from "../../../phone/src/line.js";
@@ -38,6 +39,8 @@ const DialRequest = z
     day: z.string().trim().max(100).optional(),
     /** a Gemini voice for this test call (the line checks it is one of PHONE_VOICES) */
     voice: z.string().trim().max(30).optional(),
+    /** a Gemini Live model for this test call (one of PHONE_MODELS) */
+    model: z.enum(PHONE_MODELS as [string, ...string[]]).optional(),
   })
   .refine((v) => v.number || v.contact_id, { message: "number or contact_id" });
 
@@ -56,6 +59,7 @@ export interface PhoneRouteDeps {
 const SelfDial = z.strictObject({
   day_id: z.string().trim().max(100).optional(),
   voice: z.enum(PHONE_VOICES as [string, ...string[]]).optional(),
+  model: z.enum(PHONE_MODELS as [string, ...string[]]).optional(),
 });
 
 export async function registerPhoneRoutes(app: FastifyInstance, holder: PhoneHolder, deps: PhoneRouteDeps): Promise<void> {
@@ -121,6 +125,9 @@ export async function registerPhoneRoutes(app: FastifyInstance, holder: PhoneHol
       // the bot's voices to try; voice = the one every call uses now (picked in סקירה, else the server's)
       voices: PHONE_VOICES.map((id) => ({ id, he: VOICE_HE[id] })),
       voice: (await deps.contacts?.store.botVoice?.().catch(() => null)) ?? holder.line?.status().voice ?? null,
+      // the models to try (Guy, 1.12); model = the one every call uses now
+      models: PHONE_MODELS.map((id) => ({ id, he: MODEL_HE[id] })),
+      model: (await deps.contacts?.store.botModel?.().catch(() => null)) ?? holder.line?.status().model ?? null,
     };
   });
   app.post("/api/me/test-call", async (req, reply) => {
@@ -143,6 +150,7 @@ export async function registerPhoneRoutes(app: FastifyInstance, holder: PhoneHol
           name: firstName(user.name) ?? undefined,
           ...(day ? { day } : {}),
           ...(parsed.data.voice ? { voice: parsed.data.voice } : {}),
+          ...(parsed.data.model ? { model: parsed.data.model } : {}),
           ringTimeoutMs: ringTimeoutMs(deps.settings),
         },
         { contact_name: user.name },

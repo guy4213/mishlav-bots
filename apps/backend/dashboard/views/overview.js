@@ -82,6 +82,39 @@ async function voiceCard(el) {
   };
 }
 
+/** מודל הבוט (Guy, 1.12): the Gemini Live model for every call - compared on test calls first, then picked here. */
+async function modelCard(el) {
+  const head = `<div class="card-head"><h2>מודל הבוט</h2></div>`;
+  let r;
+  try {
+    r = await get("/api/admin/model");
+  } catch (e) {
+    el.innerHTML = head + errorState(e.message, true);
+    return;
+  }
+  const opt = (m, cur) => `<option value="${esc(m)}"${m === cur ? " selected" : ""}>${esc(r.labels?.[m] ?? m)}</option>`;
+  el.innerHTML = `${head}<div class="card-body stack">
+      <label class="field full">המודל בכל השיחות <select id="ovModelSel">
+        <option value=""${r.model ? "" : " selected"}>ברירת המחדל של השרת (${esc(r.labels?.[r.server_model] ?? r.server_model)})</option>
+        ${r.models.map((m) => opt(m, r.model)).join("")}
+      </select></label>
+      <div class="row"><button class="btn primary sm" id="ovModelSave">שמירה</button>
+        <span class="small muted">חל מהשיחה הבאה. להשוות לפני שבוחרים: שיחת בדיקה עם מודל אחר במסך "בדיקות".</span></div>
+    </div>`;
+  el.querySelector("#ovModelSave").onclick = async (e) => {
+    const model = el.querySelector("#ovModelSel").value || null;
+    e.target.disabled = true;
+    try {
+      await post("/api/admin/model", { model });
+      toast(`המודל נשמר: ${model ? (r.labels?.[model] ?? model) : "ברירת המחדל של השרת"}`, "ok");
+    } catch (err) {
+      toast(err.message, "bad");
+    } finally {
+      e.target.disabled = false;
+    }
+  };
+}
+
 // ---- the period of the calls' numbers
 const PERIODS = [["today", "היום"], ["week", "7 ימים אחרונים"], ["month", "30 ימים אחרונים"], ["all", "מכל הזמנים"], ["custom", "טווח תאריכים"]];
 const PERIOD_KEY = "overview-period";
@@ -182,7 +215,7 @@ export default {
         </div>
         <div class="stack">
           <div id="ovDialer"></div>
-          ${isAdmin() ? `<div class="card" id="ovLimitCard"></div><div class="card" id="ovVoice"></div>` : ""}
+          ${isAdmin() ? `<div class="card" id="ovLimitCard"></div><div class="card" id="ovVoice"></div><div class="card" id="ovModel"></div>` : ""}
           <div id="ovQueue"></div>
           <div class="card" id="ovTasks"></div>
         </div>
@@ -191,6 +224,7 @@ export default {
     if (isAdmin()) {
       limitCard($r("ovLimitCard")); // the pilot's daily limit: ours
       voiceCard($r("ovVoice")); // the bot's voice: ours
+      modelCard($r("ovModel")); // the bot's model: ours
     }
     const showPeriod = () => {
       root.querySelectorAll("#ovPeriod button").forEach((b) => b.classList.toggle("on", b.dataset.p === period.name));

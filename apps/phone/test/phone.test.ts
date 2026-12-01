@@ -157,8 +157,16 @@ describe("Gemini Live setup", () => {
     expect(own.realtimeInputConfig.automaticActivityDetection.startOfSpeechSensitivity).toBe("START_SENSITIVITY_HIGH");
   });
 
-  it("refuses the extended-thinking model (needs non-blocking tools)", () => {
-    expect(() => buildSetup({ model: "gemini-3.8-live-extended-thinking", instructions: "x", tools: [] })).toThrow();
+  it("per model (Guy, 1.12): 3.8 is told to wait for the tools; Extended thinks low and its tools go as they come", () => {
+    const tools = loadToolDefinitions(ROOT);
+    const behaviors = (model: string) =>
+      buildSetup({ model, instructions: "x", tools }).tools[0].functionDeclarations.map((d: { behavior?: string }) => d.behavior);
+    expect(new Set(behaviors("gemini-3.1-flash-live-preview"))).toEqual(new Set([undefined])); // as it has been
+    expect(new Set(behaviors("gemini-3.8-live"))).toEqual(new Set(["BLOCKING"]));
+    expect(new Set(behaviors("gemini-3.8-live-extended-thinking"))).toEqual(new Set([undefined])); // it refuses BLOCKING
+    const ext = buildSetup({ model: "gemini-3.8-live-extended-thinking", instructions: "x", tools: [] });
+    expect(ext.generationConfig.thinkingConfig).toEqual({ thinkingLevel: "low" });
+    expect(buildSetup({ model: "gemini-3.8-live", instructions: "x", tools: [] }).generationConfig.thinkingConfig).toBeUndefined();
   });
 });
 
