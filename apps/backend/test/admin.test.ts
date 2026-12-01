@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type {
@@ -16,6 +16,7 @@ import type {
   RepTaskRow,
   RepTasksQuery,
   NewContact,
+  Contact,
 } from "../src/contacts";
 import { mayCall } from "../src/access";
 import { searchFilter, toE164 } from "../src/contacts";
@@ -139,6 +140,15 @@ class FakeStore implements ContactStore, AdminStore {
   }
   async addContact(c: NewContact) {
     this.added.push(c);
+  }
+  inserted: Contact[] = [];
+  // what is here: the sample file's first lead, with the test phone
+  importHere = { ids: new Set(["a000000000000001demo"]), phones: new Map([["+972534271418", "a000000000000001demo"]]) };
+  async importKeys() {
+    return this.importHere;
+  }
+  async insertContacts(rows: Contact[]) {
+    this.inserted.push(...rows);
   }
   async recentContacts(limit: number) {
     this.asked.push(["recent", limit]);
@@ -316,6 +326,30 @@ describe("management API (/api/admin)", () => {
     expect(r.body.split("\r\n")[0]).toContain("סיכום שיחה אחרונה,הערות הבוט");
     expect(store.asked).toContainEqual(["export", { q: "רועי", status: "do_not_call" }]);
     expect(mayCall("mishlav", "GET", "/api/admin/contacts-export")).toBe(true);
+  });
+
+  it("Gold's Excel: a summary first, and only on commit the new leads load (Guy, 1.12)", async () => {
+    const { app, store } = await setup();
+    const file = readFileSync(join(__dirname, "..", "fixtures", "gold-sample.xlsx"));
+    const send = (url: string, payload: Buffer) =>
+      app.inject({ method: "POST", url, headers: { ...AUTH, "content-type": "application/octet-stream" }, payload });
+    // all 10 sample leads are on the test phone, which is already here: 1 existing (same id), 9 duplicates
+    const preview = await send("/api/admin/contacts-import", file);
+    expect(preview.statusCode).toBe(200);
+    expect(preview.json()).toMatchObject({ ok: true, committed: false, rows: 10, new: 0, existing: 1, duplicates: 9 });
+    expect(preview.json().duplicate_list[0]).toMatchObject({ phone: "0534271418", same_as: "a000000000000001demo" });
+    expect(store.inserted).toEqual([]);
+    const commit = await send("/api/admin/contacts-import?commit=1", file);
+    expect(commit.json()).toMatchObject({ committed: true, new: 0 });
+    expect(store.inserted).toEqual([]); // nothing new: nothing written
+    store.importHere = { ids: new Set(), phones: new Map() }; // an empty database: the first loads, 9 are its duplicates
+    const first = await send("/api/admin/contacts-import?commit=1", file);
+    expect(first.json()).toMatchObject({ committed: true, new: 1, new_dialed: 1, duplicates: 9 });
+    expect(store.inserted.map((c) => c.gold_record_id)).toEqual(["a000000000000001demo"]);
+    const bad = await send("/api/admin/contacts-import", Buffer.from("not excel"));
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().error).toBe("bad_file");
+    expect(mayCall("mishlav", "POST", "/api/admin/contacts-import")).toBe(true);
   });
 
   it("a lead added by hand: dialed like Gold's leads, the phone written as Gold writes it, never twice", async () => {

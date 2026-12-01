@@ -71,6 +71,7 @@ export default {
         <span class="muted small" id="cCount"></span>
         <span class="spacer"></span>
         <button class="btn sm" id="cExport" title="כל הלקוחות שמתאימים לחיפוש ולמצב, בקובץ שנפתח באקסל">${icon("download")} ייצוא לאקסל</button>
+        <button class="btn sm" id="cImport" title="ייצוא הלקוחות מגולד: נטענים רק לקוחות חדשים">${icon("plus")} טעינת אקסל מגולד</button>
         <button class="btn primary sm" id="cAdd">${icon("plus")} הוספת לקוח</button>
       </div>
       <div class="card"><div id="cBody">${loadingState(8)}</div><div id="cPager"></div></div>`;
@@ -136,6 +137,7 @@ export default {
       }
     });
     $("cAdd").addEventListener("click", () => openAddContact());
+    $("cImport").addEventListener("click", () => openImport());
     body.addEventListener("click", (e) => {
       const tr = e.target.closest("tr[data-id]");
       if (tr) openContact(tr.dataset.id);
@@ -208,6 +210,77 @@ function openAddContact() {
       $("acNote").innerHTML = esc(err.message);
       $("acSave").disabled = false;
     }
+  });
+}
+
+/** Gold's Excel (the file itself is the request body): POST /api/admin/contacts-import[?commit=1]. */
+async function sendExcel(file, commit) {
+  const res = await fetch(`/api/admin/contacts-import${commit ? "?commit=1" : ""}`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { ...authHeaders(), "content-type": "application/octet-stream" },
+    body: file,
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json.ok === false) throw new Error(json.message_he || `HTTP ${res.status}`);
+  return json;
+}
+
+/**
+ * Gold's Excel from a Mishlav rep (Guy, 1.12: once a month or so, often the whole list again). First what the file
+ * holds - new, already here, duplicates - and only on "טעינה" the new leads go in.
+ */
+function openImport() {
+  const d = openDrawer({ title: "טעינת אקסל מגולד", sub: "נטענים רק לקוחות חדשים – מי שכבר קיים לא משתנה" });
+  d.body.innerHTML = `<div class="stack">
+      <p class="small" style="margin:0">מייצאים מגולד את רשימת הלקוחות לאקסל (כמו תמיד) ובוחרים כאן את הקובץ. אפשר להעלות את כל הרשימה – לקוח שכבר אצלנו לא ייטען שוב.</p>
+      <label class="field full">קובץ אקסל מגולד <input id="imFile" type="file" accept=".xlsx"></label>
+      <div id="imOut"></div>
+    </div>`;
+  const $ = (id) => d.body.querySelector(`#${id}`);
+  const out = $("imOut");
+  const n = (v) => Number(v).toLocaleString("he-IL");
+  $("imFile").addEventListener("change", async () => {
+    const file = $("imFile").files?.[0];
+    if (!file) return;
+    out.innerHTML = loadingState(3);
+    let r;
+    try {
+      r = await sendExcel(file, false);
+    } catch (err) {
+      out.innerHTML = errorState(err.message, true);
+      return;
+    }
+    const line = (label, value, note = "") => `<dt>${esc(label)}</dt><dd><b class="num">${n(value)}</b>${note ? ` <span class="muted small">${esc(note)}</span>` : ""}</dd>`;
+    const dups = r.duplicate_list ?? [];
+    out.innerHTML = `
+      <dl class="kv">
+        ${line("שורות בקובץ", r.rows)}
+        ${line("חדשים – ייטענו", r.new, r.new ? `(${n(r.new_dialed)} מהם בקורסים שהבוט מתקשר אליהם)` : "")}
+        ${line("כבר קיימים – לא ייטענו", r.existing, "אותו מזהה בגולד")}
+        ${line("כפולים – לא ייטענו", r.duplicates, "אותו טלפון כמו לקוח אחר")}
+        ${r.no_phone ? line("בלי טלפון תקין – לא ייטענו", r.no_phone) : ""}
+        ${r.repeated ? line("מופיעים פעמיים בקובץ", r.repeated, "נספרו פעם אחת") : ""}
+        ${r.no_id ? line("בלי מזהה – לא ייטענו", r.no_id) : ""}
+      </dl>
+      ${dups.length ? `<details style="margin:10px 0"><summary class="small">הכפולים (${n(r.duplicates)})</summary>
+        <div class="table-wrap short"><table class="data"><thead><tr><th>שם</th><th>טלפון</th><th>כמו הלקוח</th></tr></thead><tbody>
+        ${dups.map((x) => `<tr><td>${esc(x.full_name ?? x.gold_record_id)}</td><td class="ltr num">${esc(x.phone)}</td><td class="ltr small">${esc(x.same_as)}</td></tr>`).join("")}
+        </tbody></table></div></details>` : ""}
+      <div class="row">${r.new ? `<button class="btn primary" id="imGo">${icon("check")} טעינת ${n(r.new)} לקוחות חדשים</button>` : `<span class="muted">אין לקוחות חדשים לטעון.</span>`}<span class="small" id="imNote"></span></div>`;
+    $("imGo")?.addEventListener("click", async () => {
+      $("imGo").disabled = true;
+      $("imNote").textContent = "טוען…";
+      try {
+        const done = await sendExcel(file, true);
+        toast(`נטענו ${n(done.new)} לקוחות חדשים`, "ok");
+        out.innerHTML = `<p class="small" style="margin:0">✓ נטענו ${n(done.new)} לקוחות חדשים. הבוט יתחיל להתקשר אליהם לפי התור.</p>`;
+        $("imFile").value = "";
+      } catch (err) {
+        $("imNote").textContent = err.message;
+        $("imGo").disabled = false;
+      }
+    });
   });
 }
 

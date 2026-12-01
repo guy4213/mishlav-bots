@@ -146,6 +146,10 @@ M1 ──► M2 ──► M3 ──┐
 - [ ] Lecturer names said wrong ("אפי"): nikud in the "ימי עיון" tab, once we know how it is said; gender mistakes: examples from real calls
 - [ ] Ofer: what "categories by field / a separate customer list" means · Tzachi: what of ours shows in Gold, and where
 - [ ] Gold: leads added by hand have ids `MANUAL-…` - does Gold take them in its pull?
+- [x] New leads from Gold's Excel in the dashboard (לקוחות → טעינת אקסל מגולד, v1.52): a summary first (new / already here /
+      duplicates), then only the new ones load. Already here = same Gold record id; duplicate = one of its phones on another
+      lead or earlier in the file. Left: leads already here that changed in Gold (a rep marked "registered" / "don't call")
+      are not updated - needs Mishlav's status list
 - [ ] Later: "did you already do a study day this year?"; Mishlav editing details themselves
 
 ## The bot's voice and gendered words (1.12)

@@ -10,6 +10,8 @@
  *   GET  /api/admin/contacts?q=&status=&page= -> all contacts by name, searched in the database, 50 a page
  *   GET  /api/admin/stream              -> Server-Sent Events: "contacts" when a contact changed (re-read the screen)
  *   GET  /api/admin/contacts-export?q=&status= -> the same contacts, every page, as a CSV for Excel
+ *   POST /api/admin/contacts-import[?commit=1]  -> Gold's Excel (the file as the body): what is new, existing,
+ *                                                  duplicate; with commit=1 the new leads are loaded (gold-import.ts)
  *   POST /api/admin/contacts            {full_name, phone, email?, company?, notes?, day_id?} -> a lead added by hand
  *   GET  /api/admin/contacts/:id        -> one contact + all its rep tasks + its calls, newest first
  *   GET  /api/admin/calls?origin=dialer|manual|all&recorded=1&page= -> calls newest first, with the contact's name, 50 a page
@@ -36,6 +38,11 @@ import type { KnowledgeBase } from "../knowledge";
 import type { ServerLog } from "../serverlog";
 import { linkTemplateValues, type WhatsAppSender } from "../whatsapp";
 import { splitNotes } from "../notes";
+import { ImportFileError, planImport, readGoldExcel } from "../gold-import";
+
+/** Gold's export of all the leads is ~1-3 MB; the rest of the API takes 64 KB bodies. */
+const IMPORT_MAX_BYTES = 25 * 1024 * 1024;
+const XLSX_TYPES = ["application/octet-stream", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"];
 import { DEFAULT_VOICE, PHONE_VOICES, VOICE_HE } from "../../../phone/src/voices.js";
 import { CALL_ID, readTranscript } from "../transcripts";
 import type { PhoneHolder } from "./phone";
@@ -383,6 +390,50 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRoute
       });
       deps.changes?.notify();
       return { ok: true, gold_record_id: id };
+    } catch (err) {
+      return supabaseError(reply, err);
+    }
+  });
+
+  // ---- Gold's Excel uploaded by a Mishlav rep (Guy, 1.12: until Gold is connected; often the whole list again).
+  // First without commit: the dashboard shows what is new, existing and duplicate; then commit=1 loads the new ones.
+  app.addContentTypeParser(XLSX_TYPES, { parseAs: "buffer", bodyLimit: IMPORT_MAX_BYTES }, (_req, body, done) => done(null, body));
+  app.post("/api/admin/contacts-import", { bodyLimit: IMPORT_MAX_BYTES }, async (req, reply) => {
+    if (!deps.admin?.importKeys || !deps.admin.insertContacts || !deps.settings) return reply.code(409).send(noSupabase);
+    if (!Buffer.isBuffer(req.body) || !req.body.length) {
+      return reply.code(400).send({ ok: false, error: "no_file", message_he: "לא התקבל קובץ" });
+    }
+    const commit = query(req.query).commit === "1";
+    let rows;
+    try {
+      rows = await readGoldExcel(req.body, deps.settings.gold_import);
+    } catch (err) {
+      if (err instanceof ImportFileError) return reply.code(400).send({ ok: false, error: "bad_file", message_he: err.message_he });
+      throw err;
+    }
+    try {
+      const plan = planImport(rows, await deps.admin.importKeys());
+      if (commit && plan.fresh.length) {
+        await deps.admin.insertContacts(plan.fresh);
+        deps.changes?.notify();
+        req.log.info({ loaded: plan.fresh.length, by: req.principal?.user?.name }, "gold excel loaded");
+      }
+      const courses = new Set(deps.settings.dialing.requested_courses);
+      return {
+        ok: true,
+        committed: commit,
+        rows: plan.rows,
+        new: plan.fresh.length,
+        // of the new ones, those the dialer calls (its courses)
+        new_dialed: plan.fresh.filter((c) => c.requested_course && courses.has(c.requested_course.trim())).length,
+        existing: plan.existing,
+        duplicates: plan.duplicates.length,
+        repeated: plan.repeated,
+        no_id: plan.noId,
+        no_phone: plan.noPhone.length,
+        new_sample: plan.fresh.slice(0, 5).map((c) => c.full_name ?? c.gold_record_id),
+        duplicate_list: plan.duplicates.slice(0, 100),
+      };
     } catch (err) {
       return supabaseError(reply, err);
     }

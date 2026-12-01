@@ -34,6 +34,7 @@ const MISHLAV: [method: string, path: RegExp][] = [
   ["GET", new RegExp(`^/api/admin/contacts(/${SEG})?$`)],
   ["GET", /^\/api\/admin\/contacts-export$/], // the contacts screen as Excel (the removal list, Eden 30.11)
   ["POST", /^\/api\/admin\/contacts$/], // a lead added by hand (called the college, wrote by email)
+  ["POST", /^\/api\/admin\/contacts-import$/], // Gold's Excel: new leads only (Guy, 1.12)
   ["GET", /^\/api\/admin\/stream$/], // "the contacts changed": the screens they see re-read
   ["GET", new RegExp(`^/api/admin/calls(/${SEG}(/recording)?)?$`)],
   ["GET", /^\/api\/admin\/rep-tasks$/],

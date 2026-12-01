@@ -286,6 +286,10 @@ export interface AdminStore {
   contactsByPhone?(phone: string): Promise<ContactRecord[]>;
   /** A lead added by hand in the dashboard (Eden: one who called the college or wrote, not in Gold). */
   addContact?(contact: NewContact): Promise<void>;
+  /** Every lead's record id and dialable phones (gold-import.ts: what an uploaded Excel already has here). */
+  importKeys?(): Promise<{ ids: Set<string>; phones: Map<string, string> }>;
+  /** New leads from Gold's Excel (gold-import.ts); a record id already here is skipped. */
+  insertContacts?(rows: Contact[]): Promise<void>;
 }
 
 /** A lead added by hand: Gold's columns that a person types in, and the study day they asked about. */
@@ -516,6 +520,35 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
     await this.req("POST", "/contacts", gold, { prefer: "return=minimal" }); // the trigger makes its bot_state row
     if (interested_day_id) {
       await this.req("PATCH", `/bot_state?gold_record_id=eq.${encodeURIComponent(gold.gold_record_id)}`, { interested_day_id }, { prefer: "return=minimal" });
+    }
+  }
+
+  async importKeys() {
+    const ids = new Set<string>();
+    const phones = new Map<string, string>();
+    for (let offset = 0; ; offset += 1000) {
+      const rows = await this.req<Pick<Contact, "gold_record_id" | "phone" | "phone2" | "phone3">[]>(
+        "GET",
+        `/contacts?select=gold_record_id,phone,phone2,phone3&${NOT_TEST}&order=gold_record_id.asc&limit=1000&offset=${offset}`,
+      );
+      for (const r of rows) {
+        ids.add(r.gold_record_id);
+        for (const p of [r.phone, r.phone2, r.phone3]) {
+          const n = toE164(p);
+          if (n && !isPlaceholderPhone(n) && !phones.has(n)) phones.set(n, r.gold_record_id);
+        }
+      }
+      if (rows.length < 1000) break;
+    }
+    return { ids, phones };
+  }
+
+  async insertContacts(rows: Contact[]) {
+    // 500 a request; a record id already here is left as it is (its bot_state row comes from the insert trigger)
+    for (let i = 0; i < rows.length; i += 500) {
+      await this.req("POST", "/contacts?on_conflict=gold_record_id", rows.slice(i, i + 500), {
+        prefer: "resolution=ignore-duplicates,return=minimal",
+      });
     }
   }
 
