@@ -40,6 +40,7 @@ export function buildSetup({
   tools,
   temperature = 0.6,
   silenceMs = DEFAULT_SILENCE_MS,
+  manualVad = false,
 }) {
   if (model.includes('extended-thinking')) {
     throw new Error(`${model} needs non-blocking tools; the phone line supports the standard Live models only`);
@@ -55,8 +56,12 @@ export function buildSetup({
     },
     systemInstruction: { parts: [{ text: instructions }] },
     ...(tools?.length && { tools: [{ functionDeclarations: functionDeclarations(tools) }] }),
+    // manualVad: the line tells Gemini when the caller starts and stops talking (activityStart / activityEnd).
+    // Gemini's own detection missed short answers on the phone line - a "כן", "לא", "הכל טוב" of 0.1-0.4 s got no
+    // transcript and no reply, or half of one became a made-up sentence (1.12, 07:41-07:54).
+    ...(manualVad && { realtimeInputConfig: { automaticActivityDetection: { disabled: true } } }),
     // Gemini's end-of-speech detection: once the caller is quiet for silenceMs, the bot answers.
-    ...(!info.defaultVad && {
+    ...(!manualVad && !info.defaultVad && {
       realtimeInputConfig: {
         automaticActivityDetection: {
           startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH',
@@ -146,6 +151,16 @@ export class GeminiLive extends EventEmitter {
   /** Caller audio: 16-bit little-endian mono PCM. Gemini resamples rates other than 16 kHz (the phone: 8 kHz). */
   sendAudio(pcm, rate) {
     this.#send({ realtimeInput: { audio: { data: Buffer.from(pcm).toString('base64'), mimeType: `audio/pcm;rate=${rate}` } } });
+  }
+
+  /** The caller started talking (manualVad): the audio from here on is their turn. */
+  activityStart() {
+    this.#send({ realtimeInput: { activityStart: {} } });
+  }
+
+  /** The caller stopped talking (manualVad): Gemini answers the turn. */
+  activityEnd() {
+    this.#send({ realtimeInput: { activityEnd: {} } });
   }
 
   /** A text message (the bot still answers in voice). */

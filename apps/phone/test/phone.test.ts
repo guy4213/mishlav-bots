@@ -150,6 +150,13 @@ describe("Gemini Live setup", () => {
     expect(setup.inputAudioTranscription.languageCodes).toEqual(["he-IL"]);
   });
 
+  it("manualVad: Gemini's own speech detection is off (the line sends activityStart / activityEnd)", () => {
+    const manual = buildSetup({ instructions: "x", tools: [], manualVad: true });
+    expect(manual.realtimeInputConfig).toEqual({ automaticActivityDetection: { disabled: true } });
+    const own = buildSetup({ instructions: "x", tools: [] });
+    expect(own.realtimeInputConfig.automaticActivityDetection.startOfSpeechSensitivity).toBe("START_SENSITIVITY_HIGH");
+  });
+
   it("refuses the extended-thinking model (needs non-blocking tools)", () => {
     expect(() => buildSetup({ model: "gemini-3.8-live-extended-thinking", instructions: "x", tools: [] })).toThrow();
   });
@@ -1048,6 +1055,107 @@ describe("call agent", () => {
         await line(quiet.rtp, at(0), 2500);
         expect(quiet.live.sent).toEqual([]);
         quiet.agent.end();
+      });
+    });
+
+    describe("the line marks the caller's turns for Gemini (manualVad; 1.12: it missed a short 'כן' / 'לא')", () => {
+      /** Gemini that keeps what it got, in order: "start", "end", and "audio N" (N voiced samples). */
+      class TurnLive extends FakeLive {
+        log: string[] = [];
+        sendAudio = (b: Buffer) => {
+          let n = 0;
+          for (let i = 0; i + 1 < b.length; i += 2) if (b.readInt16LE(i) !== 0) n++;
+          this.log.push(`audio ${n}`);
+        };
+        activityStart = () => this.log.push("start");
+        activityEnd = () => this.log.push("end");
+        /** the log with the audio messages of a run summed up: ["start", "audio 2400", "end"] */
+        turns() {
+          const out: string[] = [];
+          for (const e of this.log) {
+            const last = out[out.length - 1];
+            if (e.startsWith("audio") && last?.startsWith("audio")) out[out.length - 1] = `audio ${+last.slice(6) + +e.slice(6)}`;
+            else out.push(e);
+          }
+          return out;
+        }
+      }
+      const at = (rms: number) => new Int16Array(160).fill(Math.round(rms * 32768));
+      const line = async (rtp: FakeRtp, f: Int16Array, ms: number) => {
+        const start = performance.now();
+        const frames = Math.round(ms / 20);
+        for (let sent = 0; sent < frames; ) {
+          const due = Math.min(frames, Math.floor((performance.now() - start) / 20) + 1);
+          for (; sent < due; sent++) {
+            rtp.nextFrame();
+            rtp.emit("audio", f);
+          }
+          await wait(5);
+        }
+      };
+      const asked = async () => {
+        const live = new TurnLive();
+        const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 0, manualVad: true });
+        const rtp = new FakeRtp();
+        agent.start(rtp);
+        live.emit("audio", Buffer.alloc(24000 * 0.5 * 2, 1)); // "זה זמן טוב לדבר?"
+        live.emit("turnComplete");
+        await line(rtp, at(0), 1200); // played, and the echo hold is over
+        live.log.length = 0;
+        return { live, agent, rtp };
+      };
+
+      it("a 0.16 s 'כן': its own turn - start, the word, end 0.5 s after it; nothing between turns", async () => {
+        const { live, agent, rtp } = await asked();
+        expect(live.log).toEqual([]); // the bot talking and the quiet after it: Gemini got nothing
+        await line(rtp, at(0.06), 160); // "כן"
+        await line(rtp, at(0), 700);
+        const t = live.turns();
+        expect(t[0]).toBe("start");
+        expect(t[1]).toMatch(/^audio /);
+        expect(+t[1]!.slice(6)).toBeGreaterThanOrEqual(160 * 7); // the whole word reached Gemini
+        expect(t[2]).toBe("end");
+        expect(t).toHaveLength(3);
+        await line(rtp, at(0), 1000);
+        expect(live.turns()).toHaveLength(3); // nothing after the turn
+        agent.end();
+      });
+
+      it("the 0.3 s before the voice go with it (the 'כ' of 'כן', quieter than the rest)", async () => {
+        const { live, agent, rtp } = await asked();
+        await line(rtp, at(0.005), 200); // the start of the word, too quiet to count as a voice
+        await line(rtp, at(0.06), 160);
+        await line(rtp, at(0), 700);
+        expect(+live.turns()[1]!.slice(6)).toBeGreaterThanOrEqual(160 * 17); // 0.2 s before + the word
+        agent.end();
+      });
+
+      it("pauses under 0.5 s are the same turn; a longer one ends it", async () => {
+        const { live, agent, rtp } = await asked();
+        await line(rtp, at(0.06), 300); // "לא,"
+        await line(rtp, at(0), 300);
+        await line(rtp, at(0.06), 400); // "אני לא זמין"
+        await line(rtp, at(0), 700);
+        expect(live.turns().filter((e) => e === "start" || e === "end")).toEqual(["start", "end"]);
+        agent.end();
+      });
+
+      it("talking over the bot: no turn until it cuts in, then the turn starts with what was held", async () => {
+        const live = new TurnLive();
+        const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 0, manualVad: true });
+        const rtp = new FakeRtp();
+        agent.start(rtp);
+        live.emit("audio", Buffer.alloc(24000 * 3 * 2, 1));
+        live.emit("turnComplete");
+        await line(rtp, at(0), 500);
+        live.log.length = 0;
+        await line(rtp, at(0.1), 400);
+        expect(live.log).toEqual([]); // not (yet) a cut-in
+        await line(rtp, at(0.1), 400);
+        expect(agent.queued).toBe(0); // cut
+        expect(live.turns()[0]).toBe("start");
+        expect(+live.turns()[1]!.slice(6)).toBeGreaterThanOrEqual(160 * 30); // the held start of it too
+        agent.end();
       });
     });
 

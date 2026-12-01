@@ -60,6 +60,12 @@ const NO_REPLY_CUE_MS = 1800;
 const REPLY_MIN_MS = 60; // this much of the caller's voice after the bot finished is an answer (a "כן": 100-200 ms)
 // Only a short answer: after a longer one Gemini may take a moment more (a tool call), and a cue then made it twice
 const REPLY_MAX_MS = 1000;
+// manualVad: the line, not Gemini, says when the caller talks. Gemini's own detection let a short "כן" / "לא" through
+// as nothing (no transcript, no reply) or as half a word it made a sentence of (1.12, 07:41-07:54); the line's own
+// check (a voice, louder than the echo) caught every one of them. A turn starts at the first such frame, with the
+// TURN_PREROLL_MS before it (the "כ" of "כן"), and ends after TURN_END_MS without one (Gemini's own was 500 ms).
+const TURN_PREROLL_FRAMES = 15; // 300 ms
+const TURN_END_MS = 500;
 const SILENCE_CHECK_MS = 6000; // quiet line this long -> the bot checks the line; the second time it says goodbye
 // The callee said "הלו" and the bot hasn't said a word this long after: Gemini missed it (a "הלו" right at pick-up
 // is often clipped), so it gets the opening cue. Only before the bot's first word: mid-call it never comes again.
@@ -104,7 +110,8 @@ export const CUES = {
     '(הודעת מערכת: משפט הפתיחה שהכנת לא הושמע ללקוח – הוא עוד לא שמע ממך כלום. אם זה משיבון – end_call עם voicemail, בלי לומר כלום. אחרת – לפתוח עכשיו במשפט הפתיחה מהשלב הראשון בזרימת השיחה, כולל ההצגה העצמית, ולהגיב למה שאמר.)',
   open: '(הודעת מערכת: השיחה התחברה והלקוח על הקו, ועוד לא שמע ממך כלום. לפתוח את השיחה עכשיו במשפט הפתיחה מהשלב הראשון בזרימת השיחה.)',
   silence: '(הודעת מערכת: שקט על הקו כבר כמה שניות. הלקוח לא עונה.)',
-  noReply: '(הודעת מערכת: הלקוח ענה בקצרה ומחכה לתגובה שלך. להגיב למה שאמר; אם לא ברור מה אמר – לבקש בנימוס שיחזור.)',
+  // no guessing what it was: a short answer may be "כן" or "לא" (07:54 a guess took a "כן" for "not now")
+  noReply: '(הודעת מערכת: הלקוח אמר משהו קצר שלא נקלט אצלך. לבקש בנימוס שיחזור על זה – בלי לנחש מה אמר.)',
   hangup: '(הודעת מערכת: אין מענה על הקו. לומר רק את המשפט: "נראה שלא שומעים, נדבר בהזדמנות אחרת. יום נעים, להתראות.")',
   // The caller cut in and we stopped the bot's voice ourselves: Gemini had already made the whole answer and thinks
   // it was all said. On a call (24.11) the cut answer ended with "לשלוח לך קישור?", the caller never heard it, and
@@ -178,8 +185,13 @@ export class CallAgent extends EventEmitter {
    *           denoiser?: import('./denoise.js').Denoiser | null, linkSending?: () => Int16Array | null }} opts
    * linkSending: the fixed "אני שולחת עכשיו את הקישור…" in the bot's voice (fixed-lines.js), null while not ready
    */
-  constructor({ live, tools, openAfterSilenceMs = 4000, genderReminder = null, denoiser = null, linkSending = () => null }) {
+  constructor({ live, tools, openAfterSilenceMs = 4000, genderReminder = null, denoiser = null, manualVad = false, linkSending = () => null }) {
     super();
+    // the line marks the caller's turns (TURN_END_MS); off: Gemini's own detection
+    this.manualVad = manualVad && typeof live.activityStart === 'function';
+    this.inTurn = false; // an activityStart was sent and no activityEnd yet
+    this.turnVoiceAt = 0; // the caller's last voice in this turn
+    this.preroll = []; // the frames before a turn starts (TURN_PREROLL_FRAMES)
     this.linkSending = linkSending;
     this.denoiser = denoiser; // the caller's noise filter (null: by volume, as before)
     // the answer playing now: its words and audio (8 kHz), for what the caller heard when they cut in
@@ -715,6 +727,7 @@ export class CallAgent extends EventEmitter {
         return;
       }
       this._toAgent(new Int16Array(samples.length));
+      this._turnEndIfQuiet(now);
       return;
     }
     if (this.holding) {
@@ -728,8 +741,35 @@ export class CallAgent extends EventEmitter {
       } else if (s && now - s.last < ANSWER_MS) this.emit('line', { who: 'note', text: `voice over the bot from its start (${this._segMs()}ms, ${this._levels()}): echo / people around, not sent` });
       Object.assign(this, { holding: false, held: [], seg: null, ans: null });
     }
-    if (voiced && level >= this._answerLevel()) this._replyHeard(now, now); // louder than the echo: the caller
+    // louder than the echo: the caller
+    if (voiced && level >= this._answerLevel()) {
+      this._replyHeard(now, now);
+      this.turnVoiceAt = now;
+      this._turnStart();
+    }
     this._toAgent(frame);
+    this._turnEndIfQuiet(now);
+  }
+
+  /** manualVad: the caller started talking - Gemini gets activityStart, then the frames just before it. */
+  _turnStart() {
+    if (!this.manualVad || this.inTurn) return;
+    this.inTurn = true;
+    this._flushToAgent();
+    if (this.live.ready) this.live.activityStart();
+    this.inFrames.push(...this.preroll);
+    this.preroll = [];
+  }
+
+  /** manualVad: TURN_END_MS without the caller's voice - the turn ends and Gemini answers it. */
+  _turnEndIfQuiet(now) {
+    if (!this.inTurn || now - this.turnVoiceAt < TURN_END_MS) return;
+    this._flushToAgent();
+    if (this.live.ready) this.live.activityEnd();
+    this.inTurn = false;
+    // Gemini has the caller's words and answers them: the "הלו" needs no opening cue (it opened twice otherwise -
+    // Gemini's own detection used to say so with its ACTIVITY_START)
+    this.geminiHeard = true;
   }
 
   /** The caller's voice from `from` to `to`, heard while the bot is silent: part of their answer. */
@@ -820,12 +860,23 @@ export class CallAgent extends EventEmitter {
     this.held = [];
     if (from !== undefined) held = held.slice(-Math.ceil((performance.now() - from + PREROLL_MS) / 20));
     if (!held.length) return;
+    if (this.manualVad) {
+      this.preroll = []; // what is held is the turn's start (the silence sent meanwhile isn't)
+      this.turnVoiceAt = performance.now();
+      this._turnStart();
+    }
     this._flushToAgent();
     for (const frame of held) this.inFrames.push(frame);
     this._flushToAgent();
   }
 
   _toAgent(frame) {
+    if (this.manualVad && !this.inTurn) {
+      // between turns Gemini gets nothing: the last moment is kept for the start of the next turn
+      this.preroll.push(frame);
+      if (this.preroll.length > TURN_PREROLL_FRAMES) this.preroll.shift();
+      return;
+    }
     this.inFrames.push(frame);
     if (this.inFrames.length >= 2) this._flushToAgent();
   }
@@ -983,7 +1034,7 @@ export class CallAgent extends EventEmitter {
     const busy = speaking || waiting || looking || !this.opened || !this.agentSpoke || this.hangupState || this.ending;
     if (r && !r.cued && !busy && r.ms >= REPLY_MIN_MS && r.ms <= REPLY_MAX_MS && now - r.last >= NO_REPLY_CUE_MS) {
       r.cued = true;
-      const heard = this.geminiActivityAt >= r.first - 1000 ? 'Gemini heard speech' : 'Gemini heard no speech';
+      const heard = this.manualVad ? 'its turn was sent' : this.geminiActivityAt >= r.first - 1000 ? 'Gemini heard speech' : 'Gemini heard no speech';
       this.emit('line', { who: 'note', text: `the caller answered (${Math.round(r.ms)}ms) and the bot stayed silent ${Math.round(now - r.last)}ms (${heard}): reply cue` });
       this._cue(CUES.noReply);
     }

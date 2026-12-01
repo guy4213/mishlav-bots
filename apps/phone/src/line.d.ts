@@ -21,6 +21,8 @@ export interface PhoneEnv {
   record: boolean;
   /** the caller's noise filter, RNNoise (PHONE_DENOISE, default on) */
   denoise: boolean;
+  /** the line marks the caller's turns for Gemini (activityStart / activityEnd); PHONE_GEMINI_VAD=1: Gemini's own */
+  manualVad: boolean;
 }
 
 export interface PhoneLogLine {

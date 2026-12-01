@@ -36,10 +36,11 @@ export function phoneEnv(env = process.env, root) {
     voice: env.PHONE_VOICE || env.GEMINI_VOICE || DEFAULT_VOICE,
     // every call is recorded (logs/recordings, then the tools server keeps it in Supabase); PHONE_RECORD=0: none
     record: env.PHONE_RECORD !== '0',
-    // the caller's noise filter (denoise.js): street noise doesn't cut the bot.
-    // TEST (1.12): OFF unless PHONE_DENOISE=1 - does the filter weaken the start of a short "כן" so Gemini mishears it
-    // (07:41: "כן", 0.2 s, heard as "אני רוצה לדעת מה זה התקשרות באנגלית")? Back to on after the test calls.
-    denoise: env.PHONE_DENOISE === '1',
+    // the caller's noise filter (denoise.js): street noise doesn't cut the bot. PHONE_DENOISE=0: by volume, as before
+    // (off for the 1.12 test calls: Gemini missed the short answers without it too - not the filter)
+    denoise: env.PHONE_DENOISE !== '0',
+    // the line tells Gemini when the caller talks (call-agent.js, manualVad); PHONE_GEMINI_VAD=1: Gemini's own, as before
+    manualVad: env.PHONE_GEMINI_VAD !== '1',
     temperature: Number(env.GEMINI_TEMPERATURE ?? 0.6),
     // the callee answered and said nothing: the bot opens after this. 2.5 s + the bot starting to speak was 3.2 s
     // on calls (Nov 2026): 1.3 s makes it about 2 s (Guy / Yair)
@@ -340,6 +341,7 @@ export class PhoneLine extends EventEmitter {
       instructions: buildInstructions(this.root, ctx.variables),
       tools: this.toolDefs,
       temperature: e.temperature,
+      manualVad: e.manualVad,
     });
     this.fixed.prepare(callVoice); // made while the phone rings, if this voice has none yet
     const customerGender = ctx.variables.customer_gender ?? 'unknown'; // as decided for this call
@@ -351,10 +353,11 @@ export class PhoneLine extends EventEmitter {
       openAfterSilenceMs: e.openAfterSilenceMs,
       genderReminder: GENDER_REMINDER[customerGender],
       denoiser,
+      manualVad: e.manualVad,
       linkSending: () => this.fixed.linkSending(callVoice),
     });
     if (this.call?.id === callId) this.call.firstName = ctx.variables.first_name;
-    this.log(`call ${callId}: scenario ${ctx.scenario ?? '-'}, first_name ${ctx.variables.first_name} (${GENDER_HE[customerGender] ?? customerGender}), day ${ctx.variables.interested_day_id}, voice ${callVoice}, noise filter ${denoiser ? 'on' : 'off'}`, callId);
+    this.log(`call ${callId}: scenario ${ctx.scenario ?? '-'}, first_name ${ctx.variables.first_name} (${GENDER_HE[customerGender] ?? customerGender}), day ${ctx.variables.interested_day_id}, voice ${callVoice}, noise filter ${denoiser ? 'on' : 'off'}, turns by ${e.manualVad ? 'the line' : 'Gemini'}`, callId);
     return { callId, tools, session, agent, scenario: ctx.scenario };
   }
 
