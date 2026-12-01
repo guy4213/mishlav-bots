@@ -131,6 +131,41 @@ export function dayStart(now: Date, tz: string): Date {
   return fromLocal(p.year, p.month, p.day, 0, 0, tz);
 }
 
+/** A status, or a group of them ("link_sent,hot_lead": the dashboard's categories, ui.js STATUS_GROUPS). */
+const STATUS_RE = /^[a-z_]{1,32}(,[a-z_]{1,32}){0,15}$/;
+const statusOf = (s: string | undefined) => (s && STATUS_RE.test(s) ? s : undefined);
+
+export type Period = "today" | "week" | "month" | "all" | "custom";
+
+/**
+ * The overview's period (Guy, 1.12), in the business time zone: today from midnight, this week from Sunday, this month
+ * from the 1st, all time, or a range of days (from..to, both whole days). until null: up to now.
+ */
+export function periodRange(
+  period: string | undefined,
+  now: Date,
+  tz: string,
+  from?: string,
+  to?: string,
+): { period: Period; start: Date; until: Date | null } {
+  const p = toLocalParts(now, tz);
+  const day = (y: number, m: number, d: number) => fromLocal(y, m, d, 0, 0, tz);
+  const parse = (s?: string) => (s && /^\d{4}-\d{2}-\d{2}$/.test(s) ? s.split("-").map(Number) : null);
+  if (period === "week") {
+    const sunday = new Date(Date.UTC(p.year, p.month - 1, p.day - new Date(Date.UTC(p.year, p.month - 1, p.day)).getUTCDay()));
+    return { period, start: day(sunday.getUTCFullYear(), sunday.getUTCMonth() + 1, sunday.getUTCDate()), until: null };
+  }
+  if (period === "month") return { period, start: day(p.year, p.month, 1), until: null };
+  if (period === "all") return { period, start: new Date(0), until: null };
+  const f = parse(from);
+  const t = parse(to);
+  if (period === "custom" && f && t) {
+    const end = new Date(Date.UTC(t[0]!, t[1]! - 1, t[2]! + 1)); // the day after "to": the range takes all of "to"
+    return { period, start: day(f[0]!, f[1]!, f[2]!), until: day(end.getUTCFullYear(), end.getUTCMonth() + 1, end.getUTCDate()) };
+  }
+  return { period: "today", start: dayStart(now, tz), until: null };
+}
+
 export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRouteDeps): Promise<void> {
   const now = deps.now ?? (() => new Date());
   const env = deps.env ?? process.env;
@@ -299,11 +334,15 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRoute
   });
 
   // ---- overview
-  app.get("/api/admin/summary", async (_req, reply) => {
+  app.get("/api/admin/summary", async (req, reply) => {
     if (!deps.admin) return reply.code(409).send(noSupabase);
     try {
       const tz = deps.settings?.business_hours.timezone ?? "Asia/Jerusalem";
-      return { ok: true, summary: await deps.admin.summary(dayStart(now(), tz), deps.settings?.dialing.requested_courses ?? []) };
+      const q = query(req.query);
+      const r = periodRange(q.period, now(), tz, q.from, q.to);
+      const courses = deps.settings?.dialing.requested_courses ?? [];
+      const summary = r.until ? await deps.admin.summary(r.start, courses, r.until) : await deps.admin.summary(r.start, courses);
+      return { ok: true, period: { name: r.period, start: r.start.toISOString(), until: r.until?.toISOString() ?? null }, summary };
     } catch (err) {
       return supabaseError(reply, err);
     }
@@ -325,7 +364,7 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRoute
       }
       const page = pageOf(q.page);
       const search = q.q?.trim().slice(0, 100) || undefined;
-      const status = q.status && /^[a-z_]{1,32}$/.test(q.status) ? q.status : undefined;
+      const status = statusOf(q.status);
       const { contacts, total } = await deps.admin.contactsPage({ q: search, status, page, size: PAGE_SIZE });
       return { ok: true, available: true, view, contacts, ...paging(total, page) };
     } catch (err) {
@@ -339,13 +378,23 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRoute
     if (!deps.admin?.contactsExport) return reply.code(409).send(noSupabase);
     const q = query(req.query);
     const search = q.q?.trim().slice(0, 100) || undefined;
-    const status = q.status && /^[a-z_]{1,32}$/.test(q.status) ? q.status : undefined;
+    const status = statusOf(q.status);
+    // the bot's activity and the next ones in the queue: exactly the list the screen shows (Guy, 1.12)
+    const view = q.view === "activity" || q.view === "queue" ? q.view : null;
     try {
-      const rows = await deps.admin.contactsExport({ q: search, status });
+      let rows;
+      if (view) {
+        const shown =
+          view === "activity"
+            ? await deps.admin.recentContacts(VIEW_ROWS)
+            : await deps.admin.queue(now(), deps.settings?.dialing.requested_courses ?? [], VIEW_ROWS);
+        rows = await deps.admin.contactsExport({ ids: shown.map((c) => c.gold_record_id) });
+      } else rows = await deps.admin.contactsExport({ q: search, status });
       const day = new Intl.DateTimeFormat("en-CA", { timeZone: deps.settings?.business_hours.timezone ?? "Asia/Jerusalem" }).format(now());
+      const name = view ?? (status ? status.split(",")[0] : "all");
       return reply
         .header("content-type", "text/csv; charset=utf-8")
-        .header("content-disposition", `attachment; filename="contacts-${status ?? "all"}-${day}.csv"`)
+        .header("content-disposition", `attachment; filename="contacts-${name}-${day}.csv"`)
         .send(contactsCsv(rows, deps.settings?.business_hours.timezone ?? "Asia/Jerusalem"));
     } catch (err) {
       return supabaseError(reply, err);

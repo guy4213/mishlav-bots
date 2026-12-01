@@ -261,7 +261,8 @@ export interface AdminStore {
   /** deletes recordings of calls before `before`; returns how many */
   pruneRecordings?(before: Date): Promise<number>;
   /** dayStart: midnight in the business time zone; courses: the ones the dialer calls (the queue counts only those) */
-  summary(dayStart: Date, courses?: string[]): Promise<DashboardSummary>;
+  /** the calls' numbers from `dayStart` up to `until` (none: now); the funnel and the queue are as they are now */
+  summary(dayStart: Date, courses?: string[], until?: Date | null): Promise<DashboardSummary>;
   // The three below return the table's columns only (LIST_FIELDS): Gold's notes, addresses etc. are left out.
   /** A page of contacts by name: the search (searchFilter) and the bot's status, with the total that match. */
   contactsPage(query: ContactsQuery): Promise<{ contacts: ContactRecord[]; total: number }>;
@@ -281,7 +282,7 @@ export interface AdminStore {
   /** marks a task done; null when there is no such task */
   repTaskDone(id: string): Promise<RepTask | null>;
   /** Every contact that matches the contacts screen's search and status (the Excel export), up to 20,000. */
-  contactsExport?(query: Pick<ContactsQuery, "q" | "status">): Promise<ContactRecord[]>;
+  contactsExport?(query: Pick<ContactsQuery, "q" | "status"> & { ids?: string[] }): Promise<ContactRecord[]>;
   /** The contacts with this phone (any of their three), to keep a lead added by hand from being there twice. */
   contactsByPhone?(phone: string): Promise<ContactRecord[]>;
   /** A lead added by hand in the dashboard (Eden: one who called the college or wrote, not in Gold). */
@@ -386,6 +387,11 @@ const EXPORT_MAX = 20000;
  * The contacts screen's search as a PostgREST or=(...) filter: the text in the name, record id, email, company,
  * city or course; with 4+ digits also in the phones - by the last 7 digits, so 0526268866 finds "052-6268866".
  */
+/** One status ("do_not_call") or a group of them ("link_sent,hot_lead": the dashboard's categories, ui.js). */
+export function statusFilter(status: string): string {
+  return status.includes(",") ? `bot_state.bot_status=in.(${encodeURIComponent(status)})` : `bot_state.bot_status=eq.${encodeURIComponent(status)}`;
+}
+
 export function searchFilter(q: string): string {
   const quote = (v: string) => `"*${v.replace(/["\\]/g, "\\$&")}*"`;
   const text = ["full_name", "gold_record_id", "email", "company", "city", "requested_course", "phone", "phone2", "phone3"].map(
@@ -478,7 +484,7 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
   async contactsPage({ q, status, page, size }: ContactsQuery) {
     const filters = [
       NOT_TEST, // the automatic-dialing test's contacts are not Gold's leads
-      ...(status ? [`bot_state.bot_status=eq.${encodeURIComponent(status)}`] : []),
+      ...(status ? [statusFilter(status)] : []),
       ...(q ? [`or=${encodeURIComponent(searchFilter(q))}`] : []),
     ];
     const select = `${LIST_GOLD},bot_state!inner(${LIST_STATE}),rep_tasks(done)`;
@@ -487,12 +493,13 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
     return { contacts: rows.map(normalise), total };
   }
 
-  async contactsExport({ q, status }: Pick<ContactsQuery, "q" | "status">) {
-    const filters = [
-      NOT_TEST,
-      ...(status ? [`bot_state.bot_status=eq.${encodeURIComponent(status)}`] : []),
-      ...(q ? [`or=${encodeURIComponent(searchFilter(q))}`] : []),
-    ];
+  async contactsExport({ q, status, ids }: Pick<ContactsQuery, "q" | "status"> & { ids?: string[] }) {
+    // ids: a view's own list (the bot's activity, the next ones in the queue), in its order
+    if (ids && !ids.length) return [];
+    const list = ids?.map((id) => `"${id.replace(/["\\]/g, "\\$&")}"`).join(",");
+    const filters = ids
+      ? [`gold_record_id=in.(${encodeURIComponent(list!)})`]
+      : [NOT_TEST, ...(status ? [statusFilter(status)] : []), ...(q ? [`or=${encodeURIComponent(searchFilter(q))}`] : [])];
     // its latest call that has a summary (the call drawer's), for the file's "סיכום שיחה אחרונה"
     const select = `${EXPORT_GOLD},bot_state!inner(${LIST_STATE}),calls(summary,started_at)`;
     const lastSummary = "calls.summary=not.is.null&calls.order=started_at.desc&calls.limit=1";
@@ -504,7 +511,9 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
       out.push(...rows.map(normalise));
       if (rows.length < 1000) break;
     }
-    return out;
+    if (!ids) return out;
+    const byId = new Map(out.map((c) => [c.gold_record_id, c]));
+    return ids.map((id) => byId.get(id)).filter((c): c is ContactRecord => !!c);
   }
 
   async contactsByPhone(phone: string) {
@@ -716,10 +725,11 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
   }
 
   // ---- the management dashboard (AdminStore)
-  summary(dayStart: Date, courses: string[] = []) {
+  summary(dayStart: Date, courses: string[] = [], until: Date | null = null) {
     return this.req<DashboardSummary>("POST", "/rpc/dashboard_summary", {
       p_day_start: dayStart.toISOString(),
       p_courses: courses.length ? courses : null,
+      ...(until && { p_until: until.toISOString() }),
     });
   }
 

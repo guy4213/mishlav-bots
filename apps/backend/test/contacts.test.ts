@@ -14,6 +14,7 @@ import {
   SupabaseContacts,
   isPlaceholderPhone,
   toE164,
+  statusFilter,
   toGoldRecord,
 } from "../src/contacts";
 import { buildServer } from "../src/server";
@@ -403,6 +404,11 @@ describe("Supabase contacts: which record, when", () => {
     expect((await s.queue(new Date(), ["יום עיון חשבונאות"], 50)).map((c) => [c.gold_record_id, c.due])).toEqual([["b", true], ["a", false]]);
     // the call in progress first, then the newest of a call or a change
     expect((await s.recentContacts(50)).map((c) => c.gold_record_id)).toEqual(["now", "dup", "old"]);
+  });
+
+  it("a category is a group of statuses (in.(...)); one status stays eq", () => {
+    expect(statusFilter("do_not_call")).toBe("bot_state.bot_status=eq.do_not_call");
+    expect(decodeURIComponent(statusFilter("hot_lead,company"))).toBe("bot_state.bot_status=in.(hot_lead,company)");
   });
 
   it("the Excel export brings the notes and only the latest call that has a summary", async () => {

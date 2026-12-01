@@ -20,7 +20,7 @@ import type {
 } from "../src/contacts";
 import { mayCall } from "../src/access";
 import { searchFilter, toE164 } from "../src/contacts";
-import { dayStart } from "../src/routes/admin";
+import { dayStart, periodRange } from "../src/routes/admin";
 import { buildServer } from "../src/server";
 import type { TranscriptLine } from "../src/transcripts";
 import { AUTH, FIXED_NOW, SECRET, testConfig } from "./helpers";
@@ -122,7 +122,7 @@ class FakeStore implements ContactStore, AdminStore {
     return { contacts: [CONTACT], total: 123 };
   }
   added: NewContact[] = [];
-  async contactsExport(query: Pick<ContactsQuery, "q" | "status">) {
+  async contactsExport(query: Pick<ContactsQuery, "q" | "status"> & { ids?: string[] }) {
     this.asked.push(["export", query]);
     return [
       {
@@ -158,8 +158,8 @@ class FakeStore implements ContactStore, AdminStore {
     this.asked.push(["queue", courses, limit]);
     return [{ ...CONTACT, due: true }];
   }
-  async summary(start: Date, courses?: string[]): Promise<DashboardSummary> {
-    this.asked.push(["summary", start.toISOString(), courses]);
+  async summary(start: Date, courses?: string[], until?: Date | null): Promise<DashboardSummary> {
+    this.asked.push(until ? ["summary", start.toISOString(), courses, until.toISOString()] : ["summary", start.toISOString(), courses]);
     return {
       day_start: start.toISOString(),
       today: { total: 1, answered: 1, no_result: 0, outcomes: { LINK_SENT: 1 }, manual_total: 1 },
@@ -265,6 +265,39 @@ describe("management API (/api/admin)", () => {
 
     const local = (await (await setup({}, false)).get("/api/admin/env")).json();
     expect(local).toMatchObject({ env: "local", commit: null, supabase: false, gold_api_key_set: false });
+  });
+
+  it("the overview's period, in Israel time: week from Sunday, month from the 1st, a range takes all of its last day", async () => {
+    const tz = "Asia/Jerusalem"; // FIXED_NOW = Sunday 8.11.2026 10:00 in Israel (UTC+2)
+    const iso = (r: { start: Date; until: Date | null }) => [r.start.toISOString(), r.until?.toISOString() ?? null];
+    expect(iso(periodRange("today", FIXED_NOW, tz))).toEqual(["2026-11-07T22:00:00.000Z", null]);
+    expect(iso(periodRange("week", FIXED_NOW, tz))).toEqual(["2026-11-07T22:00:00.000Z", null]); // it is Sunday
+    expect(iso(periodRange("week", new Date("2026-11-12T08:00:00Z"), tz))).toEqual(["2026-11-07T22:00:00.000Z", null]); // Thursday
+    expect(iso(periodRange("month", FIXED_NOW, tz))).toEqual(["2026-10-31T22:00:00.000Z", null]);
+    expect(iso(periodRange("all", FIXED_NOW, tz))).toEqual(["1970-01-01T00:00:00.000Z", null]);
+    expect(iso(periodRange("custom", FIXED_NOW, tz, "2026-11-01", "2026-11-07"))).toEqual(["2026-10-31T22:00:00.000Z", "2026-11-07T22:00:00.000Z"]);
+    expect(periodRange("custom", FIXED_NOW, tz, "bad", "2026-11-07").period).toBe("today"); // no range: today
+    expect(periodRange(undefined, FIXED_NOW, tz).period).toBe("today");
+  });
+
+  it("summary for a period: the range goes to the database, and the answer says which period it is", async () => {
+    const { get, store } = await setup();
+    const r = await get("/api/admin/summary?period=custom&from=2026-11-01&to=2026-11-07");
+    expect(r.json().period).toEqual({ name: "custom", start: "2026-10-31T22:00:00.000Z", until: "2026-11-07T22:00:00.000Z" });
+    expect(store.asked).toEqual([["summary", "2026-10-31T22:00:00.000Z", ["יום עיון חשבונאות"], "2026-11-07T22:00:00.000Z"]]);
+  });
+
+  it("a category filters by its statuses; every view exports the list it shows", async () => {
+    const { get, store } = await setup();
+    await get("/api/admin/contacts?view=all&status=link_sent,hot_lead");
+    expect(store.asked).toContainEqual(["page", expect.objectContaining({ status: "link_sent,hot_lead" })]);
+    await get("/api/admin/contacts?view=all&status=link_sent;drop");
+    expect(store.asked).toContainEqual(["page", expect.objectContaining({ status: undefined })]); // not a status list
+    const q = await get("/api/admin/contacts-export?view=queue");
+    expect(q.statusCode).toBe(200);
+    expect(q.headers["content-disposition"]).toContain('filename="contacts-queue-');
+    expect(store.asked).toContainEqual(["queue", ["יום עיון חשבונאות"], 50]);
+    expect(store.asked).toContainEqual(["export", { ids: [ID] }]);
   });
 
   it("summary asks for today from midnight in Israel", async () => {

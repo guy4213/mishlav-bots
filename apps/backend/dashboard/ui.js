@@ -9,6 +9,29 @@ export const CONTACT_STATUS_HE = {
   do_not_call: "לא להתקשר", wrong_number: "מספר שגוי", voicemail: "תא קולי", no_answer: "לא ענה",
   closed_max_attempts: "נסגר – מקסימום ניסיונות", duplicate: "כפול",
 };
+/**
+ * The contacts' categories: one list for the overview (its funnel and tiles) and the contacts screen's filter, so
+ * the two always match (Guy, 1.12). `sub`: a part of the category above it. The same split as the funnel in the
+ * database (dashboard_summary). The server takes a category as "status=a,b".
+ */
+export const STATUS_GROUPS = [
+  { key: "new", label: "חדשים", statuses: ["new"], color: "--info" },
+  { key: "in_queue", label: "בתור / בתהליך", statuses: ["queued", "in_call", "callback", "voicemail", "no_answer"], color: "--violet" },
+  { key: "callback", label: "שיחות חוזרות", statuses: ["callback"], sub: true },
+  { key: "handled", label: "בטיפול (קישור, נציג)", statuses: ["link_sent", "hot_lead", "company", "human_followup"], color: "--success" },
+  { key: "link_sent", label: "נשלחו קישורים", statuses: ["link_sent"], sub: true },
+  { key: "interested", label: "הביעו עניין", statuses: ["hot_lead", "company"], sub: true },
+  { key: "closed", label: "הסתיימו", statuses: ["not_interested", "already_registered", "do_not_call", "wrong_number", "closed_max_attempts", "duplicate"], color: "--muted" },
+  { key: "do_not_call", label: "הסרות", statuses: ["do_not_call"], sub: true },
+];
+export const groupByKey = (k) => STATUS_GROUPS.find((g) => g.key === k);
+
+/** The contacts screen opens filtered by a category (a tile or the funnel in the overview). */
+export function openContactsFiltered(groupKey) {
+  try { sessionStorage.setItem("contacts-preset", groupKey); } catch {}
+  location.hash = "#/contacts";
+}
+
 export const OUTCOME_HE = {
   LINK_SENT: "נשלח קישור", CALLBACK: "שיחה חוזרת", HOT_LEAD: "ליד חם לנציג", DO_NOT_CALL: "הסרה מהרשימה", VOICEMAIL: "תא קולי",
   HUMAN_FOLLOWUP: "מעקב נציג", NOT_INTERESTED: "לא מעוניין", COMPANY: "רכישת חברה", ALREADY_REGISTERED: "כבר רשום",

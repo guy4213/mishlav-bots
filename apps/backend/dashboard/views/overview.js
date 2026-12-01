@@ -1,9 +1,11 @@
-// סקירה: today's numbers (dialer calls only), the contacts' funnel, the queue, rep tasks, the dialer and the live call.
+// סקירה: the dialer calls' numbers for a period (today / week / month / all time / a range; Guy, 1.12), the contacts'
+// funnel, the queue, rep tasks, the dialer and the live call. A tile or a funnel category opens the contacts screen
+// filtered by it (the same categories: ui.js STATUS_GROUPS).
 import { get, isAdmin, post } from "../api.js";
 import { live, liveCall, subscribe } from "../live.js";
 import {
   chip, conversationHtml, CONTACT_STATUS_HE, DIALER_STATE_HE, emptyState, errorState, esc, every, fmtDateTime, fmtDuration, fmtRel,
-  loadingState, setFollowing, statusChip, statusTone, toast, TONE_VAR,
+  loadingState, setFollowing, statusChip, statusTone, toast, TONE_VAR, groupByKey, openContactsFiltered, STATUS_GROUPS,
 } from "../ui.js";
 import { openCall } from "./calls.js";
 import { openContact } from "./contacts.js";
@@ -80,30 +82,53 @@ async function voiceCard(el) {
   };
 }
 
-function kpis(s) {
-  const t = s.today;
+// ---- the period of the calls' numbers
+const PERIODS = [["today", "היום"], ["week", "השבוע"], ["month", "החודש"], ["all", "מכל הזמנים"], ["custom", "טווח תאריכים"]];
+const PERIOD_KEY = "overview-period";
+function loadPeriod() {
+  try {
+    const p = JSON.parse(localStorage.getItem(PERIOD_KEY) ?? "null");
+    if (p && PERIODS.some(([k]) => k === p.name)) return p;
+  } catch {}
+  return { name: "all" };
+}
+const savePeriod = (p) => { try { localStorage.setItem(PERIOD_KEY, JSON.stringify(p)); } catch {} };
+const fmtDay = (iso) => new Intl.DateTimeFormat("he-IL", { timeZone: "Asia/Jerusalem", day: "numeric", month: "numeric" }).format(new Date(iso));
+/** "היום", "מכל הזמנים", "1.12–7.12" */
+function periodText(p) {
+  if (!p) return "";
+  if (p.name === "custom" && p.until) return `${fmtDay(p.start)}–${fmtDay(new Date(new Date(p.until).getTime() - 1).toISOString())}`;
+  return PERIODS.find(([k]) => k === p.name)?.[1] ?? "";
+}
+
+function kpis(s, period) {
+  const t = s.today; // the dialer's calls in the period
   const o = t.outcomes ?? {};
   const pct = t.total ? Math.round((t.answered / t.total) * 100) : 0;
-  const tile = (label, value, color, sub = "") =>
-    `<div class="kpi" style="--kpi-c:var(${color})"><div class="kpi-label">${label}</div><div class="kpi-value">${value}</div><div class="kpi-sub">${sub || "&nbsp;"}</div></div>`;
+  const when = periodText(period);
+  // a tile with a category opens the contacts screen filtered by it (where they are now)
+  const tile = (label, value, color, sub = "", group = null) =>
+    `<div class="kpi${group ? " clickable" : ""}" style="--kpi-c:var(${color})" ${group ? `data-group="${group}" role="button" tabindex="0" title="לרשימת הלקוחות בקטגוריה (מכל הזמנים)"` : ""}><div class="kpi-label">${label}</div><div class="kpi-value">${value}</div><div class="kpi-sub">${sub || "&nbsp;"}</div></div>`;
   return `<div class="kpis">
-    ${tile("שיחות היום", t.total, "--info", t.manual_total ? `ועוד ${t.manual_total} שיחות בדיקה (לא נספרות)` : "שיחות החיוג האוטומטי")}
+    ${tile(`שיחות · ${when}`, t.total, "--info", t.manual_total ? `ועוד ${t.manual_total} שיחות בדיקה (לא נספרות)` : "שיחות החיוג האוטומטי")}
     ${tile("ענו", t.answered, "--teal", t.total ? `${pct}% מהשיחות` : "")}
-    ${tile("לידים חמים (נשלחו קישורים)", o.LINK_SENT ?? 0, "--success")}
-    ${tile("הביעו עניין", (o.HOT_LEAD ?? 0) + (o.COMPANY ?? 0), "--warning", o.COMPANY ? `מתוכם ${o.COMPANY} דרך החברה` : "הועברו לנציג")}
-    ${tile("שיחות חוזרות", o.CALLBACK ?? 0, "--violet")}
-    ${tile("הסרות", o.DO_NOT_CALL ?? 0, "--danger")}
+    ${tile("נשלחו קישורים", o.LINK_SENT ?? 0, "--success", "לידים חמים", "link_sent")}
+    ${tile("הביעו עניין", (o.HOT_LEAD ?? 0) + (o.COMPANY ?? 0), "--warning", o.COMPANY ? `מתוכם ${o.COMPANY} דרך החברה` : "הועברו לנציג", "interested")}
+    ${tile("שיחות חוזרות", o.CALLBACK ?? 0, "--violet", "", "callback")}
+    ${tile("הסרות", o.DO_NOT_CALL ?? 0, "--danger", "", "do_not_call")}
   </div>`;
 }
 
 function funnel(s) {
-  const f = s.funnel;
-  const parts = [["new", "חדשים", "--info"], ["in_queue", "בתור / בתהליך", "--violet"], ["handled", "בטיפול (קישור, נציג)", "--success"], ["closed", "הסתיימו", "--muted"]];
+  // the main categories, counted from the statuses: the same numbers the contacts screen's filter finds
+  const by = s.by_status ?? {};
+  const f = Object.fromEntries(STATUS_GROUPS.map((g) => [g.key, g.statuses.reduce((n, st) => n + Number(by[st] ?? 0), 0)]));
+  const parts = STATUS_GROUPS.filter((g) => !g.sub).map((g) => [g.key, g.label, g.color]);
   const total = parts.reduce((a, [k]) => a + Number(f[k] ?? 0), 0) || 1;
   const statuses = Object.entries(s.by_status ?? {}).sort((a, b) => b[1] - a[1]);
   return `<div class="card"><div class="card-head"><h2>משפך הלקוחות</h2><span class="sub">${s.contacts_total} לקוחות</span></div><div class="card-body">
     <div class="funnel-bar">${parts.map(([k, , c]) => (f[k] ? `<span style="flex:${f[k]};background:var(${c})" title="${f[k]}"></span>` : "")).join("")}</div>
-    <div class="funnel-legend">${parts.map(([k, l, c]) => `<div><div class="lbl"><span class="sw" style="background:var(${c})"></span>${l}</div><div class="val">${f[k] ?? 0}</div><div class="small faint">${Math.round(((f[k] ?? 0) / total) * 100)}%</div></div>`).join("")}</div>
+    <div class="funnel-legend">${parts.map(([k, l, c]) => `<div class="clickable" data-group="${k}" role="button" tabindex="0" title="לרשימת הלקוחות בקטגוריה"><div class="lbl"><span class="sw" style="background:var(${c})"></span>${l}</div><div class="val">${f[k] ?? 0}</div><div class="small faint">${Math.round(((f[k] ?? 0) / total) * 100)}%</div></div>`).join("")}</div>
     <div class="row" style="margin-top:16px">${statuses.map(([k, n]) => `<span class="chip t-${statusTone(k)}">${esc(CONTACT_STATUS_HE[k] ?? k)} · ${n}</span>`).join("")}</div>
   </div></div>`;
 }
@@ -140,7 +165,15 @@ export default {
   title: "סקירה",
   icon: "overview",
   mount(root) {
+    let period = loadPeriod();
     root.innerHTML = `
+      <div class="toolbar" style="margin-bottom:12px">
+        <div class="seg" id="ovPeriod">${PERIODS.map(([k, l]) => `<button data-p="${k}">${esc(l)}</button>`).join("")}</div>
+        <span id="ovRange" hidden>
+          <input type="date" id="ovFrom" class="ltr"> – <input type="date" id="ovTo" class="ltr">
+          <button class="btn sm" id="ovRangeGo">הצג</button>
+        </span>
+      </div>
       <div id="ovKpis">${loadingState(2)}</div>
       <div class="grid cols-main" style="margin-top:16px">
         <div class="stack">
@@ -159,10 +192,50 @@ export default {
       limitCard($r("ovLimitCard")); // the pilot's daily limit: ours
       voiceCard($r("ovVoice")); // the bot's voice: ours
     }
+    const showPeriod = () => {
+      root.querySelectorAll("#ovPeriod button").forEach((b) => b.classList.toggle("on", b.dataset.p === period.name));
+      $r("ovRange").hidden = period.name !== "custom";
+      if (period.name === "custom") {
+        $r("ovFrom").value = period.from ?? "";
+        $r("ovTo").value = period.to ?? "";
+      }
+    };
+    $r("ovPeriod").addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-p]");
+      if (!b || b.dataset.p === period.name) return;
+      period = b.dataset.p === "custom" ? { name: "custom", from: period.from, to: period.to } : { name: b.dataset.p };
+      savePeriod(period);
+      showPeriod();
+      if (period.name !== "custom" || (period.from && period.to)) load();
+    });
+    $r("ovRangeGo").addEventListener("click", () => {
+      const from = $r("ovFrom").value;
+      const to = $r("ovTo").value;
+      if (!from || !to || from > to) return toast("צריך תאריך התחלה ותאריך סיום (ההתחלה לפני הסיום)", "bad");
+      period = { name: "custom", from, to };
+      savePeriod(period);
+      load();
+    });
+    // a tile or a funnel category: the contacts screen filtered by it
+    root.addEventListener("click", (e) => {
+      const g = e.target.closest("[data-group]")?.dataset.group;
+      if (g && groupByKey(g)) openContactsFiltered(g);
+    });
+    root.addEventListener("keydown", (e) => {
+      const g = e.target.closest?.("[data-group]")?.dataset.group;
+      if (g && (e.key === "Enter" || e.key === " ") && groupByKey(g)) openContactsFiltered(g);
+    });
+    showPeriod();
     const load = async () => {
       try {
-        const { summary: s } = await get("/api/admin/summary");
-        $r("ovKpis").innerHTML = kpis(s);
+        const params = new URLSearchParams({ period: period.name });
+        if (period.name === "custom") {
+          if (!period.from || !period.to) return;
+          params.set("from", period.from);
+          params.set("to", period.to);
+        }
+        const { summary: s, period: got } = await get(`/api/admin/summary?${params}`);
+        $r("ovKpis").innerHTML = kpis(s, got);
         $r("ovFunnel").innerHTML = funnel(s);
         $r("ovQueue").innerHTML = queue(s);
         $r("ovTasks").innerHTML = `<div class="card-head"><h2>משימות לנציג</h2></div><div class="card-body row"><span class="kpi-value" style="margin:0">${s.open_rep_tasks}</span><span class="muted">משימות פתוחות</span><span class="spacer"></span><a class="btn sm" href="#/reps">לרשימה</a></div>`;

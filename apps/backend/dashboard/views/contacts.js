@@ -5,7 +5,7 @@ import { authHeaders, isAdmin, get, post } from "../api.js";
 import {
   chip, CONTACT_STATUS_HE, confirmDialog, emptyState, errorState, esc, every, fmtDateTime, fmtRel, GENDER_HE, GOLD_FIELDS, icon,
   loadingState, notesHtml, openDrawer, originChip, outcomeChip, outcomeLabel, pager, PHONE_COL, phoneLink, REP_REASON_HE, statusChip,
-  toast, fmtDuration,
+  toast, fmtDuration, groupByKey, STATUS_GROUPS,
 } from "../ui.js";
 import { onContactsChanged } from "../live.js";
 import { openCall } from "./calls.js";
@@ -61,16 +61,23 @@ export default {
   mount(root) {
     let view = "activity";
     try { view = VIEWS.some(([v]) => v === sessionStorage.getItem(VIEW_KEY)) ? sessionStorage.getItem(VIEW_KEY) : "activity"; } catch {}
+    // opened from a tile or the funnel in the overview: all the contacts, filtered by that category
+    let preset = null;
+    try {
+      preset = groupByKey(sessionStorage.getItem("contacts-preset"))?.key ?? null;
+      sessionStorage.removeItem("contacts-preset");
+    } catch {}
+    if (preset) view = "all";
     let page = 1;
     let seq = 0; // the latest request: an older answer that arrives after it is dropped
     root.innerHTML = `
       <div class="toolbar">
         <div class="seg" id="cView">${VIEWS.map(([v, l]) => `<button data-v="${v}">${esc(l)}</button>`).join("")}</div>
         <label class="search" id="cSearchWrap">${icon("search")}<input type="search" id="cSearch" placeholder="חיפוש לפי שם, טלפון, קורס, עיר…"></label>
-        <select id="cStatus"><option value="">כל המצבים</option>${Object.entries(CONTACT_STATUS_HE).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("")}</select>
+        <select id="cStatus"><option value="">כל הלקוחות</option>${STATUS_GROUPS.map((g) => `<option value="${g.key}">${g.sub ? "↳ " : ""}${esc(g.label)}</option>`).join("")}</select>
         <span class="muted small" id="cCount"></span>
         <span class="spacer"></span>
-        <button class="btn sm" id="cExport" title="כל הלקוחות שמתאימים לחיפוש ולמצב, בקובץ שנפתח באקסל">${icon("download")} ייצוא לאקסל</button>
+        <button class="btn sm" id="cExport" title="הרשימה שמוצגת (בכל הלקוחות: כל הדפים לפי החיפוש והקטגוריה), בקובץ שנפתח באקסל">${icon("download")} ייצוא לאקסל</button>
         <button class="btn sm" id="cImport" title="ייצוא הלקוחות מגולד: נטענים רק לקוחות חדשים">${icon("plus")} טעינת אקסל מגולד</button>
         <button class="btn primary sm" id="cAdd">${icon("plus")} הוספת לקוח</button>
       </div>
@@ -83,16 +90,18 @@ export default {
       const all = view === "all";
       $("cSearchWrap").hidden = !all;
       $("cStatus").hidden = !all;
-      $("cExport").hidden = !all;
       if (!all) pages.set(1, 1);
     };
+    // the category picked -> its statuses, as the server takes them ("link_sent,hot_lead")
+    const statusParam = () => groupByKey($("cStatus").value)?.statuses.join(",") ?? "";
+    if (preset) $("cStatus").value = preset;
     const load = async () => {
       const mine = ++seq;
       const params = new URLSearchParams({ view });
       if (view === "all") {
         const q = $("cSearch").value.trim();
         if (q) params.set("q", q);
-        if ($("cStatus").value) params.set("status", $("cStatus").value);
+        if (statusParam()) params.set("status", statusParam());
         params.set("page", String(page));
       }
       try {
@@ -102,7 +111,8 @@ export default {
         body.innerHTML = rows(r.contacts, view);
         if (view === "all") {
           page = r.page;
-          $("cCount").textContent = `${r.total.toLocaleString("he-IL")} לקוחות`;
+          // a category is where the contacts are now, whatever period the overview showed
+          $("cCount").textContent = `${r.total.toLocaleString("he-IL")} לקוחות${statusParam() ? " · מכל הזמנים" : ""}`;
           pages.set(r.page, r.pages);
         } else {
           $("cCount").textContent = view === "queue" ? `${r.total} הבאים לפי סדר החיוג` : `${r.total} אחרונים · מתעדכן מעצמו`;
@@ -123,10 +133,14 @@ export default {
     $("cSearch").addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(() => { page = 1; load(); }, 300); });
     $("cStatus").addEventListener("change", () => { page = 1; load(); });
     $("cExport").addEventListener("click", async (e) => {
+      // every view: the bot's activity and the queue export the list they show; "all" its search and category
       const params = new URLSearchParams();
-      const q = $("cSearch").value.trim();
-      if (q) params.set("q", q);
-      if ($("cStatus").value) params.set("status", $("cStatus").value);
+      if (view !== "all") params.set("view", view);
+      else {
+        const q = $("cSearch").value.trim();
+        if (q) params.set("q", q);
+        if (statusParam()) params.set("status", statusParam());
+      }
       e.currentTarget.disabled = true;
       try {
         await download(`/api/admin/contacts-export?${params}`);
