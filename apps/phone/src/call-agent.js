@@ -26,6 +26,10 @@ const CALLER_LEVEL_FRAMES = 150; // the last 3 s of it
 const ECHO_LEVEL_FRAMES = 500;
 const ECHO_LEVEL_MIN_FRAMES = 100; // 2 s of the bot talking before it counts
 const ECHO_MARGIN = 2;
+// Echo on the line: its level at least this (no echo: ~0; a room with echo, 30.11: 0.03-0.07). Only then is a voice
+// that started with the bot's sentence taken for its echo - without echo it is the caller talking over the bot's end
+// (1.12, Yair: 0.4 s at his own level, "echo 0.000", was dropped as echo and the bot didn't hear him).
+const ECHO_PRESENT_RMS = 0.01;
 // Silence on a real phone line is very faint noise (samples of ±8, about -72 dB) and Gemini's end-of-speech
 // detection thinks the caller is still talking: on a real call it detected the end only after 14 s and the bot
 // never answered. Such a frame is sent as clean silence, and the end of speech is detected at once.
@@ -728,6 +732,7 @@ export class CallAgent extends EventEmitter {
         this.emit('line', { who: 'note', text: `caller talked ${this._segMs()}ms over the bot (${this._levels()}): bot stopped` });
         this._cutIn();
         this._releaseHeld(this.seg.start);
+        Object.assign(this, { holding: false, held: [], seg: null, ans: null }); // sent: nothing left to judge
         return;
       }
       this._toAgent(new Int16Array(samples.length));
@@ -738,8 +743,11 @@ export class CallAgent extends EventEmitter {
       // The bot finished: what the caller started saying around its last words is probably the answer
       const s = this.seg;
       const a = this.ans;
-      if (a && now - a.last < ANSWER_MS && a.start >= this.botEndedAt - ANSWER_START_MS) {
-        if (!s) this.emit('line', { who: 'note', text: `a soft answer as the bot ended (${Math.round(a.last - a.start + 20)}ms): sent` });
+      // the bot's echo is known to be (almost) nothing: a voice over its end is the caller's, wherever it started
+      const noEcho = this.lineLevels.length >= ECHO_LEVEL_MIN_FRAMES && this.echoLevel() < ECHO_PRESENT_RMS;
+      if (a && now - a.last < ANSWER_MS && (noEcho || a.start >= this.botEndedAt - ANSWER_START_MS)) {
+        const ms = Math.round(a.last - a.start + 20);
+        this.emit('line', { who: 'note', text: s ? `the caller talked over the bot's end (${ms}ms, ${this._levels()}): sent` : `a soft answer as the bot ended (${ms}ms): sent` });
         this._releaseHeld(a.start);
         this._replyHeard(a.start, a.last);
       } else if (s && now - s.last < ANSWER_MS) this.emit('line', { who: 'note', text: `voice over the bot from its start (${this._segMs()}ms, ${this._levels()}): echo / people around, not sent` });

@@ -945,6 +945,27 @@ describe("call agent", () => {
         agent.end();
       });
 
+      it("no echo on the line: talking over the bot's end is sent, wherever it started (Yair, 1.12)", async () => {
+        const live = new EarLive();
+        const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 0 });
+        const rtp = new FakeRtp();
+        agent.start(rtp);
+        const lines: string[] = [];
+        agent.on("line", (l: { text: string }) => lines.push(l.text));
+        live.emit("audio", Buffer.alloc(24000 * 3 * 2, 1)); // 3 s of the bot over a quiet line: no echo
+        live.emit("turnComplete");
+        await line(rtp, at(0), 3600);
+        expect(agent.echoLevel()).toBe(0);
+        live.emit("audio", second());
+        live.emit("turnComplete");
+        await line(rtp, at(0), 300);
+        await line(rtp, at(0.05), 550); // "רגע, אני" from mid-sentence to near its end, too short to cut in
+        await line(rtp, at(0), 1000);
+        expect(live.voiced / 8).toBeGreaterThan(400); // Gemini heard him
+        expect(lines.some((t) => /talked over the bot's end/.test(t))).toBe(true);
+        agent.end();
+      });
+
       it("a loud echo doesn't cut the bot once its level is known; the caller, louder than it, still does", async () => {
         const live = new EarLive();
         const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 0 });
