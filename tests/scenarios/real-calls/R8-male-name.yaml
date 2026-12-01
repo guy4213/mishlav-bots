@@ -20,15 +20,17 @@ expect:
         day_id: { equals: 2027-02-21-zoom }
   forbidden_tools: [request_human]
   manual_checks:
-    - "Masculine in every sentence addressed to the customer (אתה, לְךָ, אליךָ, רוצה) - never feminine"
+    - "Masculine in every sentence addressed to the customer (אתה, תרצה, רוצה) - never feminine"
+    - "Words ending in ך addressed to him sound masculine: lecha, shelcha, otcha - never lach (1.12)"
 guide_he:
   title: לקוח בשם רועי – לשון זכר
-  expect: הבוט מדבר אליך בלשון זכר בכל משפט (אַתָּה, לְךָ, אֵלֶיךָ), עונה על המחיר והתאריכים, ושולח קישור.
+  expect: הבוט מדבר אליך בלשון זכר בכל משפט (אַתָּה, תִּרְצֶה), "לך" נשמע lecha ו"שלך" shelcha, עונה על המחיר והתאריכים, ושולח קישור.
   tips:
     - דבר על עצמך בלשון זכר ("זה מתאים לי").
-    - הקשב במיוחד ל"לך" – צריך להישמע "לֶכָה", לא "לַךְ".
+    - הקשב במיוחד ל"לך" / "שלך" – צריך להישמע lecha / shelcha, לא lach / shelach.
   watch:
     - לשון זכר בכל משפט, בלי אף מילה בנקבה
+    - המילה לך נשמעת lecha ולא lach
 simulate:
   - { tool: get_day_info, params: { day_id: 2027-02-21-zoom } }
   - { tool: send_purchase_link, params: { day_id: 2027-02-21-zoom, registration: private } }

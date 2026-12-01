@@ -118,9 +118,10 @@ export function geminiGenderClassifier(opts: {
 export function genderFactHe(firstName: string, gender: Gender, spoken?: string): string {
   // how the name is said, with its vowels (Guy, 30.11: names said wrong)
   const name = spoken ? `${firstName} (נהגה: ${spoken})` : firstName;
-  // the words ending in ך sound different by gender (לְךָ / לָךְ) and are written the same: spelled out here, with
-  // their vowels, so the bot says them right (Guy, 28.11: it still said "לָךְ" to a man at times)
-  if (gender === "male") return `הלקוח ${name} – גבר (לְךָ, אֵלֶיךָ, שֶׁלְּךָ, אוֹתְךָ – "כָה" בסוף).`;
-  if (gender === "female") return `הלקוחה ${name} – אישה (לָךְ, אֵלַיִךְ, שֶׁלָּךְ, אוֹתָךְ – "אַח" בסוף).`;
+  // the words ending in ך are written the same for both, and the voice said them as to a woman ("lach") even with
+  // their vowels in Hebrew letters (Guy, 1.12: "שאשלח lach" to גיא): their sound is given in Latin letters, which
+  // can't be read two ways
+  if (gender === "male") return `הלקוח ${name} – גבר (לך = lecha, שלך = shelcha, אותך = otcha, אליך = elecha).`;
+  if (gender === "female") return `הלקוחה ${name} – אישה (לך = lach, שלך = shelach, אותך = otach, אליך = elayich).`;
   return `לא ידוע אם ${name} גבר או אישה (לנסח בלי לך / אליך / שלך / אותך).`;
 }

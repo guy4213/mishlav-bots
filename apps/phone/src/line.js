@@ -18,8 +18,9 @@ import { usageLine } from './usage.js';
 // every tool answer so the bot doesn't drift mid-call (it switched between "לְךָ" and "לָךְ" with "רועי").
 const GENDER_HE = { male: 'גבר', female: 'אישה', unknown: 'מגדר לא ידוע' };
 const GENDER_REMINDER = {
-  male: 'הלקוח גבר – לפנות אליו בלשון זכר: אַתָּה, לְךָ (לֶכָה), אֵלֶיךָ, שֶׁלְּךָ, אוֹתְךָ – "כָה" בסוף.',
-  female: 'הלקוחה אישה – לפנות אליה בלשון נקבה: אַתְּ, לָךְ (לָאח), אֵלַיִךְ, שֶׁלָּךְ, אוֹתָךְ – "אַח" בסוף.',
+  // the voice said "לך" as to a woman whatever the Hebrew vowels (1.12): the sound in Latin letters
+  male: 'הלקוח גבר – לשון זכר: לך = lecha, שלך = shelcha, אותך = otcha, אליך = elecha (לא lach).',
+  female: 'הלקוחה אישה – לשון נקבה: לך = lach, שלך = shelach, אותך = otach, אליך = elayich.',
   // unknown: no "לך / אליך" at all - either way it would be a guess
   unknown: 'לא ידוע אם הלקוח גבר או אישה – לנסח בלי פנייה: בלי לך / אליך / שלך / אותך.',
 };
