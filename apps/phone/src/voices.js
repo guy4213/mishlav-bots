@@ -5,14 +5,13 @@
 // another one.
 // On the phone line (8 kHz) the voices sound closer to each other than on Google's samples (Guy, 25.11): the last
 // five were added for more choice. Gacrux ("mature") is left out on purpose - the voice was found too old.
+// Left out after the team's test calls with a man and a woman (1.12) - don't add them back: Kore said "לך" to a man as
+// "lach"; Zephyr was not good for a man; Aoede and Autonoe got stuck and said a man's forms oddly. Still to test
+// (docs/TASKS.md): Despina, Erinome, Achernar, Vindemiatrix, Sulafat.
 export const DEFAULT_VOICE = 'Callirrhoe';
 export const VOICE_HE = {
-  Kore: 'תקיף',
   Leda: 'צעיר',
-  Zephyr: 'בהיר',
-  Aoede: 'קליל',
   Laomedeia: 'שמח',
-  Autonoe: 'בהיר',
   Callirrhoe: 'רגוע',
   Despina: 'חלק',
   Erinome: 'צלול',

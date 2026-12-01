@@ -580,12 +580,12 @@ describe("call agent", () => {
     it("made once, kept for every later call; a call asking meanwhile shares it", async () => {
       const made: string[] = [];
       const lines = new FixedLines({ apiKey: "k", model: "m", connect: fakeSession(SAY_LINK_SENDING, made) });
-      expect(lines.linkSending("Kore")).toBeNull();
-      const [a, b] = await Promise.all([lines.prepare("Kore"), lines.prepare("Kore")]);
+      expect(lines.linkSending("Callirrhoe")).toBeNull();
+      const [a, b] = await Promise.all([lines.prepare("Callirrhoe"), lines.prepare("Callirrhoe")]);
       expect(a).toBe(b);
       expect(a.length).toBe(16000); // 2 s at 8 kHz
-      expect(lines.linkSending("Kore")).toBe(a);
-      await lines.prepare("Kore");
+      expect(lines.linkSending("Callirrhoe")).toBe(a);
+      await lines.prepare("Callirrhoe");
       expect(made).toEqual([SAY_LINK_SENDING]);
     });
 

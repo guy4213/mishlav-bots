@@ -296,23 +296,29 @@ describe("Supabase contacts: which record, when", () => {
     expect(store.voice).toBe("Leda");
     const got = await app.inject({ method: "GET", url: "/api/admin/voice", headers: AUTH });
     expect(got.json()).toMatchObject({ ok: true, voice: "Leda", server_voice: "Callirrhoe" });
-    expect(got.json().voices).toContain("Aoede");
+    expect(got.json().voices).toContain("Laomedeia");
+    // the voices that failed the team's calls are out (1.12): they can't be picked, for the bot or for a test call
+    for (const out of ["Kore", "Zephyr", "Aoede", "Autonoe"]) {
+      expect(got.json().voices).not.toContain(out);
+      const no = await app.inject({ method: "POST", url: "/api/admin/voice", headers: AUTH, payload: { voice: out } });
+      expect(no.statusCode).toBe(400);
+    }
     await post("/test/phone/call", { contact_id: ID });
     expect((line.dialed[0] as [string, { voice?: string }])[1].voice).toBe("Leda");
     line.emit("ended", { call_id: "call-1", reason: "local" });
     await settle();
-    await post("/test/phone/call", { contact_id: ID, voice: "Zephyr" });
-    expect((line.dialed[1] as [string, { voice?: string }])[1].voice).toBe("Zephyr");
+    await post("/test/phone/call", { contact_id: ID, voice: "Laomedeia" });
+    expect((line.dialed[1] as [string, { voice?: string }])[1].voice).toBe("Laomedeia");
   });
 
-  it("test calls without a contact (a typed number, \"שיחה אליי\") use the picked voice too; 13 voices with their words", async () => {
+  it("test calls without a contact (a typed number, \"שיחה אליי\") use the picked voice too; 9 voices with their words", async () => {
     const { store, line, app, post } = await setup();
     store.voice = "Sulafat";
     await post("/test/phone/call", { number: "053-4271418" });
     expect((line.dialed[0] as [string, { voice?: string }])[1].voice).toBe("Sulafat"); // it used to be the server's
     const got = (await app.inject({ method: "GET", url: "/api/admin/voice", headers: AUTH })).json();
-    expect(got.voices).toHaveLength(13);
-    expect(got.labels).toMatchObject({ Sulafat: "חם", Erinome: "צלול", Kore: "תקיף" });
+    expect(got.voices).toHaveLength(9);
+    expect(got.labels).toMatchObject({ Sulafat: "חם", Erinome: "צלול", Callirrhoe: "רגוע" });
     expect(got.voices).not.toContain("Gacrux"); // "mature": the voice was found too old
   });
 
