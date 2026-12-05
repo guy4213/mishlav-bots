@@ -127,7 +127,12 @@ export const CUES = {
   // it said it is sending the link but called no tool (saysLinkSent): nothing went
   linkNotSent:
     '(הודעת מערכת: אמרת ללקוח שאת שולחת לו קישור, אבל לא קראת ל-send_purchase_link – שום דבר לא נשלח. לקרוא לו עכשיו, בלי לומר כלום לפני.)',
+  // its answer came out in another language and was cut (botNotHebrew): 5.12, on 3.8, "I'm still here whenever
+  // you're ready…" after the customer said "חכי רגע"
+  notHebrew: '(הודעת מערכת: התחלת לענות באנגלית, והלקוח לא שמע את זה. השיחה כולה בעברית. לומר עכשיו את אותו הדבר בעברית.)',
 };
+// at most this many answers cut for their language in one call: then it is let through (no endless loop)
+const MAX_LANGUAGE_CUTS = 3;
 
 /**
  * The bot told the customer the link is being sent / was sent ("שולחת לך קישור", "הקישור נשלח") - a statement, not
@@ -162,6 +167,15 @@ export function notHebrew(text) {
   if (letters.length < 4) return false;
   const he = letters.filter((c) => /[\u05d0-\u05ea]/.test(c)).length;
   return he / letters.length < 0.5;
+}
+
+/**
+ * The bot's answer so far is in another language (English): enough letters to tell, and mostly not Hebrew. An email
+ * or a web address it reads out (edena@mishlav.co.il) doesn't count, nor does a single word like "Zoom".
+ */
+export function botNotHebrew(text) {
+  const words = (text ?? '').replace(/\S*[@.]\S*[a-z]\S*/gi, ' ');
+  return ((words.match(/\p{L}/gu) ?? []).length >= 10) && notHebrew(words);
 }
 
 /** The answer ends asking whether to send the link ("אפשר לשלוח לך את הקישור?"): it waits for a yes. */
@@ -230,6 +244,9 @@ export class CallAgent extends EventEmitter {
     this.bargedIn = false; // the caller cut in: until the next answer, the caller reaches Gemini at once
     // cut in while Gemini was still sending that answer: the rest of it is dropped until its turn ends
     this.droppingCutTurn = false;
+    this.languageCuts = 0; // answers cut because they weren't in Hebrew (botNotHebrew)
+    this.languageCuePending = false; // one was cut: once Gemini ends that turn, it is told to say it in Hebrew
+    this.geminiTurnOpen = false; // Gemini is sending an answer (its audio or words came, no turnComplete yet)
     this.audibleUntil = 0;
     this.agentTurnActive = false;
     this.turnText = '';
@@ -422,6 +439,7 @@ export class CallAgent extends EventEmitter {
       }
       this._answerStarts();
       this.agentTurnActive = true;
+      this.geminiTurnOpen = true;
       this.agentSpoke = true;
       this.waitingSince = 0;
       this.lastAudioAt = now;
@@ -438,10 +456,12 @@ export class CallAgent extends EventEmitter {
       // the closing sentence twice in the transcript although the caller heard it once
       if (this.ending?.voicemail || this.ending?.mute) return;
       if (this._afterGoodbye()) return;
+      this.geminiTurnOpen = true;
       this._answerStarts();
       this.turnText += text;
       this.saidSinceLead += text;
       this.playText += text; // kept after turnComplete: the answer may still be playing when the caller cuts in
+      if (this.languageCuts < MAX_LANGUAGE_CUTS && botNotHebrew(this.turnText)) this._cutForLanguage();
     });
     a.on('inputTranscript', (text) => {
       this.leadText += text;
@@ -462,6 +482,8 @@ export class CallAgent extends EventEmitter {
     a.on('interrupted', () => {
       if (this.warming) return this._endWarmUp(); // the callee answered and spoke: the warm-up is over
       this.droppingCutTurn = false; // Gemini dropped the cut answer itself
+      this.languageCuePending = false; // the caller talks: it answers them (another English answer is cut again)
+      this.geminiTurnOpen = false;
       // The caller cut in: stop playing at once
       this._flush();
       this.agentTurnActive = false;
@@ -472,12 +494,17 @@ export class CallAgent extends EventEmitter {
     a.on('turnComplete', () => {
       if (this.warming) return this._endWarmUp();
       this.turnCompletedAt = performance.now();
+      this.geminiTurnOpen = false;
       if (this.droppingCutTurn) {
         // the end of the answer the caller cut: nothing of it was played, nothing to log
         this.droppingCutTurn = false;
         this.agentTurnActive = false;
         this.turnHadAudio = false;
         this.turnText = '';
+        if (this.languageCuePending) {
+          this.languageCuePending = false;
+          this._cue(CUES.notHebrew);
+        }
         return;
       }
       this.agentTurnActive = false;
@@ -918,6 +945,24 @@ export class CallAgent extends EventEmitter {
     this.queue.push(samples);
     this.queued += samples.length;
     this.turnSamples += samples.length;
+  }
+
+  /**
+   * The answer is coming out in English (botNotHebrew): its voice stops now, the rest of the turn is dropped, and
+   * when Gemini ends it, it is told to say it again in Hebrew. Not written in the transcript (a note in the log).
+   */
+  _cutForLanguage() {
+    this.languageCuts++;
+    this.emit('line', { who: 'note', text: `answer not in Hebrew, cut and asked again in Hebrew: «${this.turnText.trim().slice(0, 80)}»` });
+    this._flush();
+    this.turnText = '';
+    this.playText = '';
+    this.turnHadAudio = false;
+    this.answerDone = true;
+    // its words can come after Gemini ended the turn: nothing left to drop, it is told at once
+    if (!this.geminiTurnOpen) return this._cue(CUES.notHebrew);
+    this.droppingCutTurn = true;
+    this.languageCuePending = true;
   }
 
   _flush() {

@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JS module (apps/phone is not type-checked)
 import { decodeG711, Downsampler, encodeG711, FRAME_SAMPLES } from "../src/audio.js";
 // @ts-expect-error plain JS module
-import { asksToSendLink, CallAgent, CUES, heardPart, isHebrewOpening, notHebrew, saysLinkSent } from "../src/call-agent.js";
+import { asksToSendLink, botNotHebrew, CallAgent, CUES, heardPart, isHebrewOpening, notHebrew, saysLinkSent } from "../src/call-agent.js";
 // @ts-expect-error plain JS module
 import { createDenoiser } from "../src/denoise.js";
 // @ts-expect-error plain JS module
@@ -450,6 +450,41 @@ describe("call agent", () => {
     live.emit("turnComplete");
     await wait(80);
     expect(live.sent).toEqual(["(הודעת מערכת: הקישור נשלח)"]);
+    agent.end();
+  });
+
+  it("botNotHebrew: an English answer; not an email, a web address or one English word in Hebrew", () => {
+    expect(botNotHebrew("I'm still here whenever")).toBe(true);
+    expect(botNotHebrew("Okay")).toBe(false); // too short to tell
+    expect(botNotHebrew("שולחים למייל edena@mishlav.co.il")).toBe(false);
+    expect(botNotHebrew("דיני עבודה + AI ובקרות שכר, בזום Zoom")).toBe(false);
+  });
+
+  it("an answer in English (5.12, on 3.8): its voice stops, the rest is dropped, and it is asked again in Hebrew", async () => {
+    const live = new FakeLive();
+    const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 60_000 });
+    const notes: string[] = [];
+    const lines: string[] = [];
+    agent.on("line", (l: { who: string; text: string }) => (l.who === "note" ? notes : lines).push(l.text));
+    const rtp = new FakeRtp();
+    agent.start(rtp);
+    live.emit("audio", Buffer.alloc(4800, 1));
+    live.emit("outputTranscript", "I'm still here whenever you're ready");
+    expect(agent.queue).toHaveLength(0); // stopped at once
+    expect(live.sent).toEqual([]); // not while Gemini is still sending it
+    live.emit("audio", Buffer.alloc(4800, 1)); // the rest of it: dropped
+    live.emit("outputTranscript", " to let me know which date you prefer.");
+    expect(agent.queue).toHaveLength(0);
+    live.emit("turnComplete");
+    expect(live.sent).toEqual([CUES.notHebrew]);
+    expect(lines.join(" ")).not.toContain("still here"); // not in the transcript; in the log
+    expect(notes.some((n) => n.includes("not in Hebrew"))).toBe(true);
+    // the answer in Hebrew plays as usual
+    live.emit("outputTranscript", "אני עדיין כאן, מחכה שתגיד לי איזה יום מתאים.");
+    live.emit("audio", Buffer.alloc(4800, 1));
+    expect(agent.queue.length).toBeGreaterThan(0);
+    live.emit("turnComplete");
+    expect(live.sent).toHaveLength(1);
     agent.end();
   });
 
