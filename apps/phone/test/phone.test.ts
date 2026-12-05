@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JS module (apps/phone is not type-checked)
 import { decodeG711, Downsampler, encodeG711, FRAME_SAMPLES } from "../src/audio.js";
 // @ts-expect-error plain JS module
-import { asksToSendLink, botNotHebrew, CallAgent, CUES, heardPart, isHebrewOpening, notHebrew, saysLinkSent } from "../src/call-agent.js";
+import { asksToSendLink, botNotHebrew, CallAgent, CUES, heardPart, heardTooMuch, isHebrewOpening, notHebrew, saysLinkSent } from "../src/call-agent.js";
 // @ts-expect-error plain JS module
 import { createDenoiser } from "../src/denoise.js";
 // @ts-expect-error plain JS module
@@ -486,6 +486,32 @@ describe("call agent", () => {
     live.emit("turnComplete");
     expect(live.sent).toHaveLength(1);
     agent.end();
+  });
+
+  it("heardTooMuch: far more letters than the voice could say; short words aren't judged", () => {
+    expect(heardTooMuch("אני לא יודע. מה זה? אני אסתכל בגוגל עליו.", 960)).toBe(true); // 5.12: ~1 s of voice
+    expect(heardTooMuch("לא, מהר! לא לא לא לא לא לא, אני רוצה לסגור, אני רוצה לסגור אותו.", 2820)).toBe(false);
+    expect(heardTooMuch("כן, בטח", 100)).toBe(false);
+    expect(heardTooMuch("אני רוצה לסגור את זה", 0)).toBe(false); // no voice counted: not judged
+  });
+
+  it("the caller's words came through far longer than they spoke (5.12): the answer is cut, it asks to repeat", async () => {
+    const run = async (voiceFrames: number) => {
+      const live = new FakeLive();
+      const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 60_000 });
+      const rtp = new FakeRtp();
+      agent.start(rtp);
+      for (let i = 0; i < voiceFrames; i++) rtp.emit("audio", new Int16Array(160).fill(3000));
+      live.emit("inputTranscript", "אני לא יודע. מה זה? אני אסתכל בגוגל עליו.");
+      live.emit("outputTranscript", "מתי נוח שנחזור?");
+      live.emit("audio", Buffer.alloc(4800, 1));
+      const played = agent.queue.length > 0;
+      live.emit("turnComplete");
+      agent.end();
+      return { played, sent: live.sent };
+    };
+    expect(await run(50)).toEqual({ played: false, sent: [CUES.unclear] }); // 1 s of voice
+    expect(await run(150)).toEqual({ played: true, sent: [] }); // 3 s: it could have been said
   });
 
   it("it says it sends the link but calls no tool (26.11): it is told nothing went, once", async () => {

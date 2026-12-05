@@ -130,9 +130,18 @@ export const CUES = {
   // its answer came out in another language and was cut (botNotHebrew): 5.12, on 3.8, "I'm still here whenever
   // you're ready…" after the customer said "חכי רגע"
   notHebrew: '(הודעת מערכת: התחלת לענות באנגלית, והלקוח לא שמע את זה. השיחה כולה בעברית. לומר עכשיו את אותו הדבר בעברית.)',
+  // what came through is much longer than the caller spoke (heardTooMuch): not what they said
+  unclear: '(הודעת מערכת: מה שהלקוח אמר עכשיו לא נקלט טוב, ומה ששמעת כנראה לא מה שאמר. לא להגיב לזה ולא להחליט כלום: לבקש בנימוס שיחזור על זה.)',
 };
 // at most this many answers cut for their language in one call: then it is let through (no endless loop)
 const MAX_LANGUAGE_CUTS = 3;
+// The caller's words came through much longer than they spoke: Gemini heard something else (5.12: about 1 s of voice
+// became "אני לא יודע. מה זה? אני אסתכל בגוגל עליו", and the bot asked when to call back). Over 18 test calls a turn
+// in Hebrew was at most ~21 letters per second of voice; every turn above 25 was misheard (Italian, German, made-up
+// sentences). Short words aren't judged: a "כן" may be counted short.
+const HEARD_MAX_LETTERS_PER_S = 25;
+const HEARD_MIN_LETTERS = 15;
+const MAX_UNCLEAR_CUTS = 2;
 
 /**
  * The bot told the customer the link is being sent / was sent ("שולחת לך קישור", "הקישור נשלח") - a statement, not
@@ -167,6 +176,14 @@ export function notHebrew(text) {
   if (letters.length < 4) return false;
   const he = letters.filter((c) => /[\u05d0-\u05ea]/.test(c)).length;
   return he / letters.length < 0.5;
+}
+
+/**
+ * The caller's words, as transcribed, are far longer than the voice they spoke (ms): Gemini didn't hear them right.
+ */
+export function heardTooMuch(text, voicedMs) {
+  const letters = ((text ?? '').match(/\p{L}/gu) ?? []).length;
+  return letters >= HEARD_MIN_LETTERS && voicedMs > 0 && letters / (voicedMs / 1000) > HEARD_MAX_LETTERS_PER_S;
 }
 
 /**
@@ -245,7 +262,8 @@ export class CallAgent extends EventEmitter {
     // cut in while Gemini was still sending that answer: the rest of it is dropped until its turn ends
     this.droppingCutTurn = false;
     this.languageCuts = 0; // answers cut because they weren't in Hebrew (botNotHebrew)
-    this.languageCuePending = false; // one was cut: once Gemini ends that turn, it is told to say it in Hebrew
+    this.unclearCuts = 0; // answers cut because the caller's words came through longer than they spoke
+    this.pendingCue = null; // an answer was cut: once Gemini ends that turn, it gets this (_dropAnswer)
     this.geminiTurnOpen = false; // Gemini is sending an answer (its audio or words came, no turnComplete yet)
     this.audibleUntil = 0;
     this.agentTurnActive = false;
@@ -434,8 +452,14 @@ export class CallAgent extends EventEmitter {
       if (this.closing) this.closing.spoke = true;
       this.turnHadAudio = true;
       if (!this.agentTurnActive) {
+        const misheard = this.unclearCuts < MAX_UNCLEAR_CUTS && this._misheard();
         this._logLead(); // the bot starts answering: what the caller said so far goes to the transcript
         this.bargedIn = false; // a new answer: a short word doesn't cut it again
+        if (misheard) {
+          this.unclearCuts++;
+          this.geminiTurnOpen = true;
+          return this._dropAnswer(CUES.unclear, `the caller spoke ${misheard.ms}ms but «${misheard.text.slice(0, 60)}» came through: answer cut, asked to repeat`);
+        }
       }
       this._answerStarts();
       this.agentTurnActive = true;
@@ -482,7 +506,7 @@ export class CallAgent extends EventEmitter {
     a.on('interrupted', () => {
       if (this.warming) return this._endWarmUp(); // the callee answered and spoke: the warm-up is over
       this.droppingCutTurn = false; // Gemini dropped the cut answer itself
-      this.languageCuePending = false; // the caller talks: it answers them (another English answer is cut again)
+      this.pendingCue = null; // the caller talks: it answers them (a bad answer is cut again)
       this.geminiTurnOpen = false;
       // The caller cut in: stop playing at once
       this._flush();
@@ -501,9 +525,10 @@ export class CallAgent extends EventEmitter {
         this.agentTurnActive = false;
         this.turnHadAudio = false;
         this.turnText = '';
-        if (this.languageCuePending) {
-          this.languageCuePending = false;
-          this._cue(CUES.notHebrew);
+        if (this.pendingCue) {
+          const cue = this.pendingCue;
+          this.pendingCue = null;
+          this._cue(cue);
         }
         return;
       }
@@ -555,7 +580,8 @@ export class CallAgent extends EventEmitter {
     // The caller's last words came through as another language (a room with echo and several people: "No, para mí
     // no." -> "wrong number", hung up; 30.11): no action is taken on them - the bot is told to ask again.
     const heardLast = this.leadText.replace(/\s+/g, ' ').trim() || this.lastLeadText;
-    const unclear = notHebrew(heardLast);
+    // or they came through far longer than spoken (heardTooMuch): "I'll look it up" made of a short word
+    const unclear = notHebrew(heardLast) || !!this._misheard();
     // not voicemail (its greeting may well be in English), and not a removal request: honoured in any language
     // ("Please remove me from your list", a real call)
     const blocked = (fc) =>
@@ -564,6 +590,8 @@ export class CallAgent extends EventEmitter {
     // sentence for a call the tool will refuse
     const willSend = (fc) => SENDS_LINK.has(fc.name) && (fc.name !== 'send_purchase_link' || fc.args?.registration === 'private');
     if (calls.some((fc) => willSend(fc) && !blocked(fc))) this._sayLinkSending();
+    // the tool's answer already says to ask again: the answer that follows isn't cut for it too
+    if (calls.some(blocked)) this.reply = null;
     const responses = [];
     let endCall = null;
     let closing = false;
@@ -953,16 +981,32 @@ export class CallAgent extends EventEmitter {
    */
   _cutForLanguage() {
     this.languageCuts++;
-    this.emit('line', { who: 'note', text: `answer not in Hebrew, cut and asked again in Hebrew: «${this.turnText.trim().slice(0, 80)}»` });
+    this._dropAnswer(CUES.notHebrew, `answer not in Hebrew, cut and asked again in Hebrew: «${this.turnText.trim().slice(0, 80)}»`);
+  }
+
+  /**
+   * The caller's words so far came through far longer than they spoke (heardTooMuch). Not when they talked over the
+   * bot: that voice isn't counted in reply.ms. Returns { ms, text } or null.
+   */
+  _misheard() {
+    const text = this.leadText.replace(/\s+/g, ' ').trim();
+    const ms = this.reply?.ms ?? 0;
+    if (this.bargedIn || !heardTooMuch(text, ms)) return null;
+    return { ms: Math.round(ms), text };
+  }
+
+  /** Stops the answer now, drops the rest of it, and sends `cue` once Gemini ends that turn. Not in the transcript. */
+  _dropAnswer(cue, note) {
+    this.emit('line', { who: 'note', text: note });
     this._flush();
     this.turnText = '';
     this.playText = '';
     this.turnHadAudio = false;
     this.answerDone = true;
     // its words can come after Gemini ended the turn: nothing left to drop, it is told at once
-    if (!this.geminiTurnOpen) return this._cue(CUES.notHebrew);
+    if (!this.geminiTurnOpen) return this._cue(cue);
     this.droppingCutTurn = true;
-    this.languageCuePending = true;
+    this.pendingCue = cue;
   }
 
   _flush() {
