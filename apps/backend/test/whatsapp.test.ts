@@ -177,7 +177,11 @@ describe("send_catalog and send_company_form", () => {
   const NOW = new Date("2026-11-26T10:00:00Z");
   const ctx = (wa: FakeWa, setUp = true, extra: Partial<ToolContext> = {}): ToolContext => {
     const settings = testConfig().settings;
-    if (setUp) settings.whatsapp = { ...settings.whatsapp, catalog: doc, company_form: { ...doc, template: "mishlav_company" } };
+    // not set up: no template (the real settings have them since 2.12)
+    const off = { ...doc, template: "" };
+    settings.whatsapp = setUp
+      ? { ...settings.whatsapp, catalog: doc, company_form: { ...doc, template: "mishlav_company" } }
+      : { ...settings.whatsapp, catalog: off, company_form: off };
     return { knowledge: kb, settings, now: () => NOW, whatsapp: wa, recipient: "+972534271418", recipientName: "גיא", sentDays: new Set(), ...extra };
   };
 
