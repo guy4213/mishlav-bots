@@ -579,6 +579,39 @@ describe("call agent", () => {
       agent.end();
     });
 
+    it("a link that already went out on the call (6.12: the list, after a 'כן' and an 'אוקיי'): not said again", async () => {
+      const live = new FakeLive();
+      const statuses = ["sent", "already_sent"];
+      const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true, status: statuses.shift() }) }, openAfterSilenceMs: 60_000, linkSending: () => clip });
+      agent.start(new FakeRtp());
+      const said: string[] = [];
+      agent.on("line", (l: { who: string; text: string }) => l.who === "agent" && said.push(l.text));
+      live.emit("toolCall", [{ id: "1", name: "send_catalog", args: {} }]);
+      await wait(10);
+      live.emit("inputTranscript", "אוקיי");
+      live.emit("toolCall", [{ id: "2", name: "send_catalog", args: {} }]);
+      await wait(10);
+      expect(said).toEqual(["אני שולחת עכשיו את הקישור בוואטסאפ, רק רגע."]); // once
+      expect(live.toolResponses).toHaveLength(2);
+      agent.end();
+    });
+
+    it("a link for another study day: the sentence is said for it too", async () => {
+      const live = new FakeLive();
+      const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true, status: "sent" }) }, openAfterSilenceMs: 60_000, linkSending: () => clip });
+      agent.start(new FakeRtp());
+      const said: string[] = [];
+      agent.on("line", (l: { who: string; text: string }) => l.who === "agent" && said.push(l.text));
+      const link = (id: string, day: string) => [{ id, name: "send_purchase_link", args: { day_id: day, registration: "private" } }];
+      live.emit("toolCall", link("1", "2027-05-17-hotel"));
+      await wait(10);
+      live.emit("inputTranscript", "וגם לפברואר");
+      live.emit("toolCall", link("2", "2027-02-21-zoom"));
+      await wait(10);
+      expect(said).toHaveLength(2);
+      agent.end();
+    });
+
     it("the bot already said it is sending (then was told to call the tool): not said again", async () => {
       const live = new FakeLive();
       const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true, status: "sent" }) }, openAfterSilenceMs: 60_000, linkSending: () => clip });

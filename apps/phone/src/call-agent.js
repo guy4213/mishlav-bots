@@ -160,6 +160,9 @@ const ACTS_ON_CALLER = new Set(['send_purchase_link', 'send_catalog', 'send_comp
 // The tools that send a link on WhatsApp (~3 s for Texter): the line says the fixed "אני שולחת עכשיו את הקישור
 // בוואטסאפ" meanwhile. The study-day list is a link too (Canva); the company form's tool answers with its own sentence.
 const SENDS_LINK = new Set(['send_purchase_link', 'send_catalog']);
+/** What a link tool sends: the list, or one link per study day (the server sends each once per call). */
+const linkKeys = (fc) =>
+  fc.name === 'send_catalog' ? ['catalog'] : [fc.args?.day_id, ...(fc.args?.more_day_ids ?? [])].filter(Boolean).map((d) => `day:${d}`);
 const UNCLEAR_SPEECH = {
   ok: false,
   error: 'unclear_speech',
@@ -262,7 +265,10 @@ export class CallAgent extends EventEmitter {
     // cut in while Gemini was still sending that answer: the rest of it is dropped until its turn ends
     this.droppingCutTurn = false;
     this.languageCuts = 0; // answers cut because they weren't in Hebrew (botNotHebrew)
-    this.unclearCuts = 0; // answers cut because the caller's words came through longer than they spoke
+    this.unclearCuts = 0;
+    // links that went out on this call (linkKeys): asked again, the server doesn't send them twice - and the line
+    // doesn't say "אני שולחת עכשיו את הקישור" again (6.12: the list, a "כן" then an "אוקיי" - said twice)
+    this.sentLinks = new Set(); // answers cut because the caller's words came through longer than they spoke
     this.pendingCue = null; // an answer was cut: once Gemini ends that turn, it gets this (_dropAnswer)
     this.geminiTurnOpen = false; // Gemini is sending an answer (its audio or words came, no turnComplete yet)
     this.audibleUntil = 0;
@@ -588,7 +594,10 @@ export class CallAgent extends EventEmitter {
       unclear && ACTS_ON_CALLER.has(fc.name) && !(fc.name === 'end_call' && ['voicemail', 'do_not_call'].includes(fc.args?.reason));
     // the purchase link goes only with the customer's "private" (send_purchase_link refuses without it): no "sending"
     // sentence for a call the tool will refuse
-    const willSend = (fc) => SENDS_LINK.has(fc.name) && (fc.name !== 'send_purchase_link' || fc.args?.registration === 'private');
+    const willSend = (fc) =>
+      SENDS_LINK.has(fc.name) &&
+      (fc.name !== 'send_purchase_link' || fc.args?.registration === 'private') &&
+      !linkKeys(fc).every((k) => this.sentLinks.has(k));
     if (calls.some((fc) => willSend(fc) && !blocked(fc))) this._sayLinkSending();
     // the tool's answer already says to ask again: the answer that follows isn't cut for it too
     if (calls.some(blocked)) this.reply = null;
@@ -608,6 +617,7 @@ export class CallAgent extends EventEmitter {
         responses.push({ id: fc.id, name: fc.name, response: { output: JSON.stringify(forBot) } });
         if (fc.name === 'end_call' && body.ok) endCall = { voicemail: args.reason === 'voicemail' };
         if (body.ok && body.closing) closing = true;
+        if (SENDS_LINK.has(fc.name) && body.ok && ['sent', 'already_sent'].includes(body.status)) linkKeys(fc).forEach((k) => this.sentLinks.add(k));
         if (body.ok && body.wait_s > 0) {
           this.lookingUntil = performance.now() + Math.min(body.wait_s, 180) * 1000;
           this.emit('line', { who: 'note', text: `the customer may look in silence for ${body.wait_s}s` });
