@@ -306,6 +306,7 @@ export async function buildServer(config: AppConfig, opts: BuildOptions = {}): P
     now,
     knowledge,
     scenariosDir: join(config.repoRoot, "tests", "scenarios"),
+    addressDir: join(config.repoRoot, "config", "address"),
     botName: (opts.env ?? process.env).BOT_NAME,
     classifyGender: opts.classifyGender,
     settings: config.settings,

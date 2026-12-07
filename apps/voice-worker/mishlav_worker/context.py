@@ -40,6 +40,8 @@ class CallVars:
     customer_context: str = ""
     # The closed list of study days (from Supabase via the server), one line per day.
     day_catalog: str = ""
+    # How to speak to this customer: only their gender's rules (config/address via the server).
+    address_rules: str = ""
 
     @classmethod
     def from_server(cls, variables: dict[str, str]) -> "CallVars":
@@ -52,6 +54,7 @@ class CallVars:
             current_datetime=variables["current_datetime"],
             customer_context=variables.get("customer_context", ""),
             day_catalog=variables.get("day_catalog", ""),
+            address_rules=variables.get("address_rules", ""),
         )
 
 
@@ -100,6 +103,7 @@ def build_instructions(root: Path, call: CallVars) -> str:
         "current_datetime": call.current_datetime,
         "customer_context": call.customer_context,
         "day_catalog": call.day_catalog,
+        "address_rules": call.address_rules,
     }
     return render(prompt, values) + "\n\n" + knowledge_appendix(root)
 

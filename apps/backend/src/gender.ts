@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 /**
  * The customer's grammatical gender, decided once before the call (Guy, Nov 2026): the bot used to decide it
  * sentence by sentence from the name and switched between masculine and feminine mid-call ("רועי" heard "לָךְ").
@@ -118,10 +121,23 @@ export function geminiGenderClassifier(opts: {
 export function genderFactHe(firstName: string, gender: Gender, spoken?: string): string {
   // how the name is said, with its vowels (Guy, 30.11: names said wrong)
   const name = spoken ? `${firstName} (נהגה: ${spoken})` : firstName;
-  // "רוצה", the words ending in ך (לך, שלך...) and the past tense in the 2nd person are written the same for both, and
-  // the voice said them as to a woman even with their vowels or their sound in Latin letters (Guy, 1.12). So they are
-  // left out, and "תרצה" / "תרצי" (said one way only) is said instead of "רוצה" (prompt.md: לשון פנייה)
-  if (gender === "male") return `הלקוח ${name} – גבר (אתה, תרצה, תוכל; בלי רוצה, לך, שלך, אותך, אליך).`;
-  if (gender === "female") return `הלקוחה ${name} – אישה (את, תרצי, תוכלי; בלי רוצה, לך, שלך, אותך, אליך).`;
-  return `לא ידוע אם ${name} גבר או אישה (לנסח בלי לך / אליך / שלך / אותך).`;
+  // only the fact: how to speak to this gender is in the prompt (addressRulesHe). The lists of words to avoid that were
+  // here named the feminine forms in a man's call, and the voice still said "לָךְ" to Ofer (Guy, Dec 2026)
+  if (gender === "male") return `הלקוח ${name} – גבר.`;
+  if (gender === "female") return `הלקוחה ${name} – אישה.`;
+  return `לא ידוע אם ${name} גבר או אישה.`;
+}
+
+/**
+ * The prompt's address rules for this customer only (config/address/<gender>.md -> {{address_rules}}): a man's call
+ * holds no feminine form and no list of words to avoid, only how to speak to him (Guy, Dec 2026). Read per call, so an
+ * edit applies without a restart; a missing file -> "" (the prompt still says the gender is in "הקשר השיחה").
+ */
+export function addressRulesHe(addressDir: string | undefined, gender: Gender): string {
+  if (!addressDir) return "";
+  try {
+    return readFileSync(join(addressDir, `${gender}.md`), "utf8").trimEnd();
+  } catch {
+    return "";
+  }
 }

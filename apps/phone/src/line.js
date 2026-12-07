@@ -18,11 +18,11 @@ import { usageLine } from './usage.js';
 // every tool answer so the bot doesn't drift mid-call (it switched between "לְךָ" and "לָךְ" with "רועי").
 const GENDER_HE = { male: 'גבר', female: 'אישה', unknown: 'מגדר לא ידוע' };
 const GENDER_REMINDER = {
-  // the voice says "רוצה" / "לך" as to a woman whatever the vowels or the Latin letters (1.12): they are left out
-  male: 'הלקוח גבר – לשון זכר (אתה, תרצה, תוכל). בלי רוצה / לך / שלך / אותך / אליך: להשמיט, או לומר "תרצה".',
-  female: 'הלקוחה אישה – לשון נקבה (את, תרצי, תוכלי). בלי רוצה / לך / שלך / אותך / אליך: להשמיט, או לומר "תרצי".',
-  // unknown: no "לך / אליך" at all - either way it would be a guess
-  unknown: 'לא ידוע אם הלקוח גבר או אישה – לנסח בלי פנייה: בלי לך / אליך / שלך / אותך.',
+  // only the forms to use: the lists of words to avoid named the feminine forms in a man's call (Guy, Dec 2026); the
+  // rules themselves are in the prompt, for this gender only (config/address)
+  male: 'הלקוח גבר – לשון זכר (אַתָּה, תִּרְצֶה, תּוּכַל).',
+  female: 'הלקוחה אישה – לשון נקבה (אַתְּ, תִּרְצִי, תּוּכְלִי).',
+  unknown: 'לא ידוע אם הלקוח גבר או אישה – משפטים שלא פונים בזכר או בנקבה.',
 };
 import { RtpSession } from './rtp.js';
 import { buildSdp, pickCodec, SipUA } from './sip.js';

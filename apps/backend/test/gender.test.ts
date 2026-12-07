@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildCallVariables } from "../src/context";
-import { checkedSpoken, genderFactHe, geminiGenderClassifier } from "../src/gender";
+import { addressRulesHe, checkedSpoken, genderFactHe, geminiGenderClassifier } from "../src/gender";
 import { loadKnowledge } from "../src/knowledge";
 import { join } from "node:path";
 import { findRepoRoot } from "@mishlav/shared";
@@ -64,10 +64,24 @@ describe("customer gender before the call", () => {
     const kb = loadKnowledge(join(findRepoRoot(__dirname), "config", "knowledge"), join(findRepoRoot(__dirname), "tests", "fixtures", "days"));
     const v = buildCallVariables(kb, { first_name: "רועי", gender: "male" }, FIXED_NOW);
     expect(v.customer_gender).toBe("male");
-    expect(v.customer_context.startsWith("הלקוח רועי – גבר (אתה, תרצה, תוכל; בלי רוצה, לך, שלך, אותך, אליך)")).toBe(true);
-    // the words ending in ך with their vowels: said differently by gender, written the same (28.11)
-    expect(genderFactHe("אורנה", "female")).toBe("הלקוחה אורנה – אישה (את, תרצי, תוכלי; בלי רוצה, לך, שלך, אותך, אליך).");
-    expect(genderFactHe("שי", "unknown")).toBe("לא ידוע אם שי גבר או אישה (לנסח בלי לך / אליך / שלך / אותך).");
+    expect(v.customer_context.startsWith("הלקוח רועי – גבר.")).toBe(true);
+    // only the fact: no list of words to avoid (it named the feminine forms in a man's call)
+    expect(genderFactHe("אורנה", "female")).toBe("הלקוחה אורנה – אישה.");
+    expect(genderFactHe("שי", "unknown")).toBe("לא ידוע אם שי גבר או אישה.");
+  });
+
+  it("the prompt's address rules: only the customer's gender (no feminine form in a man's call)", () => {
+    const dir = join(findRepoRoot(__dirname), "config", "address");
+    const male = addressRulesHe(dir, "male");
+    const female = addressRulesHe(dir, "female");
+    expect(male).toContain("הלקוח גבר");
+    expect(female).toContain("הלקוחה אישה");
+    expect(addressRulesHe(dir, "unknown")).toContain("לא ידוע");
+    // a man's rules: none of the feminine forms, and none of the ambiguous words the voice says as to a woman
+    for (const w of ["אַתְּ", "תִּרְצִי", "תּוּכְלִי", "לָךְ", "לך", "שלך", "אותך", "אליך", "רוצה", "התעניינת"]) expect(male).not.toContain(w);
+    expect(female).not.toContain("רוצה");
+    expect(addressRulesHe(undefined, "male")).toBe("");
+    expect(addressRulesHe("/no/such/dir", "male")).toBe("");
   });
 
   it("GET /test/context: ?gender wins, otherwise unknown without a classifier", async () => {
@@ -75,5 +89,8 @@ describe("customer gender before the call", () => {
     const get = async (q: string) => (await app.inject({ method: "GET", url: `/test/context?${q}`, headers: AUTH })).json();
     expect((await get("first_name=רועי&gender=male")).variables.customer_gender).toBe("male");
     expect((await get("first_name=רועי")).variables.customer_gender).toBe("unknown");
+    // the prompt gets the rules of that gender only
+    expect((await get("first_name=רועי&gender=male")).variables.address_rules).toContain("הלקוח גבר");
+    expect((await get("first_name=רועי")).variables.address_rules).toContain("לא ידוע");
   });
 });

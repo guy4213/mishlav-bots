@@ -107,6 +107,7 @@ const PLACEHOLDERS: Record<string, string> = {
   current_datetime: "",
   customer_context: "",
   day_catalog: "",
+  address_rules: "",
 };
 
 // ---------------------------------------------------------------- tools

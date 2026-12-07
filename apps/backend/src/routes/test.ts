@@ -4,7 +4,7 @@ import { z } from "zod";
 import { loadScenarios } from "../../../../scripts/lib/scenarios";
 import { aiCostUsd } from "../ai-cost";
 import { buildCallVariables } from "../context";
-import { GENDERS, type Gender, type GenderClassifier } from "../gender";
+import { addressRulesHe, GENDERS, type Gender, type GenderClassifier } from "../gender";
 import type { JsonlFile } from "../jsonl";
 import type { KnowledgeBase } from "../knowledge";
 import type { SessionStore } from "../sessions";
@@ -24,6 +24,8 @@ export interface TestRouteDeps {
   botName?: string;
   /** The customer's gender from the first name, before the call (none: "unknown" -> neutral wording). */
   classifyGender?: GenderClassifier;
+  /** config/address: the prompt's address rules, one file per gender (none: no rules in the prompt) */
+  addressDir?: string;
 }
 
 const badRequest = (error: z.ZodError) => ({ ok: false, error: "invalid_params", details: z.prettifyError(error) });
@@ -108,6 +110,7 @@ export async function registerTestRoutes(app: FastifyInstance, deps: TestRouteDe
         spoken_name: firstName ? deps.classifyGender?.spoken?.(firstName) : undefined,
         // the list on WhatsApp is offered only once its Texter template and link are set (settings whatsapp.catalog)
         catalog_ready: deps.settings ? docTemplateValues(deps.settings.whatsapp.catalog, null) !== null : undefined,
+        address_rules: addressRulesHe(deps.addressDir, gender),
       },
       deps.now(),
     );

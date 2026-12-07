@@ -22,6 +22,8 @@ export interface CallVariables {
   day_catalog: string;
   /** decided before the call (gender.ts); its fact opens customer_context */
   customer_gender: Gender;
+  /** how to speak to this customer: only their gender's rules (config/address, gender.ts addressRulesHe) */
+  address_rules: string;
 }
 
 export const todayIso = (now: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(now); // YYYY-MM-DD
@@ -174,6 +176,8 @@ export function buildCallVariables(
     catalog_ready?: boolean;
     /** the first name with its vowels, as said (gender.ts) - first_name itself stays as written (WhatsApp) */
     spoken_name?: string;
+    /** the prompt's address rules for this gender (addressRulesHe) */
+    address_rules?: string;
   },
   now: Date,
 ): CallVariables {
@@ -196,6 +200,7 @@ export function buildCallVariables(
       (input.catalog_ready === false ? " אין כרגע אפשרות לשלוח בוואטסאפ את הרשימה של כל ימי העיון." : ""),
     day_catalog: buildDayCatalog(kb, now),
     customer_gender: gender,
+    address_rules: input.address_rules ?? "",
   };
 }
 
