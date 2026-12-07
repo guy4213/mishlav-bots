@@ -32,8 +32,8 @@ export const todayIso = (now: Date) => new Intl.DateTimeFormat("en-CA", { timeZo
  *   1. the days in two groups, Zoom then the hotel, each by date (the nearest first);
  *   2. by topic: each topic of the titles, with its days in date order and where they are.
  * e.g.
- *   בזום – יום עיון אחד בשני מפגשים (הקרוב ראשון):
- *   - `2027-02-21-zoom` – דיני עבודה ומס הכנסה · 21 ו-22 בפברואר · מעשר בבוקר עד אחת ורבע בצהריים בכל מפגש · 370 ₪ כולל מַעַם
+ *   בזום – יום עיון אחד שמחולק לשני ימים (הקרוב ראשון):
+ *   - `2027-02-21-zoom` – דיני עבודה ומס הכנסה · 21 ו-22 בפברואר · מעשר בבוקר עד אחת ורבע בצהריים בשניהם · 370 ₪ כולל מַעַם
  *   במלון – יום מלא (הקרוב ראשון):
  *   - `2027-05-17-hotel` – דיני עבודה ומס הכנסה · 17 במאי · מתשע בבוקר עד ארבע אחר הצהריים · מלון דן פנורמה, תל אביב · 790 ₪ כולל מַעַם
  *   לפי נושא (הקרוב ראשון):
@@ -51,7 +51,7 @@ export function buildDayCatalog(kb: KnowledgeBase, now: Date): string {
     [
       `- \`${d.id}\` – ${d.title}`,
       when(d),
-      d.end_date ? `${timeRangeHe(d.start, d.end)} בכל מפגש` : timeRangeHe(d.start, d.end),
+      d.end_date ? `${timeRangeHe(d.start, d.end)} בשניהם` : timeRangeHe(d.start, d.end),
       ...(d.format === "hotel" && d.location ? [d.location] : []),
       `${d.price_ils} ₪ ${d.vat_included ? "כולל" : "לפני"} מַעַם`, // as said: "מע\"מ" was read letter by letter
       // the lecturers here too: asked for them, the bot said "I'm checking", called no tool and made two up
@@ -84,13 +84,13 @@ export function topicsOf(title: string): string[] {
 }
 
 const CATALOG_GROUPS: { format: StudyDay["format"]; heading: string }[] = [
-  { format: "zoom", heading: "בזום – יום עיון אחד בשני מפגשים (הקרוב ראשון):" },
+  { format: "zoom", heading: "בזום – יום עיון אחד שמחולק לשני ימים (הקרוב ראשון):" },
   { format: "hotel", heading: "במלון – יום מלא (הקרוב ראשון):" },
 ];
 
-/** "יום פרונטלי במלון" / "יום עיון אחד בשני מפגשים בזום" (a Zoom study day: one study day on two dates) */
+/** "יום פרונטלי במלון" / "יום עיון בזום שמחולק לשני ימים" (a Zoom study day: one study day on two dates) */
 const dayFormatHe = (d: StudyDay) =>
-  d.format === "hotel" ? "יום פרונטלי במלון" : d.end_date ? "יום עיון אחד בשני מפגשים בזום" : "יום מקוון בזום";
+  d.format === "hotel" ? "יום פרונטלי במלון" : d.end_date ? "יום עיון בזום שמחולק לשני ימים" : "יום מקוון בזום";
 const IN_FORMAT_HE: Record<StudyDay["format"], string> = { hotel: "במלון", zoom: "בזום" };
 
 /** 2026-12-22 -> 22.12.2026 */
@@ -127,7 +127,7 @@ export function buildCustomerContext(kb: KnowledgeBase, interestedDayId: string 
   const day = interestedDayId ? kb.days.get(interestedDayId) : undefined;
 
   if (!day) {
-    const items = offered.map((d) => `${topicName(d)} – ${dayFormatHe(d).replace("יום ", "")}, ${datesHe(d)}`);
+    const items = offered.map((d) => `${topicName(d)} – ${dayFormatHe(d).replace(/^יום (עיון )?/, "")}, ${datesHe(d)}`);
     // with notes it is not "unknown": the bot believed this sentence over the notes after it, and asked a customer
     // whose notes said "Zoom, November 2027" whether she prefers Zoom or the hotel (26.11, 17:52)
     const known = hasNotes

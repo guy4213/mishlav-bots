@@ -120,7 +120,7 @@ const publicDay = (d: StudyDay) => ({
  */
 const structureHe = (d: StudyDay) =>
   d.end_date
-    ? `יום עיון אחד שמתקיים בשני מפגשים (${datesHe(d)}), ${timeRangeHe(d.start, d.end)} בכל מפגש. המחיר וההרשמה הם ליום העיון כולו.`
+    ? `יום עיון אחד שמחולק לשני ימים (${datesHe(d)}), ${timeRangeHe(d.start, d.end)} בשניהם. המחיר וההרשמה הם ליום העיון כולו.`
     : `יום עיון אחד (${datesHe(d)}), ${timeRangeHe(d.start, d.end)}.`;
 
 /** The study day in the bot's note in Gold: what the reps register (course number), when, Zoom or in person. */

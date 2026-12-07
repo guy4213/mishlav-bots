@@ -20,7 +20,7 @@ describe("customer context (facts only)", () => {
     const text = buildCustomerContext(kb, undefined, FIXED_NOW);
     expect(text).toMatch(/^לא ידוע באיזה יום עיון הלקוח התעניין\. בקטלוג 8 ימי עיון: /);
     expect(text).toContain("דיני עבודה ומס הכנסה – פרונטלי במלון, 17.5.2027");
-    expect(text).toContain("דיני עבודה ומס הכנסה – עיון אחד בשני מפגשים בזום, 21–22.2.2027");
+    expect(text).toContain("דיני עבודה ומס הכנסה – בזום שמחולק לשני ימים, 21–22.2.2027");
   });
 
   it("uses the series: other dates in the same format vs the same day in the other format", () => {
