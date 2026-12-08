@@ -30,7 +30,8 @@ export function checkedSpoken(name: string, spoken: unknown): string | undefined
 // gemini-2.5-flash-lite: 404 "no longer available to new users" (Nov 2026). The 3.1 lite models with minimal thinking
 // answer in ~1 s, but under Google's load some requests hang or get 503: two models are asked at once and the first
 // answer wins; if both fail, once more. (3.5 lite, Google's suggestion, took 13-28 s at times.)
-const MODELS = ["gemini-3.1-flash-lite", "gemini-flash-lite-latest"];
+// 8.12: both lite models timed out on every call while Gemini itself worked - the regular flash model races too.
+const MODELS = ["gemini-3.1-flash-lite", "gemini-flash-lite-latest", "gemini-flash-latest"];
 const URL = (model: string) => `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 
 /** Gemini text call with a closed answer (JSON enum). Cached per name; "unknown" on any error or timeout. */
@@ -65,9 +66,11 @@ export function geminiGenderClassifier(opts: {
       gender = r.gender;
       if (r.spoken) spokenCache.set(name, r.spoken);
     } catch (err) {
-      // every model failed twice (network / timeout / HTTP error / bad JSON): speak gender-neutral
-      const first = err instanceof AggregateError ? (err.errors[0] as Error) : (err as Error);
-      onError(`gender of "${name}" unknown: ${first?.message ?? err}`);
+      // every model failed twice (network / timeout / HTTP error / bad JSON): speak gender-neutral. Each model's own
+      // reason in the log (8.12: only "timeout" was there, and nobody could tell a quota from a slow model)
+      const errors = err instanceof AggregateError ? (err.errors as Error[]) : [err as Error];
+      const why = errors.map((e, i) => `${models[i % models.length] ?? "?"}: ${e?.message ?? e}`).join(" · ");
+      onError(`gender of "${name}" unknown: ${why}`);
     }
     if (gender !== "unknown") cache.set(name, gender); // an error is not cached: the next call asks again
     return gender;
@@ -107,7 +110,7 @@ export function geminiGenderClassifier(opts: {
       }),
       signal: AbortSignal.timeout(opts.timeoutMs ?? 4000), // before dialing: the customer doesn't wait on it
     });
-    if (!res.ok) throw new Error(`Gemini answered HTTP ${res.status}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status} ${(await res.text().catch(() => "")).replace(/\s+/g, " ").slice(0, 120)}`);
     const body = (await res.json()) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] };
     const parts = body.candidates?.[0]?.content?.parts ?? [];
     const text = parts.find((p) => p.text && !p.thought)?.text ?? "";

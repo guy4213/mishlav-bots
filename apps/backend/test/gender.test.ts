@@ -5,17 +5,18 @@ import { loadKnowledge } from "../src/knowledge";
 import { join } from "node:path";
 import { findRepoRoot } from "@mishlav/shared";
 import { AUTH, FIXED_NOW, testServer } from "./helpers";
+import { withinMs } from "../src/routes/test";
 
 const answer = (gender: string) =>
   new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ gender }) }] } }] }), { status: 200 });
 
 describe("customer gender before the call", () => {
-  it("asks the two models once per name, keeps the answer", async () => {
+  it("asks the three models once per name, keeps the answer", async () => {
     let calls = 0;
     const classify = geminiGenderClassifier({ apiKey: "k", fetchImpl: async () => (calls++, answer("male")) });
     expect(await classify("רועי")).toBe("male");
     expect(await classify("רועי")).toBe("male");
-    expect(calls).toBe(2); // both models at once, then the cache
+    expect(calls).toBe(3); // all three models at once, then the cache
   });
 
   it("one model failing or hanging: the other one's answer; both failing: once more", async () => {
@@ -36,13 +37,15 @@ describe("customer gender before the call", () => {
     const fail = geminiGenderClassifier({ apiKey: "k", onError, fetchImpl: async () => { calls++; throw new Error("down"); } });
     expect(await fail("רועי")).toBe("unknown");
     expect(await fail("רועי")).toBe("unknown");
-    expect(calls).toBe(8); // 2 models x 2 tries, twice
+    expect(calls).toBe(12); // 3 models x 2 tries, twice
     const odd = geminiGenderClassifier({ apiKey: "k", onError, fetchImpl: async () => answer("robot") });
     expect(await odd("רועי")).toBe("unknown");
     // a failure says why in the log (quota, timeout...); a real "unknown" answer is not a failure
     const quota = geminiGenderClassifier({ apiKey: "k", onError, fetchImpl: async () => new Response("{}", { status: 429 }) });
     expect(await quota("גיא")).toBe("unknown");
-    expect(errors).toEqual(['gender of "רועי" unknown: down', 'gender of "רועי" unknown: down', 'gender of "גיא" unknown: Gemini answered HTTP 429']);
+    // each model's own reason (8.12: "timeout" alone didn't tell a quota from a slow model)
+    const all = (why: string) => `gemini-3.1-flash-lite: ${why} · gemini-flash-lite-latest: ${why} · gemini-flash-latest: ${why}`;
+    expect(errors).toEqual([`gender of "רועי" unknown: ${all("down")}`, `gender of "רועי" unknown: ${all("down")}`, `gender of "גיא" unknown: ${all("HTTP 429 {}")}`]);
   });
 
   it("the name with its vowels from the same answer, only when it is the same name (Guy, 30.11: 'אפי' as Affi)", async () => {
@@ -82,6 +85,12 @@ describe("customer gender before the call", () => {
     expect(female).not.toContain("רוצה");
     expect(addressRulesHe(undefined, "male")).toBe("");
     expect(addressRulesHe("/no/such/dir", "male")).toBe("");
+  });
+
+  it("a slow classifier doesn't hold the call: unknown after the wait (8.12: the line gave up before dialing)", async () => {
+    const never = new Promise<"male">(() => {});
+    expect(await withinMs(never, 20, "unknown")).toBe("unknown");
+    expect(await withinMs(Promise.resolve("male"), 1000, "unknown")).toBe("male");
   });
 
   it("GET /test/context: ?gender wins, otherwise unknown without a classifier", async () => {

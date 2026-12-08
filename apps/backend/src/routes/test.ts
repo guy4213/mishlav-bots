@@ -28,6 +28,15 @@ export interface TestRouteDeps {
   addressDir?: string;
 }
 
+const GENDER_WAIT_MS = 6000;
+
+/** `p`, or `fallback` once `ms` pass first. */
+export function withinMs<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<T>((resolve) => (timer = setTimeout(() => resolve(fallback), ms)));
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+}
+
 const badRequest = (error: z.ZodError) => ({ ok: false, error: "invalid_params", details: z.prettifyError(error) });
 
 /** The tool calls in the tool log that `keep` accepts, as the dashboard shows them (oldest first). */
@@ -97,7 +106,10 @@ export async function registerTestRoutes(app: FastifyInstance, deps: TestRouteDe
     const firstName = str(q.first_name) ?? str(ctx.first_name);
     // ?gender= / the scenario's gender win; otherwise the classifier decides from the name
     const given = [q.gender, ctx.gender].find((g): g is Gender => GENDERS.includes(g as Gender));
-    const gender = given ?? (firstName && deps.classifyGender ? await deps.classifyGender(firstName) : "unknown");
+    // at most GENDER_WAIT_MS: the line gives up on this request after 8 s, and a slow Gemini (two tries of 4 s) once
+    // stopped a call before it dialed (8.12, 19:24). Too slow -> "unknown": gender-neutral wording, but the call goes
+    // (the answer that comes later is still kept for the name's next call)
+    const gender = given ?? (firstName && deps.classifyGender ? await withinMs(deps.classifyGender(firstName), GENDER_WAIT_MS, "unknown" as const) : "unknown");
     const variables = buildCallVariables(
       deps.knowledge,
       {
