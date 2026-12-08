@@ -130,6 +130,8 @@ export async function buildServer(config: AppConfig, opts: BuildOptions = {}): P
     days: knowledge.days.size,
     days_source: liveDays ? "supabase" : "files",
     session: sessions.current()?.session_id ?? null,
+    // a call on the phone line right now: the server's auto-deploy (scripts/server/deploy.sh) waits while true
+    busy: !!phone.line?.status().busy,
   }));
 
   // Everything but the public paths needs TOOLS_SECRET (the bot, the worker, scripts, `npm run lab`: all of it) or a

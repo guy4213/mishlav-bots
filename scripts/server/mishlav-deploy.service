@@ -1,0 +1,7 @@
+[Unit]
+Description=mishlav-bots auto-deploy from origin/main (waits while a call is on the line)
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/mishlav-bots/scripts/server/deploy.sh

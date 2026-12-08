@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { readJsonl } from "../src/jsonl";
 import { GOODBYE, SAY_END_CALL, SAY_HANDED_TO_REP, SAY_LINK_SENT, timeHe } from "../src/tools/closings";
 import { CLOSE_NEXT, END_CALL_SAY_GOODBYE } from "../src/tools/handlers";
-import { AUTH, SECRET, testServer } from "./helpers";
+import { buildServer } from "../src/server";
+import { AUTH, SECRET, testConfig, testServer } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testServer>>["app"];
 let app: App | undefined;
@@ -26,7 +27,16 @@ describe("auth", () => {
     const { app } = await setup();
     const res = await app.inject({ method: "GET", url: "/healthz" });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toMatchObject({ ok: true, days: 8, days_source: "files" });
+    expect(res.json()).toMatchObject({ ok: true, days: 8, days_source: "files", busy: false });
+  });
+
+  it("/healthz says busy while the phone line has a call (the auto-deploy waits for it)", async () => {
+    const status = { registered: true, busy: true };
+    const line = { status: () => status } as any;
+    app = await buildServer(testConfig(), { logger: false, phone: { line, reason: null } });
+    expect((await app.inject({ method: "GET", url: "/healthz" })).json()).toMatchObject({ busy: true });
+    status.busy = false;
+    expect((await app.inject({ method: "GET", url: "/healthz" })).json()).toMatchObject({ busy: false });
   });
 
   it("rejects tools without / with a wrong secret and logs the failure", async () => {

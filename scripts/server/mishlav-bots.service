@@ -1,0 +1,13 @@
+[Unit]
+Description=mishlav-bots backend
+After=network-online.target
+
+[Service]
+WorkingDirectory=/opt/mishlav-bots
+ExecStart=/usr/bin/npm start
+Restart=always
+RestartSec=5
+Environment=NODE_ENV=production
+
+[Install]
+WantedBy=multi-user.target

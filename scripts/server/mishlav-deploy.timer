@@ -1,0 +1,9 @@
+[Unit]
+Description=Check for a new mishlav-bots commit every minute
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+
+[Install]
+WantedBy=timers.target

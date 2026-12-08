@@ -11,6 +11,13 @@ Production: Render (auto-deploys `main`), Supabase (shared by local + Render), Z
 `gemini-3.1-flash-live-preview` (`apps/phone`). Dashboard logins work (users table `dashboard_users`: admins Guy, Yair;
 Mishlav users Eden, Ofer, Anat, Yehuda, Amit — temporary passwords, they should change them).
 
+Second server (for Voice Center, a fixed IP): DigitalOcean droplet `206.189.16.24`, https://206-189-16-24.sslip.io
+(Caddy in front, `127.0.0.1:8787`). Repo at `/opt/mishlav-bots`, its own `.env` with `PHONE_LINE=0` while Render
+holds the Zadarma line. Units in `scripts/server/`: `mishlav-bots.service` (the app) and `mishlav-deploy.timer`
+(every minute `deploy.sh`: new commit on `main` -> waits while `/healthz` says `busy` -> pull, `npm ci` if the
+lockfile changed, restart). Log: `journalctl -u mishlav-deploy -u mishlav-bots`. Once the Voice Center line is on
+it, the dialer must run on one server only (both read the same `dialer_control`).
+
 **The reference call** — Guy, 24.11 ~02:30, v1.8, "the best call so far". This is what good sounds like; keep it that way:
 
 ```
