@@ -147,6 +147,9 @@ async function main() {
   console.log(`  dialer:  ${contacts ? `on/off from the dashboard (${base}/api/admin/dialer)${only}` : "off (no Supabase)"}\n`);
 
   const shutdown = async () => {
+    // an open dashboard keeps a connection that app.close() waits for: out after 5 s whatever is still open
+    // (deploys stop the server only when no call is on the line, scripts/server/deploy.sh)
+    setTimeout(() => process.exit(0), 5_000).unref();
     await app.close(); // ends the dialer's loop first (its switch in Supabase stays as it is)
     await phone.line?.stop(); // unregister, so incoming calls don't ring a dead address
     process.exit(0);
