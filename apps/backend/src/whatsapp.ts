@@ -44,7 +44,10 @@ export interface TexterOptions {
   /** the sender's WhatsApp number, when the project has more than one */
   from?: string;
   fetchImpl?: typeof fetch;
+  /** how long the bot waits for Texter's answer (default 6 s, under its own 8 s tool timeout) */
   timeoutMs?: number;
+  /** how long the request itself may take (default 30 s): Texter's answer after the bot moved on is still logged */
+  lateMs?: number;
   log?: Log;
 }
 
@@ -83,26 +86,35 @@ export class TexterWhatsApp implements WhatsAppSender {
       ...(values.buttonPayload && { buttons: [{ type: "url", payload: values.buttonPayload }] }),
     };
     const started = Date.now();
-    try {
-      const res = await (this.o.fetchImpl ?? fetch)(this.url, {
-        method: "POST",
-        headers: { authorization: `Bearer ${this.o.token}`, "content-type": "application/json" },
-        body: JSON.stringify(request),
-        // under the bot's own 8 s tool timeout (apps/phone/src/mishlav.js), so it hears the failure, not silence
-        signal: AbortSignal.timeout(this.o.timeoutMs ?? 6000),
-      });
-      const body = (await res.json().catch(() => null)) as { success?: boolean; error?: string; messageId?: string } | null;
-      if (!res.ok || body?.success !== true) {
-        const why = body?.error ?? `HTTP ${res.status}`;
-        this.log(`texter refused -> ${masked} after ${Date.now() - started}ms: ${why}`);
-        return { ok: false, provider: this.provider, error: why };
+    const send = (async (): Promise<WhatsAppResult> => {
+      try {
+        const res = await (this.o.fetchImpl ?? fetch)(this.url, {
+          method: "POST",
+          headers: { authorization: `Bearer ${this.o.token}`, "content-type": "application/json" },
+          body: JSON.stringify(request),
+          signal: AbortSignal.timeout(this.o.lateMs ?? 30000),
+        });
+        const body = (await res.json().catch(() => null)) as { success?: boolean; error?: string; messageId?: string } | null;
+        if (!res.ok || body?.success !== true) {
+          const why = body?.error ?? `HTTP ${res.status}`;
+          this.log(`texter refused -> ${masked} after ${Date.now() - started}ms: ${why}`);
+          return { ok: false, provider: this.provider, error: why };
+        }
+        this.log(`sent via texter (${template}) ->${masked} in ${Date.now() - started}ms${body.messageId ? ` · message ${body.messageId}` : ""}`);
+        return { ok: true, provider: this.provider, sent: true };
+      } catch (err) {
+        this.log(`texter failed -> ${masked} after ${Date.now() - started}ms: ${(err as Error).message}`);
+        return { ok: false, provider: this.provider, error: (err as Error).message };
       }
-      this.log(`sent via texter (${template}) ->${masked} in ${Date.now() - started}ms${body.messageId ? ` · message ${body.messageId}` : ""}`);
-      return { ok: true, provider: this.provider, sent: true };
-    } catch (err) {
-      this.log(`texter failed -> ${masked}: ${(err as Error).message}`);
-      return { ok: false, provider: this.provider, error: (err as Error).message };
-    }
+    })();
+    // Texter answers in 1-5 s, a refusal (unsubscribed...) in 1-2 s. No answer within the bot's wait is not a
+    // failure: 8.12 19:34 it said "failed" and the list arrived. Slow -> as sent; Texter's late answer is still logged.
+    let timer: NodeJS.Timeout | undefined;
+    const slow = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), this.o.timeoutMs ?? 6000)));
+    const answer = await Promise.race([send, slow]).finally(() => clearTimeout(timer));
+    if (answer) return answer;
+    this.log(`texter slow -> ${masked}: no answer in ${this.o.timeoutMs ?? 6000}ms - treated as sent, its answer is logged when it comes`);
+    return { ok: true, provider: this.provider, sent: true };
   }
 }
 

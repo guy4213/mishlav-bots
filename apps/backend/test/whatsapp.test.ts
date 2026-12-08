@@ -68,6 +68,20 @@ describe("Texter", () => {
     expect(await bad.sendLink("+972501234567", values)).toMatchObject({ ok: false, error: 'Template "x" not found' });
   });
 
+  it("Texter slow to answer: as sent, not failed (8.12 19:34: 'failed' and the list arrived); its late answer is logged", async () => {
+    const logs: string[] = [];
+    const later = (r: Response, ms: number) => (async () => new Promise<Response>((ok) => setTimeout(() => ok(r), ms))) as unknown as typeof fetch;
+    const opts = { project: "p", token: "t", template: "x", language: "he", timeoutMs: 30, log: (t: string) => logs.push(t) };
+    const slow = new TexterWhatsApp({ ...opts, fetchImpl: later(new Response(JSON.stringify({ success: true })), 80) });
+    expect(await slow.sendLink("+972501234567", values)).toEqual({ ok: true, provider: "texter", sent: true });
+    expect(logs[0]).toContain("texter slow");
+    await new Promise((r) => setTimeout(r, 100));
+    expect(logs[1]).toContain("sent via texter");
+    // a refusal in time is still a failure (Ofer, unsubscribed: 1-2 s)
+    const refused = new TexterWhatsApp({ ...opts, fetchImpl: later(new Response(JSON.stringify({ success: false, error: "Recipient unsubscribed" })), 5) });
+    expect(await refused.sendLink("+972501234567", values)).toMatchObject({ ok: false, error: "Recipient unsubscribed" });
+  });
+
   it("from the environment: project + token (a full address is fine); otherwise log only - never an SMS", () => {
     const tpl = { template: "mishlav_purchase_link", language: "he" };
     expect(whatsappSenderFromEnv({}, tpl).live).toBe(false); // log only: nothing is sent

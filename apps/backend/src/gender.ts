@@ -99,7 +99,8 @@ export function geminiGenderClassifier(opts: {
         ],
         generationConfig: {
           temperature: 0,
-          thinkingConfig: { thinkingLevel: "minimal" },
+          // "minimal" only on the lite models: the regular flash refuses it (HTTP 400, 8.12)
+          thinkingConfig: { thinkingLevel: model.includes("lite") ? "minimal" : "low" },
           responseMimeType: "application/json",
           responseSchema: {
             type: "OBJECT",
