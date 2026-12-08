@@ -160,6 +160,12 @@ const ACTS_ON_CALLER = new Set(['send_purchase_link', 'send_catalog', 'send_comp
 // The tools that send a link on WhatsApp (~3 s for Texter): the line says the fixed "אני שולחת עכשיו את הקישור
 // בוואטסאפ" meanwhile. The study-day list is a link too (Canva); the company form's tool answers with its own sentence.
 const SENDS_LINK = new Set(['send_purchase_link', 'send_catalog']);
+// a link the bot sent before the caller answered its question: nothing is sent, the bot waits for the answer
+const NOT_ANSWERED_YET = {
+  ok: false,
+  error: 'not_answered_yet',
+  message_he: 'שאלת את הלקוח שאלה והוא עוד לא ענה – לא נשלח כלום. לחכות לתשובה שלו. אם עוד לא ענה אם ההרשמה פרטית או דרך החברה – לשאול אותו שוב.',
+};
 /** What a link tool sends: the list, or one link per study day (the server sends each once per call). */
 const linkKeys = (fc) =>
   fc.name === 'send_catalog' ? ['catalog'] : [fc.args?.day_id, ...(fc.args?.more_day_ids ?? [])].filter(Boolean).map((d) => `day:${d}`);
@@ -592,13 +598,17 @@ export class CallAgent extends EventEmitter {
     // ("Please remove me from your list", a real call)
     const blocked = (fc) =>
       unclear && ACTS_ON_CALLER.has(fc.name) && !(fc.name === 'end_call' && ['voicemail', 'do_not_call'].includes(fc.args?.reason));
+    // The bot's last words since the caller spoke end in a question: the caller hasn't answered it, so no link goes
+    // (8.12 20:14: "...גם ליוני וגם לנובמבר?" and the links went 2 s later, with a "private" nobody said)
+    const awaitingAnswer = /\?\s*$/.test(this.saidSinceLead.replace(/\s+/g, ' ').trim());
+    const early = (fc) => awaitingAnswer && SENDS_LINK.has(fc.name) && !blocked(fc);
     // the purchase link goes only with the customer's "private" (send_purchase_link refuses without it): no "sending"
     // sentence for a call the tool will refuse
     const willSend = (fc) =>
       SENDS_LINK.has(fc.name) &&
       (fc.name !== 'send_purchase_link' || fc.args?.registration === 'private') &&
       !linkKeys(fc).every((k) => this.sentLinks.has(k));
-    if (calls.some((fc) => willSend(fc) && !blocked(fc))) this._sayLinkSending();
+    if (calls.some((fc) => willSend(fc) && !blocked(fc) && !early(fc))) this._sayLinkSending();
     // the tool's answer already says to ask again: the answer that follows isn't cut for it too
     if (calls.some(blocked)) this.reply = null;
     const responses = [];
@@ -608,7 +618,8 @@ export class CallAgent extends EventEmitter {
       for (const fc of calls) {
         const args = fc.args ?? {};
         if (blocked(fc)) this.emit('line', { who: 'note', text: `${fc.name} not run: the caller's words were unclear («${heardLast.slice(0, 60)}»)` });
-        const body = blocked(fc) ? UNCLEAR_SPEECH : await this.tools.callTool(fc.name, args);
+        if (early(fc)) this.emit('line', { who: 'note', text: `${fc.name} not run: the bot asked a question and the caller hasn't answered yet` });
+        const body = blocked(fc) ? UNCLEAR_SPEECH : early(fc) ? NOT_ANSWERED_YET : await this.tools.callTool(fc.name, args);
         const result = body.status ?? (body.ok ? 'ok' : body.error);
         this.emit('line', { who: 'tool', text: `${fc.name}(${JSON.stringify(args)}) → ${result}` });
         if (this.cancelled.has(fc.id)) continue;
