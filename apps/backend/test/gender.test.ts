@@ -80,8 +80,10 @@ describe("customer gender before the call", () => {
     expect(male).toContain("הלקוח גבר");
     expect(female).toContain("הלקוחה אישה");
     expect(addressRulesHe(dir, "unknown")).toContain("לא ידוע");
-    // a man's rules: none of the feminine forms, and none of the ambiguous words the voice says as to a woman
-    for (const w of ["אַתְּ", "תִּרְצִי", "תּוּכְלִי", "לָךְ", "לך", "שלך", "אותך", "אליך", "רוצה", "התעניינת"]) expect(male).not.toContain(w);
+    // a man's rules: none of the feminine forms
+    for (const w of ["אַתְּ", "תִּרְצִי", "תּוּכְלִי", "לָךְ", "רוצה", "התעניינת"]) expect(male).not.toContain(w);
+    // but the ban on the ambiguous words ending in ך: leaving it out didn't stop "לשלוח לך קישור?" (8.12)
+    expect(male).toContain("אסור להוסיף מילה שפונה ללקוח ונגמרת ב-ך");
     expect(female).not.toContain("רוצה");
     expect(addressRulesHe(undefined, "male")).toBe("");
     expect(addressRulesHe("/no/such/dir", "male")).toBe("");
