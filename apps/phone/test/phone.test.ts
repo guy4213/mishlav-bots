@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import dgram from "node:dgram";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -17,7 +18,8 @@ import { buildInstructions, findRepoRoot, knowledgeAppendix, loadToolDefinitions
 // @ts-expect-error plain JS module
 import { dialable, maskNumber } from "../src/numbers.js";
 // @ts-expect-error plain JS module
-import { buildSdp, digestResponse, parseSdp, parseSip, pickCodec } from "../src/sip.js";
+import { buildSdp, digestResponse, parseSdp, parseSip, pickCodec, SipUA } from "../src/sip.js";
+import { missingPhoneEnv, phoneEnv } from "../src/line.js";
 
 const ROOT = findRepoRoot();
 const VARS = {
@@ -103,6 +105,44 @@ describe("sip", () => {
       cnonce: "0a4f113b",
     });
     expect(r).toBe("6629fae49393a05397450978507c4ef1");
+  });
+
+  it("by IP address (Voicenter's outgoing calls): no REGISTER, the public address from an OPTIONS, then dials", async () => {
+    // a fake provider: answers OPTIONS with our "public" address, refuses the INVITE (busy) - and records what came
+    const server = dgram.createSocket("udp4");
+    await new Promise<void>((r) => server.bind(0, "127.0.0.1", () => r()));
+    const got: string[] = [];
+    server.on("message", (buf, rinfo) => {
+      const req = parseSip(buf);
+      if (!req || req.status) return;
+      got.push(buf.toString().split("\r\n")[0]);
+      if (req.method === "ACK") return;
+      const via = `${req.headers.get("via")[0]};received=203.0.113.5;rport=5555`;
+      const status = req.method === "INVITE" ? "486 Busy Here" : "200 OK";
+      const to = req.method === "INVITE" ? `${req.headers.get("to")[0]};tag=x1` : req.headers.get("to")[0];
+      const head = [`SIP/2.0 ${status}`, `Via: ${via}`, `From: ${req.headers.get("from")[0]}`, `To: ${to}`, `Call-ID: ${req.headers.get("call-id")[0]}`, `CSeq: ${req.headers.get("cseq")[0]}`, "Content-Length: 0", "", ""];
+      server.send(Buffer.from(head.join("\r\n")), rinfo.port, rinfo.address);
+    });
+    const ua = new SipUA({ server: "127.0.0.1", port: server.address().port, user: "0501234567", register: false });
+    try {
+      const info = await ua.start();
+      expect(info).toMatchObject({ publicIp: "203.0.113.5", publicPort: 5555, answered: true, status: 200 });
+      const call = ua.invite("0529876543", buildSdp({ ip: ua.publicIp, port: 40002 }));
+      await expect(call.answered).rejects.toThrow("486");
+      expect(got.some((l) => l.startsWith("REGISTER"))).toBe(false);
+      expect(got[0]).toBe("OPTIONS sip:127.0.0.1 SIP/2.0");
+      expect(got).toContain("INVITE sip:0529876543@127.0.0.1 SIP/2.0");
+    } finally {
+      await ua.stop();
+      server.close();
+    }
+  });
+
+  it("by IP address: no password needed, the number can stand in for the login", () => {
+    const base = { GOOGLE_API_KEY: "k", TOOLS_SECRET: "s" };
+    expect(missingPhoneEnv(phoneEnv({ ...base, SIP_REGISTER: "0", ZADARMA_NUMBER: "035551234" }, "/repo"))).toEqual([]);
+    expect(missingPhoneEnv(phoneEnv({ ...base, SIP_REGISTER: "0" }, "/repo"))).toEqual(["ZADARMA_SIP_LOGIN or ZADARMA_NUMBER"]);
+    expect(missingPhoneEnv(phoneEnv({ ...base, ZADARMA_SIP_LOGIN: "u" }, "/repo"))).toEqual(["ZADARMA_SIP_PASSWORD"]);
   });
 });
 

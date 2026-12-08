@@ -53,6 +53,9 @@ export function phoneEnv(env = process.env, root) {
     server: env.ZADARMA_SIP_SERVER || 'sip.zadarma.com',
     port: Number(env.ZADARMA_SIP_PORT) || 5060,
     domain: env.ZADARMA_SIP_DOMAIN,
+    // SIP_REGISTER=0: the provider knows the line by the server's IP address, no login (Voicenter's outgoing calls):
+    // nothing to register, no incoming calls, ZADARMA_SIP_LOGIN optional (the caller's user part; else the number)
+    register: env.SIP_REGISTER !== '0',
     number: env.ZADARMA_NUMBER || '',
     displayName: env.PHONE_DISPLAY_NAME,
     logDir: resolve(root, env.LOG_DIR || 'logs'),
@@ -64,8 +67,10 @@ export function missingPhoneEnv(e) {
   return Object.entries({
     GOOGLE_API_KEY: e.apiKey,
     TOOLS_SECRET: e.secret,
-    ZADARMA_SIP_LOGIN: e.login,
-    ZADARMA_SIP_PASSWORD: e.password,
+    // by IP address (SIP_REGISTER=0): no password, and the number can stand in for the login
+    ...(e.register === false
+      ? { 'ZADARMA_SIP_LOGIN or ZADARMA_NUMBER': e.login || e.number }
+      : { ZADARMA_SIP_LOGIN: e.login, ZADARMA_SIP_PASSWORD: e.password }),
   })
     .filter(([, v]) => !v)
     .map(([k]) => k);
@@ -127,13 +132,17 @@ export class PhoneLine extends EventEmitter {
     const e = this.env;
     buildSetup({ model: e.model, voice: e.voice, instructions: '', tools: this.toolDefs }); // throws on a bad model
     await new ToolsClient({ baseUrl: e.baseUrl, secret: e.secret }).check();
-    this.ua = new SipUA({ server: e.server, port: e.port, user: e.login, password: e.password, domain: e.domain || e.server });
+    const byIp = e.register === false;
+    this.ua = new SipUA({ server: e.server, port: e.port, user: e.login || e.number, password: e.password, domain: e.domain || e.server, register: !byIp });
     this.ua.on('error', (err) => this.log(`SIP error: ${err.message}`));
     try {
       const reg = await this.ua.start();
       this.registered = true;
       this.error = null;
-      this.log(`✅ registered with Zadarma (${e.server})${e.number ? ` · number ${e.number}` : ''} · our address ${reg.publicIp}:${reg.publicPort} · ${e.model} · voice ${e.voice}`, null);
+      const how = byIp
+        ? `ready by IP address, no registration (${e.server}${reg.answered ? `, answered OPTIONS ${reg.status}` : ', no answer to OPTIONS'})`
+        : `registered with Zadarma (${e.server})`;
+      this.log(`✅ ${how}${e.number ? ` · number ${e.number}` : ''} · our address ${reg.publicIp}:${reg.publicPort} · ${e.model} · voice ${e.voice}`, null);
     } catch (err) {
       this.error = `could not register with Zadarma: ${err.message}`;
       this.log(`❌ ${this.error}`, null);
@@ -142,7 +151,7 @@ export class PhoneLine extends EventEmitter {
       throw new Error(this.error);
     }
     this.fixed.prepare(e.voice); // ready before the first call needs it
-    if (this.answer) {
+    if (this.answer && !byIp) {
       this.ua.on('incoming', (call) => this._incoming(call).catch((err) => this.log(`❌ ${err.message}`)));
       this.log(`waiting for calls${e.number ? ` to ${e.number}` : ''}`, null);
     }

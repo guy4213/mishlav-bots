@@ -171,8 +171,13 @@ async function localAddressFor(ip, port) {
  *  'error' (Error)
  */
 export class SipUA extends EventEmitter {
-  constructor({ server = 'sip.zadarma.com', port = 5060, user, password, domain, log = () => {} }) {
+  /**
+   * register=false: a trunk that knows us by our IP address (Voicenter's outgoing calls, Dec 2026) - no REGISTER, so
+   * no incoming calls; an OPTIONS to the server tells us our public address instead.
+   */
+  constructor({ server = 'sip.zadarma.com', port = 5060, user, password, domain, register = true, log = () => {} }) {
     super();
+    this.useRegister = register;
     this.server = server;
     this.serverPort = port;
     this.user = user;
@@ -196,7 +201,7 @@ export class SipUA extends EventEmitter {
     this.localPort = this.sock.address().port;
     this.publicIp = this.localIp;
     this.publicPort = this.localPort;
-    const reg = await this.register();
+    const reg = this.useRegister ? await this.register() : await this.probe();
     // Keeps the NAT mapping open so incoming calls reach us
     this._keepalive = setInterval(() => this._sendTo(this.serverIp, this.serverPort, '\r\n\r\n'), 20000);
     return reg;
@@ -262,6 +267,30 @@ export class SipUA extends EventEmitter {
       throw new Error(`registration failed: ${res.status} ${res.reason}`);
     }
     throw new Error('registration failed: too many attempts');
+  }
+
+  /**
+   * Without registering: one OPTIONS to the server, for our public address (received/rport in its answer, whatever
+   * its status). No answer in 5 s: the local address (a server with a public IP of its own needs nothing more).
+   */
+  async probe() {
+    const branch = newBranch();
+    const text = buildMessage(`OPTIONS sip:${this.domain} SIP/2.0`, [
+      ['Via', `SIP/2.0/UDP ${this.localIp}:${this.localPort};branch=${branch};rport`],
+      ['Max-Forwards', '70'],
+      ['From', `<sip:${this.user}@${this.domain}>;tag=${rnd(4)}`],
+      ['To', `<sip:${this.domain}>`],
+      ['Call-ID', `${rnd(10)}@${this.localIp}`],
+      ['CSeq', '1 OPTIONS'],
+      ['Contact', `<sip:${this.user}@${this.localIp}:${this.localPort}>`],
+      ['Allow', ALLOW],
+      ['User-Agent', UA_NAME],
+    ]);
+    const answer = this._transact(text, { branch, method: 'OPTIONS' });
+    answer.catch(() => {}); // the 5 s limit below may win; the transaction's own timeout then has no one waiting
+    const res = await Promise.race([answer, new Promise((resolve) => setTimeout(() => resolve(null), 5000))]);
+    if (res) this._learnAddress(res);
+    return { expires: 0, publicIp: this.publicIp, publicPort: this.publicPort, answered: !!res, status: res?.status ?? null };
   }
 
   /** Dials a number. Returns the call at once; call.answered resolves on answer (with the other side's SDP). */
