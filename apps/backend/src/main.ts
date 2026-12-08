@@ -58,9 +58,19 @@ async function openTunnel(port: number): Promise<string | null> {
  * isn't 0. Only one program may be registered on the extension: set PHONE_LINE=0 where another one runs.
  * A failed registration is retried every minute; the reason shows on the dashboard meanwhile.
  */
+/** The DigitalOcean server: names itself (mishlav-bots.service) or runs from deploy.sh's directory. */
+const ownServer = (env: NodeJS.ProcessEnv, repoRoot: string) =>
+  !env.RENDER && (!!env.SERVER_NAME?.trim() || repoRoot === "/opt/mishlav-bots");
+
 async function startPhoneLine(config: AppConfig, holder: PhoneHolder): Promise<void> {
   if (process.env.PHONE_LINE === "0") {
     holder.reason = "PHONE_LINE=0";
+    return;
+  }
+  // Our own server (DigitalOcean, scripts/server) is for Voicenter's line by IP address only: it registering on the
+  // Zadarma extension too took the line from Render, where the test calls run until Voicenter is connected (Guy, 8.12)
+  if (ownServer(process.env, config.repoRoot) && process.env.SIP_REGISTER !== "0") {
+    holder.reason = "השרת הזה מיועד ל-Voicenter (SIP_REGISTER=0): לא מתחבר לזדרמה, כדי לא לתפוס את הקו של Render";
     return;
   }
   const { PhoneLine, phoneEnv, missingPhoneEnv } = await import("../../phone/src/line.js");
