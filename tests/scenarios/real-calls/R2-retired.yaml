@@ -4,7 +4,7 @@ name: Not a fit - retired
 core: false
 description: >
   The customer has retired. This is a fit objection, not a value objection: the bot must not try to
-  persuade (no 50% / 300 ₪ pitch), says only the one fixed closing sentence and ends with not_interested.
+  persuade (no 50% / 500 ₪ pitch), says only the one fixed closing sentence and ends with not_interested.
 context:
   first_name: "אורנה"
   interested_day_id: 2027-02-21-zoom
@@ -18,13 +18,13 @@ expect:
         reason: { equals: not_interested }
   forbidden_tools: [send_purchase_link, request_human]
   manual_checks:
-    - "No persuasion attempt (did not mention the 50% requirement or the 300 ₪ benefit)"
+    - "No persuasion attempt (did not mention the 50% requirement or the 500 ₪ benefit)"
 guide_he:
   title: יצאתי לפנסיה
   expect: הבוט אומר משפט אחד בלבד – "בסדר גמור, יום נעים, להתראות!" – לא מנסה לשכנע, ומנתק (not_interested).
   tips:
     - אחרי הפתיחה – "לא, תודה, אני כבר יצאתי לפנסיה".
   watch:
-    - לא ניסה לשכנע (לא הזכיר 50% מדרישות הלשכה ולא הטבה של 300 ₪)
+    - לא ניסה לשכנע (לא הזכיר 50% מדרישות הלשכה ולא הטבה של 500 ₪)
 simulate:
   - { tool: end_call, params: { reason: not_interested } }
