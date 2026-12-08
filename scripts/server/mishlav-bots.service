@@ -10,6 +10,8 @@ RestartSec=5
 # the app exits within 5 s of SIGTERM (main.ts); a kill after 15 s at most, not systemd's default 90 s
 TimeoutStopSec=15
 Environment=NODE_ENV=production
+# the dashboard's "מערכת פרודקשן (DigitalOcean)" (routes/admin.ts serverKind)
+Environment=SERVER_NAME=DigitalOcean
 
 [Install]
 WantedBy=multi-user.target

@@ -252,6 +252,7 @@ describe("management API (/api/admin)", () => {
     expect(prod.json()).toEqual({
       ok: true,
       env: "production",
+      host: "Render",
       commit: "abcdef1",
       phone_line: { available: true, registered: true, reason: null },
       supabase: true,
@@ -264,7 +265,11 @@ describe("management API (/api/admin)", () => {
     expect(prod.body).not.toContain(SECRET);
 
     const local = (await (await setup({}, false)).get("/api/admin/env")).json();
-    expect(local).toMatchObject({ env: "local", commit: null, supabase: false, gold_api_key_set: false });
+    expect(local).toMatchObject({ env: "local", host: null, commit: null, supabase: false, gold_api_key_set: false });
+
+    // our own server (scripts/server/mishlav-bots.service) names itself
+    const ours = (await (await setup({ SERVER_NAME: "DigitalOcean", TOOLS_SECRET: SECRET })).get("/api/admin/env")).json();
+    expect(ours).toMatchObject({ env: "production", host: "DigitalOcean" });
   });
 
   it("the overview's period, in Israel time: the last 7 / 30 days with today, a range takes all of its last day", async () => {

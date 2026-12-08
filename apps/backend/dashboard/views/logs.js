@@ -28,7 +28,7 @@ export default {
   title: "לוגים",
   icon: "logs",
   mount(root) {
-    const where = live.env?.env === "production" ? "שרת הפרודקשן (Render)" : "השרת המקומי";
+    const where = live.env?.env === "production" ? `שרת הפרודקשן${live.env.host ? ` (${live.env.host})` : ""}` : "השרת המקומי";
     root.innerHTML = `
       <div class="banner info" style="margin-bottom:16px">זה הלוג החי של ${where} שהדף מחובר אליו. כל שורה נשמרת גם במסד הנתונים ל-14 יום, כך שאחרי פריסה או הפעלה מחדש מה שהיה לפני מופיע למעלה (באפור).</div>
       <div class="card">

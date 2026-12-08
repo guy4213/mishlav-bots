@@ -1,7 +1,7 @@
 /**
  * The management API behind TOOLS_SECRET (the dashboard, apps/backend/dashboard).
  *
- *   GET  /api/admin/env                 -> which server this is (production / local), line, Supabase, WhatsApp, Gold key
+ *   GET  /api/admin/env                 -> which server this is (production on Render / SERVER_NAME, or local), line, Supabase, WhatsApp, Gold key
  *   GET  /api/admin/dialer              -> { ok, available, dialer: DialerStatus | null }
  *   POST /api/admin/dialer/start|stop   {reason?} -> { ok, dialer }   (stop: a call in progress goes on to its end)
  *   GET  /api/admin/summary             -> today's dialer calls, the contacts' funnel, the queue (dashboard_summary)
@@ -110,6 +110,15 @@ const csvCell = (v: unknown) => {
  * with the last call's summary and the bot's lines in the notes (Guy, 1.12: Mishlav gets the calls' results this way
  * until Gold is connected). The reps' own notes are left out: they are in Gold already.
  */
+/**
+ * Which server this is: production on Render (it sets RENDER) or on a server of ours that names itself with
+ * SERVER_NAME (scripts/server/mishlav-bots.service: "DigitalOcean"); anything else is a local run.
+ */
+export function serverKind(env: NodeJS.ProcessEnv): { env: "production" | "local"; host: string | null } {
+  const host = env.RENDER ? "Render" : env.SERVER_NAME?.trim() || null;
+  return { env: host ? "production" : "local", host };
+}
+
 export function contactsCsv(rows: ContactRecord[], tz: string): string {
   const when = (iso: string | null | undefined) =>
     iso ? new Intl.DateTimeFormat("he-IL", { timeZone: tz, dateStyle: "short", timeStyle: "short" }).format(new Date(iso)) : "";
@@ -181,7 +190,7 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRoute
     const line = deps.phone?.line ?? null;
     return {
       ok: true,
-      env: env.RENDER ? "production" : "local",
+      ...serverKind(env),
       commit: env.RENDER_GIT_COMMIT?.trim().slice(0, 7) || null,
       phone_line: { available: !!line, registered: line?.status().registered ?? false, reason: line ? null : (deps.phone?.reason ?? null) },
       supabase: !!deps.contacts,
@@ -655,7 +664,7 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRoute
   app.get("/api/admin/logs", async (req) => {
     const since = Number(query(req.query).since) || 0;
     const r = deps.serverLog?.since(since) ?? { seq: 0, lines: [] };
-    return { ok: true, env: env.RENDER ? "production" : "local", boot: deps.serverLog?.boot ?? null, seq: r.seq, lines: r.lines };
+    return { ok: true, ...serverKind(env), boot: deps.serverLog?.boot ?? null, seq: r.seq, lines: r.lines };
   });
 
   // ---- the log before this server started (a deploy / restart): kept in Supabase
