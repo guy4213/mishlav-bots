@@ -160,6 +160,8 @@ const ACTS_ON_CALLER = new Set(['send_purchase_link', 'send_catalog', 'send_comp
 // The tools that send a link on WhatsApp (~3 s for Texter): the line says the fixed "אני שולחת עכשיו את הקישור
 // בוואטסאפ" meanwhile. The study-day list is a link too (Canva); the company form's tool answers with its own sentence.
 const SENDS_LINK = new Set(['send_purchase_link', 'send_catalog']);
+// what waits for the caller's answer to the bot's question: the links, and the company form ("פרטי או דרך החברה?")
+const WAITS_FOR_ANSWER = new Set([...SENDS_LINK, 'send_company_form']);
 // a link the bot sent before the caller answered its question: nothing is sent, the bot waits for the answer
 const NOT_ANSWERED_YET = {
   ok: false,
@@ -601,7 +603,7 @@ export class CallAgent extends EventEmitter {
     // The bot's last words since the caller spoke end in a question: the caller hasn't answered it, so no link goes
     // (8.12 20:14: "...גם ליוני וגם לנובמבר?" and the links went 2 s later, with a "private" nobody said)
     const awaitingAnswer = /\?\s*$/.test(this.saidSinceLead.replace(/\s+/g, ' ').trim());
-    const early = (fc) => awaitingAnswer && SENDS_LINK.has(fc.name) && !blocked(fc);
+    const early = (fc) => awaitingAnswer && WAITS_FOR_ANSWER.has(fc.name) && !blocked(fc);
     // the purchase link goes only with the customer's "private" (send_purchase_link refuses without it): no "sending"
     // sentence for a call the tool will refuse
     const willSend = (fc) =>

@@ -356,6 +356,22 @@ describe("call agent", () => {
     agent.end();
   });
 
+  it("the company form right after 'פרטי או דרך החברה?', before the caller answered: not sent either", async () => {
+    const live = new FakeLive();
+    const calls: string[] = [];
+    const agent = new CallAgent({ live, tools: { callTool: async (name: string) => (calls.push(name), { ok: true, status: "handed_to_rep" }) }, openAfterSilenceMs: 0 });
+    agent.start(new FakeRtp());
+    live.emit("inputTranscript", "נשמע טוב");
+    live.emit("turnComplete");
+    live.emit("audio", Buffer.alloc(480, 1));
+    live.emit("outputTranscript", "ההרשמה היא באופן פרטי או דרך החברה?");
+    live.emit("toolCall", [{ id: "1", name: "send_company_form", args: { day_id: "x" } }]);
+    await wait(10);
+    expect(calls).toEqual([]);
+    expect(JSON.stringify(live.toolResponses)).toContain("not_answered_yet");
+    agent.end();
+  });
+
   it("the study-day list went out (wait_s): a quiet line is the customer looking at it - no silence check, no hang-up", async () => {
     const live = new FakeLive();
     const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true, status: "sent", wait_s: 90 }) }, openAfterSilenceMs: 0 });
