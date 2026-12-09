@@ -195,6 +195,7 @@ export async function registerPhoneRoutes(app: FastifyInstance, holder: PhoneHol
 const DIAL_ERROR_CODE: Record<DialError, number> = {
   unknown_contact: 404,
   supabase_error: 502,
+  notes_check_failed: 502,
   do_not_call: 409,
   no_phone: 409,
   not_allowed: 409,

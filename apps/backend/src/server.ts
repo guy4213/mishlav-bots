@@ -11,6 +11,7 @@ import type { AppConfig } from "./config";
 import { CALL_ONLY_UPDATES, Changes } from "./changes";
 import { type AdminStore, ContactEvents, type ContactStore, type DialerStore } from "./contacts";
 import { Dialer, parseOnlyNumbers } from "./dialer";
+import { cachedDoNotCallCheck, type DoNotCallCheck } from "./notes-dnc";
 import type { GenderClassifier } from "./gender";
 import { JsonlFile } from "./jsonl";
 import { type KnowledgeBase, loadGeneral, loadKnowledge } from "./knowledge";
@@ -50,6 +51,8 @@ export interface BuildOptions {
   summarizeCall?: CallSummarizer;
   /** Each answered call's transcript made again from its recording (better-transcript.ts; main.ts: Gemini). */
   improveTranscript?: TranscriptImprover;
+  /** Before dialing: do the reps' notes say the customer asked not to be called? (notes-dnc.ts; main.ts: Gemini). */
+  checkDoNotCall?: DoNotCallCheck;
   /**
    * The automatic dialer (dialer.ts), with `contacts`: its switch and queue in Supabase (main.ts: the same store).
    * run: start its loop when the server is ready (main.ts only; tests drive it through the routes).
@@ -242,6 +245,7 @@ export async function buildServer(config: AppConfig, opts: BuildOptions = {}): P
     contacts.summarizeNotes = opts.summarizeNotes;
     contacts.summarizeCall = opts.summarizeCall;
     contacts.improveTranscript = opts.improveTranscript;
+    if (opts.checkDoNotCall) contacts.askedNotToCall = cachedDoNotCallCheck(opts.checkDoNotCall);
   }
   const dialer =
     contacts && opts.dialer

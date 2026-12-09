@@ -35,7 +35,7 @@ export function openContactsFiltered(groupKey) {
 export const OUTCOME_HE = {
   LINK_SENT: "נשלח קישור", CALLBACK: "שיחה חוזרת", HOT_LEAD: "ליד חם לנציג", DO_NOT_CALL: "הסרה מהרשימה", VOICEMAIL: "תא קולי",
   HUMAN_FOLLOWUP: "מעקב נציג", NOT_INTERESTED: "לא מעוניין", COMPANY: "רכישת חברה", ALREADY_REGISTERED: "כבר רשום",
-  WRONG_NUMBER: "מספר שגוי", UNKNOWN: "לא זוהתה תוצאה", NO_RESULT: "בלי תוצאה", NO_PHONE: "אין מספר תקין", DUPLICATE: "כפול", COMPLETED: "הסתיים",
+  WRONG_NUMBER: "מספר שגוי", UNKNOWN: "לא זוהתה תוצאה", NO_RESULT: "בלי תוצאה", NO_PHONE: "אין מספר תקין", NOTES_DO_NOT_CALL: "לא חויג – הסרה לפי ההערות", DUPLICATE: "כפול", COMPLETED: "הסתיים",
 };
 export const REP_REASON_HE = {
   wants_human: "רוצה נציג", pay_via_rep: "תשלום דרך נציג", company_purchase: "רכישה דרך החברה", discount_request: "בקשת הנחה",
@@ -75,7 +75,7 @@ const STATUS_TONE = {
 const OUTCOME_TONE = {
   LINK_SENT: "success", CALLBACK: "violet", HOT_LEAD: "warning", COMPANY: "teal", HUMAN_FOLLOWUP: "warning", NOT_INTERESTED: "muted",
   DO_NOT_CALL: "danger", ALREADY_REGISTERED: "success", WRONG_NUMBER: "danger", VOICEMAIL: "muted", NO_RESULT: "muted",
-  NO_PHONE: "danger", UNKNOWN: "muted",
+  NO_PHONE: "danger", NOTES_DO_NOT_CALL: "danger", UNKNOWN: "muted",
 };
 export const TONE_VAR = { info: "--info", violet: "--violet", teal: "--teal", success: "--success", warning: "--warning", danger: "--danger", muted: "--muted", live: "--live" };
 

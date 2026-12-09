@@ -149,6 +149,8 @@ export interface ContactStore {
   get(goldRecordId: string): Promise<ContactRecord | null>;
   callStarted(callId: string, goldRecordId: string, origin?: CallOrigin): Promise<void>;
   toolEvent(callId: string, tool: string, params: unknown, result: unknown): Promise<string | null>;
+  /** Out of the queue as do_not_call without a call (the reps' notes say so), with a note in Gold. Returns the status. */
+  markDoNotCall?(goldRecordId: string, note: string): Promise<string | null>;
   /** nextCallAt[i] = the next call if this one makes a no-answer streak of i + 1 (noAnswerRetryTimes). */
   callEnded(callId: string, durationSec: number, nextCallAt: Date[], limits: CallLimits): Promise<string | null>;
   /** The contacts the bot changed after `since` (none: everything it ever changed). */
@@ -933,6 +935,10 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
     return this.req<string | null>("POST", "/rpc/bot_mark_no_phone", { p_gold_record_id: goldRecordId });
   }
 
+  markDoNotCall(goldRecordId: string, note: string) {
+    return this.req<string | null>("POST", "/rpc/bot_mark_do_not_call", { p_gold_record_id: goldRecordId, p_note: note });
+  }
+
   async usePhone(goldRecordId: string, index: number) {
     await this.req("POST", "/rpc/bot_use_phone", { p_gold_record_id: goldRecordId, p_phone_index: index });
   }
@@ -1018,6 +1024,8 @@ export class ContactEvents {
   summarizeCall?: CallSummarizer;
   /** each answered call's transcript made again from its recording (better-transcript.ts; main.ts: Gemini). None: the live one */
   improveTranscript?: TranscriptImprover;
+  /** before dialing: do the reps' notes say the customer asked not to be called? (notes-dnc.ts). None: not checked */
+  askedNotToCall?: (notes: string | null | undefined) => Promise<boolean>;
   constructor(
     readonly store: ContactStore,
     private readonly onError: (callId: string, what: string, err: Error) => void,

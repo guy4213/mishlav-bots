@@ -44,7 +44,10 @@ export interface DialOptions extends Omit<CallOptions, "gender" | "ringTimeoutMs
   allowNumber?: (number: string) => boolean;
 }
 
-export type DialError = "unknown_contact" | "do_not_call" | "no_phone" | "not_allowed" | "supabase_error" | "dial_failed";
+export type DialError = "unknown_contact" | "do_not_call" | "no_phone" | "not_allowed" | "supabase_error" | "notes_check_failed" | "dial_failed";
+
+/** the Gold note when the reps' notes say the customer asked not to be called (notes-dnc.ts) */
+export const NOTES_DNC_NOTE = "לא חויג – בהערות כתוב שביקש לא להתקשר";
 
 export type DialResult =
   | { ok: true; call_id: string; contact: ContactRecord; number: string; ended: Promise<void> }
@@ -64,6 +67,25 @@ export async function dialContact(deps: DialDeps, goldRecordId: string, opts: Di
   if (!contact) return { ok: false, error: "unknown_contact", message_he: "אין איש קשר כזה" };
   if (contact.bot_state?.bot_status === "do_not_call") {
     return { ok: false, error: "do_not_call", message_he: "ביקש לא להתקשר אליו – לא מחייגים" };
+  }
+  // the reps wrote that the customer asked not to be called: never dialed, out of the queue (Guy, 9.12)
+  const asked = deps.contacts.askedNotToCall;
+  if (asked) {
+    let no: boolean;
+    try {
+      no = await asked(contact.notes);
+    } catch (err) {
+      // not known: no call now (the dialer tries again in a minute) - never a call to someone who may have asked not to
+      return { ok: false, error: "notes_check_failed", message_he: `בדיקת ההערות לפני החיוג נכשלה: ${(err as Error).message}` };
+    }
+    if (no) {
+      const { store } = deps.contacts;
+      if (store.markDoNotCall) {
+        const id = contact.gold_record_id;
+        await deps.contacts.run(`pre-dial:${id}`, "do_not_call", (s) => s.markDoNotCall!(id, NOTES_DNC_NOTE));
+      }
+      return { ok: false, error: "do_not_call", message_he: "בהערות כתוב שביקש לא להתקשר – לא חויג, עבר להסרה" };
+    }
   }
   // the contact's phone in use (phone / phone2 / phone3 after a wrong number), as +972...
   const toDial = number ?? dialNumber(contact);

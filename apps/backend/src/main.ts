@@ -6,6 +6,7 @@ import { type AppConfig, loadAppConfig } from "./config";
 import { contactStoreFromEnv } from "./contacts";
 import { geminiGenderClassifier } from "./gender";
 import { geminiTranscriptImprover } from "./better-transcript";
+import { geminiDoNotCallCheck } from "./notes-dnc";
 import { geminiCallSummarizer } from "./call-summary";
 import { geminiNotesSummarizer } from "./notes";
 import { startKeepAlive } from "./keepalive";
@@ -115,6 +116,8 @@ async function main() {
     summarizeCall: googleKey ? geminiCallSummarizer({ apiKey: googleKey }) : undefined,
     // the customer's lines written again from the recording after the call (the live transcript mishears Hebrew)
     improveTranscript: googleKey ? geminiTranscriptImprover({ apiKey: googleKey }) : undefined,
+    // before dialing: the reps' notes say the customer asked not to be called -> not dialed, out of the queue
+    checkDoNotCall: googleKey ? geminiDoNotCallCheck({ apiKey: googleKey }) : undefined,
     // the contacts the bot calls and updates (none without SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY)
     contacts,
     // what the management dashboard reads (calls, rep tasks, the day's summary): the same Supabase

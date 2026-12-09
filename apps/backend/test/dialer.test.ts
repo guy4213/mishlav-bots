@@ -121,6 +121,12 @@ class FakeDb implements ContactStore, DialerStore {
   async callNumber() {
     return null;
   }
+  dnc: { id: string; note: string }[] = [];
+  async markDoNotCall(id: string, note: string) {
+    this.dnc.push({ id, note });
+    this.setStatus(id, "do_not_call");
+    return "do_not_call";
+  }
   async markNoPhone(id: string) {
     this.marked.push(id);
     this.setStatus(id, "wrong_number");
@@ -180,14 +186,16 @@ class FakeLine extends EventEmitter {
   }
 }
 
-function setup(db: FakeDb, opts: { now?: Date; only?: string } = {}) {
+function setup(db: FakeDb, opts: { now?: Date; only?: string; askedNotToCall?: ContactEvents["askedNotToCall"] } = {}) {
   const line = new FakeLine();
   const phone = { line: line as never, reason: null };
   let now = opts.now ?? FIXED_NOW; // Sunday 10:00, Israel: within business hours
+  const events = new ContactEvents(db, () => {});
+  events.askedNotToCall = opts.askedNotToCall;
   const make = () =>
     new Dialer({
       store: db,
-      events: new ContactEvents(db, () => {}),
+      events,
       phone,
       settings,
       now: () => now,
@@ -411,6 +419,48 @@ describe("dialer", () => {
     line.failDial = null;
     await dialer.tick();
     expect(line.dialed).toEqual([]); // stays off until someone starts it
+  });
+
+  it("the reps' notes say the customer asked not to be called: never dialed, do_not_call with a note; the next is called", async () => {
+    const a = { ...contact("a", "053-1111112"), notes: "ביקש שלא נתקשר אליו יותר" };
+    const db = new FakeDb(a, contact("b", "053-2222223"));
+    const checked: (string | null)[] = [];
+    const { line, dialer } = setup(db, { askedNotToCall: async (notes) => (checked.push(notes ?? null), !!notes) });
+    await dialer.start();
+    const t = dialer.tick();
+    await flush();
+    expect(db.dnc).toEqual([{ id: "a", note: "לא חויג – בהערות כתוב שביקש לא להתקשר" }]);
+    expect(db.contacts.get("a")!.bot_state!.bot_status).toBe("do_not_call");
+    expect(line.dialed).toEqual([]);
+    expect(await t).toBe(0); // on to the next one right away
+    const t2 = dialer.tick();
+    await flush();
+    expect(line.dialed).toEqual(["+972532222223"]);
+    expect(checked).toEqual(["ביקש שלא נתקשר אליו יותר", null]);
+    line.end();
+    await t2;
+  });
+
+  it("the notes check fails (Google down): no call - a failure, tried again in a minute", async () => {
+    const db = new FakeDb({ ...contact("a", "053-1111112"), notes: "הערה" });
+    let down = true;
+    const { line, dialer } = setup(db, {
+      askedNotToCall: async () => {
+        if (down) throw new Error("Gemini answered HTTP 429");
+        return false;
+      },
+    });
+    await dialer.start();
+    expect(await dialer.tick()).toBe(FAILURE_WAIT_MS);
+    expect(line.dialed).toEqual([]);
+    expect(dialer.status()).toMatchObject({ state: "error", failures: 1 });
+    expect(db.contacts.get("a")!.bot_state!.bot_status).toBe("new"); // still in the queue
+    down = false;
+    const t = dialer.tick();
+    await flush();
+    expect(line.dialed).toEqual(["+972531111112"]);
+    line.end();
+    await t;
   });
 
   it("Supabase down counts as a failure; a good tick in between starts the count over", async () => {
