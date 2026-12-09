@@ -202,7 +202,10 @@ function trackCall(
         void events.run(callId, "better transcript", async (s) => {
           // failed or not sure: the live transcript stays, without "improving" - quietly: the dashboard's red box is
           // for updates that were lost, and nothing was (9.12: a timeout showed there as a Supabase error)
-          const better = await improve(audio, mimeType, lines).catch(() => null);
+          const better = await improve(audio, mimeType, lines).catch((err: Error) => {
+            console.warn(`better transcript ${callId}: kept the live one (${err.message})`); // the server log, not the dashboard
+            return null;
+          });
           if (better) await s.saveBetterTranscript?.(callId, better, lines);
           else await s.saveTranscriptStatus?.(callId, null);
         });

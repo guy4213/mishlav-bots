@@ -34,11 +34,12 @@ const prompt = (bot: string[]) =>
   "תור של הלקוח – 'לקוח: ' ואחריו מה שאמר, מתומלל מהערוץ השמאלי מילה במילה, בעברית כפי שנאמרה.\n" +
   "גם תשובה קצרה של הלקוח ('כן', 'לא') היא תור. מילה לא ברורה – [לא ברור]. בלי שום טקסט אחר.";
 
-/** The model's lines -> turns: "בוט [3]" is the bot's line 3, "לקוח: ..." the customer; anything else is skipped. */
+/** The model's lines -> turns: "בוט [3]" is the bot's line 3 (also "בוט 3", "בוט: 3", "בוט (3)" - Gemini 3 wrote
+ * "בוט 1" on 9.12 and the whole transcript was dropped), "לקוח: ..." the customer; anything else is skipped. */
 export function parseTurns(text: string): { bot?: number; customer?: string }[] {
   return text.split("\n").flatMap((raw): { bot?: number; customer?: string }[] => {
     const line = raw.replace(/^[\s*>-]+/, "").trim();
-    const bot = /^בוט\s*\[(\d+)\]/.exec(line);
+    const bot = /^בוט\s*:?\s*[[(]?\s*(\d+)\s*[\])]?\s*$/.exec(line);
     if (bot) return [{ bot: Number(bot[1]) }];
     const customer = /^לקוח\s*:\s*(.*)$/.exec(line);
     return customer ? [{ customer: customer[1]! }] : [];
@@ -76,7 +77,8 @@ export function geminiTranscriptImprover(opts: ImproverOptions): TranscriptImpro
         contents: [{ role: "user", parts: [{ inlineData: { mimeType, data: audio.toString("base64") } }, { text }] }],
         generationConfig: { temperature: 0 },
       }),
-      signal: AbortSignal.timeout(opts.timeoutMs ?? 60_000), // after the call: nobody waits on it
+      // after the call: nobody waits on it (9.12: the second model answered right after 110 s)
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 150_000),
     });
     if (!res.ok) throw new Error(`Gemini answered HTTP ${res.status}`);
     const body = (await res.json()) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] };

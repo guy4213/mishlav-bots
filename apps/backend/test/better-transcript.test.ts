@@ -33,6 +33,8 @@ describe("the transcript made again after the call", () => {
   });
 
   it("reads the model's plain text: 'בוט [n]' and 'לקוח: ...', anything else skipped", () => {
+    // Gemini 3 also writes "בוט 1" (9.12)
+    expect(parseTurns("בוט 1\nבוט: 2\nבוט (3)\nבוט [4]\nבוט 5 אמר").map((t) => t.bot)).toEqual([1, 2, 3, 4]);
     expect(parseTurns("הנה התמלול:\nבוט [1]\nלקוח: מצוין, תודה.\n* בוט [2]\nלקוח:לשניהם\n")).toEqual([
       { bot: 1 },
       { customer: "מצוין, תודה." },
