@@ -229,7 +229,7 @@ describe("send_catalog and send_company_form", () => {
     expect(r.say_he).toBe("טופס הרישום לחברות נשלח בוואטסאפ, ונציג יחזור בהקדם להשלמת ההרשמה. יום נעים, להתראות.");
     expect(wa.sent[0]![1]).toMatchObject({ template: "mishlav_company" });
     const notSetUp = await toolHandlers.send_company_form({}, ctx(new FakeWa(), false));
-    expect(notSetUp).toMatchObject({ ok: true, status: "handed_to_rep", form_sent: false, say_he: expect.stringContaining("נציג יחזור בהקדם עם טופס") });
+    expect(notSetUp).toMatchObject({ ok: true, status: "handed_to_rep", form_sent: false, say_he: expect.stringContaining("השליחה של הטופס לא הצליחה") });
   });
 });
 

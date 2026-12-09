@@ -158,10 +158,10 @@ export function saysLinkSent(text) {
 /** Tools that act on what the caller said: never on words that came through unclear (notHebrew). */
 const ACTS_ON_CALLER = new Set(['send_purchase_link', 'send_catalog', 'send_company_form', 'schedule_callback', 'request_human', 'end_call']);
 // The tools that send a link on WhatsApp (~3 s for Texter): the line says the fixed "אני שולחת עכשיו את הקישור
-// בוואטסאפ" meanwhile. The study-day list is a link too (Canva); the company form's tool answers with its own sentence.
-const SENDS_LINK = new Set(['send_purchase_link', 'send_catalog']);
-// what waits for the caller's answer to the bot's question: the links, and the company form ("פרטי או דרך החברה?")
-const WAITS_FOR_ANSWER = new Set([...SENDS_LINK, 'send_company_form']);
+// בוואטסאפ" meanwhile. The study-day list is a link too (Canva), and so is the company form (9.12: silent until it went).
+const SENDS_LINK = new Set(['send_purchase_link', 'send_catalog', 'send_company_form']);
+// what waits for the caller's answer to the bot's question ("פרטי או דרך החברה?"): every link
+const WAITS_FOR_ANSWER = SENDS_LINK;
 // a link the bot sent before the caller answered its question: nothing is sent, the bot waits for the answer
 const NOT_ANSWERED_YET = {
   ok: false,
@@ -170,7 +170,7 @@ const NOT_ANSWERED_YET = {
 };
 /** What a link tool sends: the list, or one link per study day (the server sends each once per call). */
 const linkKeys = (fc) =>
-  fc.name === 'send_catalog' ? ['catalog'] : [fc.args?.day_id, ...(fc.args?.more_day_ids ?? [])].filter(Boolean).map((d) => `day:${d}`);
+  fc.name === 'send_catalog' ? ['catalog'] : fc.name === 'send_company_form' ? ['company'] : [fc.args?.day_id, ...(fc.args?.more_day_ids ?? [])].filter(Boolean).map((d) => `day:${d}`);
 const UNCLEAR_SPEECH = {
   ok: false,
   error: 'unclear_speech',
@@ -626,7 +626,7 @@ export class CallAgent extends EventEmitter {
         this.emit('line', { who: 'tool', text: `${fc.name}(${JSON.stringify(args)}) → ${result}` });
         // The link went out even if Gemini dropped the call meanwhile (the caller spoke during Texter's 6 s): kept, so
         // its second call for the same link gets no "sending" sentence again (9.12 19:28: said twice)
-        if (SENDS_LINK.has(fc.name) && body.ok && ['sent', 'already_sent'].includes(body.status)) linkKeys(fc).forEach((k) => this.sentLinks.add(k));
+        if (SENDS_LINK.has(fc.name) && body.ok && (['sent', 'already_sent'].includes(body.status) || body.form_sent)) linkKeys(fc).forEach((k) => this.sentLinks.add(k));
         if (this.cancelled.has(fc.id)) {
           this.emit('line', { who: 'note', text: `${fc.name}: Gemini cancelled the call meanwhile (the caller spoke) - its answer isn't sent` });
           continue;

@@ -13,7 +13,7 @@ import type { z } from "zod";
 import { datesHe, FORMAT_HE, type KnowledgeBase, type StudyDay, timeRangeHe } from "../knowledge";
 import { docTemplateValues, type LinkTemplateValues, linkTemplateValues, type WhatsAppDoc, type WhatsAppSender } from "../whatsapp";
 import {
-  SAY_COMPANY_FORM_BY_REP,
+  SAY_COMPANY_FORM_FAILED,
   SAY_COMPANY_FORM_SENT,
   SAY_END_CALL,
   SAY_HANDED_TO_REP,
@@ -346,7 +346,7 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
       form_sent: r.sent,
       ...(r.sent ? {} : { form_error: r.error }),
       ...dayNote,
-      ...closing(r.sent ? SAY_COMPANY_FORM_SENT : SAY_COMPANY_FORM_BY_REP),
+      ...closing(r.sent ? SAY_COMPANY_FORM_SENT : SAY_COMPANY_FORM_FAILED),
     };
   },
 

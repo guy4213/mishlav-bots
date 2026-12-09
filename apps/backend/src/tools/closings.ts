@@ -22,7 +22,7 @@ export const SAY_HANDED_TO_REP = `העברתי את הבקשה, נציג יחז�
 // the company pays (send_company_form, Eden 30.11): the form went on WhatsApp, a rep completes the registration.
 // No phone number of anyone is given
 export const SAY_COMPANY_FORM_SENT = `טופס הרישום לחברות נשלח בוואטסאפ, ונציג יחזור בהקדם להשלמת ההרשמה. ${GOODBYE}`;
-export const SAY_COMPANY_FORM_BY_REP = `העברתי את הבקשה, נציג יחזור בהקדם עם טופס הרישום לחברות. ${GOODBYE}`;
+export const SAY_COMPANY_FORM_FAILED = `השליחה של הטופס לא הצליחה, נציג יחזור בהקדם עם טופס הרישום לחברות. ${GOODBYE}`;
 
 export const SAY_END_CALL: Record<Exclude<EndCallReason, "voicemail">, string> = {
   // one short sentence each: a reaction before it plus a long goodbye sounded like a machine (R2)

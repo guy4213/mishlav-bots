@@ -716,6 +716,23 @@ describe("call agent", () => {
       agent.end();
     });
 
+    it("the company form: the sentence is said while it is sent, and only once", async () => {
+      const live = new FakeLive();
+      const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true, status: "handed_to_rep", form_sent: true }) }, openAfterSilenceMs: 60_000, linkSending: () => clip });
+      agent.start(new FakeRtp());
+      const said: string[] = [];
+      agent.on("line", (l: { who: string; text: string }) => l.who === "agent" && said.push(l.text));
+      live.emit("inputTranscript", "דרך החברה");
+      live.emit("toolCall", [{ id: "1", name: "send_company_form", args: { day_id: "x" } }]);
+      await wait(10);
+      expect(said).toEqual([SAY_LINK_SENDING]);
+      live.emit("inputTranscript", "תודה");
+      live.emit("toolCall", [{ id: "2", name: "send_company_form", args: { day_id: "x" } }]);
+      await wait(10);
+      expect(said).toHaveLength(1);
+      agent.end();
+    });
+
     it("the bot already said it is sending (then was told to call the tool): not said again", async () => {
       const live = new FakeLive();
       const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true, status: "sent" }) }, openAfterSilenceMs: 60_000, linkSending: () => clip });
