@@ -1224,6 +1224,26 @@ describe("call agent", () => {
       agent.end();
     });
 
+    it("cut in after the fixed 'sending' sentence: the answer's line doesn't repeat it (9.12 00:30)", async () => {
+      const live = new FakeLive();
+      const clip = new Int16Array(8000 * 2).fill(2000); // 2 s
+      const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true, status: "sent" }) }, openAfterSilenceMs: 0, linkSending: () => clip });
+      agent.benefitSaid = true;
+      const rtp = new FakeRtp();
+      agent.start(rtp);
+      const said: string[] = [];
+      agent.on("line", (l: { who: string; text: string }) => l.who === "agent" && said.push(l.text));
+      live.emit("toolCall", [{ id: "1", name: "send_purchase_link", args: { day_id: "d", registration: "private" } }]);
+      await new Promise((r) => setTimeout(r, 10));
+      live.emit("outputTranscript", "הקישור נשלח בוואטסאפ. יום נעים, להתראות.");
+      live.emit("audio", Buffer.alloc(24000 * 4 * 2, 1)); // 4 s, Gemini still sending it
+      for (let i = 0; i < 230; i++) rtp.nextFrame(); // the sentence and the start of the answer played
+      await talk(rtp, 700);
+      expect(said[0]).toBe("אני שולחת עכשיו את הקישור בוואטסאפ, רק רגע.");
+      expect(said[1]).toMatch(/^הקישור נשלח.*— נקטע$/); // only the answer, as far as it was heard
+      agent.end();
+    });
+
     it("a cut-in sends Gemini nothing (it read the note out loud, 26.11); the log shows what the caller heard", async () => {
       const live = new FakeLive();
       const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 0 });

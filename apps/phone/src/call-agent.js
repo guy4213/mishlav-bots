@@ -1015,7 +1015,17 @@ export class CallAgent extends EventEmitter {
     // No note to Gemini any more (v1.11-v1.28 sent one): it made the bot read it out loud ("(הלקוח קטע אותי. מה הוא
     // אמר?)", 26.11 17:59) and start its sentence over and over. The bot just answers what the caller said. The log
     // still shows what the caller heard.
-    const heard = heardPart(this.playText, this.turnSamples - this.queued, this.turnSamples);
+    let heard = heardPart(this.playText, this.turnSamples - this.queued, this.turnSamples);
+    // the fixed "sending" sentence plays before the tool's answer, in the same stretch of audio, and has its own line:
+    // not written again at the start of the answer's line (9.12 00:30: "…רק רגע.הקישורים נשלחו…")
+    if (heard && this.playText.startsWith(SAY_LINK_SENDING) && this.turnText) {
+      const rest = heard.startsWith(SAY_LINK_SENDING) ? heard.slice(SAY_LINK_SENDING.length).trim() : '';
+      if (!rest || rest === '…') {
+        this.emit('line', { who: 'note', text: 'the caller cut in during the "sending" sentence: heard nothing of the answer after it' });
+        this.turnText = '';
+        heard = '';
+      } else heard = rest;
+    }
     if (heard) {
       if (this.turnText) this.turnText = heard; // still coming: its line is only what was heard
       else this.emit('line', { who: 'note', text: `the caller heard only: «${heard}»` }); // its line is already written
