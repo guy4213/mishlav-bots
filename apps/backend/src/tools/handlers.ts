@@ -352,8 +352,9 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
   // The company pays (Eden, 30.11): the registration form for companies on WhatsApp, and a rep completes it. The
   // route records it as a rep task (request_human, company_purchase) whether the form went out or not.
   async send_company_form(input, ctx) {
-    const chosen = input.day_id ? ctx.knowledge.days.get(input.day_id) : undefined;
-    const dayNote = chosen ? { day_he: dayNoteHe(chosen) } : {};
+    // every day the customer chose goes into the rep's note (an unknown id is just left out)
+    const chosen = [input.day_id, ...(input.more_day_ids ?? [])].flatMap((id) => (id ? [ctx.knowledge.days.get(id)].filter((d) => !!d) : []));
+    const dayNote = chosen.length ? { day_he: [...new Set(chosen.map((d) => dayNoteHe(d!)))].join(" + ") } : {};
     if (ctx.sentDays?.has(COMPANY_FORM_SENT)) {
       return { ok: true, status: "already_sent", form_sent: true, ...dayNote, ...closing(SAY_COMPANY_FORM_SENT) };
     }

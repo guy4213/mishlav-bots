@@ -2,12 +2,12 @@
 // Live with the Mishlav prompt + tools. Used by the CLI (phone.js) and by the tools server (the dashboard's
 // "call" button). One call at a time. Every line of the call log goes to logs/phone.jsonl and to 'log' events.
 import { EventEmitter } from 'node:events';
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { mp3, wav } from './audio.js';
 import { createDenoiser } from './denoise.js';
-import { CallAgent } from './call-agent.js';
+import { CallAgent, GENDER_TOOL } from './call-agent.js';
 import { FixedLines } from './fixed-lines.js';
 import { buildSetup, DEFAULT_PHONE_MODEL, DEFAULT_VOICE, GeminiLive, PHONE_MODELS, PHONE_VOICES } from './gemini-live.js';
 import { buildInstructions, loadToolDefinitions, ToolsClient } from './mishlav.js';
@@ -17,6 +17,14 @@ import { usageLine } from './usage.js';
 // The customer's gender, decided before the call (GET /test/context): shown in the call log, and repeated in
 // every tool answer so the bot doesn't drift mid-call (it switched between "לְךָ" and "לָךְ" with "רועי").
 const GENDER_HE = { male: 'גבר', female: 'אישה', unknown: 'מגדר לא ידוע' };
+/** config/address/<gender>.md: how to speak to that gender (the same rules the prompt gets when it is known). */
+function addressRules(root, gender) {
+  try {
+    return readFileSync(join(root, 'config', 'address', `${gender}.md`), 'utf8').trimEnd();
+  } catch {
+    return '';
+  }
+}
 const GENDER_REMINDER = {
   // only the forms to use: the lists of words to avoid named the feminine forms in a man's call (Guy, Dec 2026); the
   // rules themselves are in the prompt, for this gender only (config/address)
@@ -354,7 +362,7 @@ export class PhoneLine extends EventEmitter {
       model: callModel,
       voice: callVoice,
       instructions: buildInstructions(this.root, ctx.variables),
-      tools: this.toolDefs,
+      tools: [...this.toolDefs, GENDER_TOOL],
       temperature: e.temperature,
       manualVad: e.manualVad,
     });
@@ -367,6 +375,9 @@ export class PhoneLine extends EventEmitter {
       tools,
       openAfterSilenceMs: e.openAfterSilenceMs,
       genderReminder: GENDER_REMINDER[customerGender],
+      gender: customerGender,
+      // the whole rules of the other gender, for a caller who speaks of themselves that way (set_customer_gender)
+      genderRules: Object.fromEntries(['male', 'female'].map((g) => [g, { reminder: GENDER_REMINDER[g], rules: addressRules(this.root, g) }])),
       denoiser,
       manualVad: e.manualVad,
       linkSending: () => this.fixed.linkSending(callVoice),

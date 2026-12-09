@@ -235,6 +235,10 @@ describe("send_catalog and send_company_form", () => {
     expect(r).toMatchObject({ ok: true, status: "handed_to_rep", form_sent: true, closing: true, day_he: expect.stringContaining("21–22.2.2027") });
     expect(r.say_he).toBe("טופס הרישום לחברות נשלח בוואטסאפ, ונציג יחזור בהקדם להשלמת ההרשמה. יום נעים, להתראות.");
     expect(wa.sent[0]![1]).toMatchObject({ template: "mishlav_company" });
+    // several days through the company: one call, every day in the rep's note (9.12: called once per day)
+    const second = [...kb.days.keys()].find((id) => id !== "2027-02-21-zoom")!;
+    const both = await toolHandlers.send_company_form({ day_id: "2027-02-21-zoom", more_day_ids: [second] }, ctx(new FakeWa()));
+    expect(String(both.day_he)).toContain(" + ");
     const notSetUp = await toolHandlers.send_company_form({}, ctx(new FakeWa(), false));
     expect(notSetUp).toMatchObject({ ok: true, status: "handed_to_rep", form_sent: false, say_he: expect.stringContaining("השליחה של הטופס לא הצליחה") });
   });

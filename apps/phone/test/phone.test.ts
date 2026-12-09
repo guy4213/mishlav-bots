@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JS module (apps/phone is not type-checked)
 import { decodeG711, Downsampler, encodeG711, FRAME_SAMPLES } from "../src/audio.js";
 // @ts-expect-error plain JS module
-import { asksToSendLink, botNotHebrew, CallAgent, CUES, heardPart, heardTooMuch, isHebrewOpening, notHebrew, saysLinkSent } from "../src/call-agent.js";
+import { asksToSendLink, botNotHebrew, CallAgent, CUES, GENDER_TOOL, heardPart, heardTooMuch, isHebrewOpening, notHebrew, saysLinkSent } from "../src/call-agent.js";
 // @ts-expect-error plain JS module
 import { createDenoiser } from "../src/denoise.js";
 // @ts-expect-error plain JS module
@@ -457,6 +457,56 @@ describe("call agent", () => {
     for (let i = 0; i < 100; i++) rtp.emit("audio", voice); // 2 s of talk in the room
     await wait(2300);
     expect(reasons).toEqual(["closing"]);
+    agent.end();
+  });
+
+  it("a question after the goodbye: the line holds, the bot answers once, then it drops (Guy, 9.12)", async () => {
+    const live = new FakeLive();
+    const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true, closing: true }) }, openAfterSilenceMs: 0 });
+    const reasons: string[] = [];
+    agent.on("hangup", (r: string) => reasons.push(r));
+    const rtp = new FakeRtp();
+    agent.start(rtp);
+    live.emit("toolCall", [{ id: "1", name: "send_company_form", args: { day_id: "x" } }]);
+    await wait(10);
+    live.emit("outputTranscript", "טופס הרישום לחברות נשלח בוואטסאפ. יום נעים, להתראות.");
+    live.emit("audio", Buffer.alloc(4800, 1));
+    live.emit("turnComplete");
+    while (rtp.nextFrame());
+    await wait(600); // past the echo tail
+    const voice = new Int16Array(160).fill(3000);
+    for (let i = 0; i < 60; i++) {
+      rtp.emit("audio", voice); // "רגע, מה צריך למלא בטופס?" (1.2 s)
+      await wait(20);
+    }
+    await wait(2500);
+    expect(reasons).toEqual([]); // not dropped while it should answer
+    live.emit("outputTranscript", "פרטי החברה ופרטי המשתתף. יום נעים, להתראות.");
+    live.emit("audio", Buffer.alloc(4800, 1));
+    expect(agent.queued).toBeGreaterThan(0); // played
+    live.emit("turnComplete");
+    while (rtp.nextFrame());
+    await wait(2300);
+    expect(reasons).toEqual(["closing"]);
+    agent.end();
+  });
+
+  it("the caller speaks of themselves as a man: the bot gets the male rules and reminder, once (Guy, 9.12)", async () => {
+    const live = new FakeLive();
+    const rules = { male: { reminder: "זכר", rules: "כללי זכר" }, female: { reminder: "נקבה", rules: "כללי נקבה" } };
+    const calls: string[] = [];
+    const agent = new CallAgent({ live, tools: { callTool: async (n: string) => (calls.push(n), { ok: true }) }, openAfterSilenceMs: 60_000, genderReminder: "לא ידוע", gender: "unknown", genderRules: rules });
+    agent.start(new FakeRtp());
+    live.emit("inputTranscript", "אני מסתכל ברשימה");
+    live.emit("toolCall", [{ id: "1", name: GENDER_TOOL.name, args: { gender: "male" } }]);
+    await wait(10);
+    const first = JSON.parse((live.toolResponses.at(-1) as { response: { output: string } }).response.output);
+    expect(first).toMatchObject({ ok: true, status: "set", customer_gender_he: "זכר" });
+    expect(first.message_he).toContain("כללי זכר");
+    expect(calls).toEqual([]); // the line's own tool: not the tools server
+    live.emit("toolCall", [{ id: "2", name: GENDER_TOOL.name, args: { gender: "female" } }]);
+    await wait(10);
+    expect(JSON.parse((live.toolResponses.at(-1) as { response: { output: string } }).response.output)).toMatchObject({ status: "already_set", customer_gender_he: "זכר" });
     agent.end();
   });
 

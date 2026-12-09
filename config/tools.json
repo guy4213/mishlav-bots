@@ -82,7 +82,7 @@
     },
     {
       "name": "send_company_form",
-      "description": "The company pays for the customer (or their employees): send the registration form for companies on WhatsApp, to the phone number on file, and note that a rep calls them back to complete it. Call it once the customer said it goes through the company, saying nothing before it; its answer has the one sentence to say (say_he). Pass the study day if one was chosen. Never give a phone number of the college or of a person.",
+      "description": "The company pays for the customer (or their employees): send the registration form for companies on WhatsApp, to the phone number on file, and note that a rep calls them back to complete it. Call it once the customer said it goes through the company, saying nothing before it; its answer has the one sentence to say (say_he). Pass the study day if one was chosen, and the others in more_day_ids - one call for all of them. Never give a phone number of the college or of a person.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -91,6 +91,17 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 100
+          },
+          "more_day_ids": {
+            "description": "The other study days the customer chose, in the same call. Omit for one day",
+            "maxItems": 7,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100,
+              "description": "Study day id from the closed catalogue in the prompt"
+            }
           },
           "note": {
             "description": "A short note in Hebrew of what the customer asked or said that the next caller should know, beyond the reason (e.g. \"מוכן לשלם 590 במקום 790\", \"מעדיף יום במלון\"). Omit when there is nothing to add. Never a card number",

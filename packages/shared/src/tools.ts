@@ -83,6 +83,8 @@ export function buildToolInputSchemas(opts: ToolSchemaOptions) {
     send_catalog: z.strictObject({}),
     send_company_form: z.strictObject({
       day_id: dayId().optional().describe("The study day the customer chose (from the catalogue). Omit when none yet"),
+      // several days through the company: one call (9.12: called once per day, the second "already sent")
+      more_day_ids: z.array(dayId()).max(7).optional().describe("The other study days the customer chose, in the same call. Omit for one day"),
       note: note(),
     }),
     schedule_callback: z
@@ -131,7 +133,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     "The company pays for the customer (or their employees): send the registration form for companies on WhatsApp, " +
     "to the phone number on file, and note that a rep calls them back to complete it. Call it once the customer said " +
     "it goes through the company, saying nothing before it; its answer has the one sentence to say (say_he). " +
-    "Pass the study day if one was chosen. Never give a phone number of the college or of a person.",
+    "Pass the study day if one was chosen, and the others in more_day_ids - one call for all of them. Never give a phone number of the college or of a person.",
   schedule_callback:
     "Only when the customer clearly asked to be called back (garbled speech or talk in the background is no request: ask again). " +
     "Note the customer's request to be called back at the time they asked for (\"in N minutes\" -> in_minutes: N). It is a note for the team " +

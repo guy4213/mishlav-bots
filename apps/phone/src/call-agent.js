@@ -106,6 +106,10 @@ const TALKING_MS = 300;
 const QUIET_MS = 700;
 const TALK_WAIT_MAX_MS = 4000;
 const SAID_MORE_MS = 400;
+// After the goodbye: a question (this much of the caller's voice) gets one answer before the line drops (Guy, 9.12);
+// a "תודה" / "ביי" doesn't. Talk on the line holds the hang-up this long at most (a room with several people, 30.11).
+const ASKED_AFTER_GOODBYE_MS = 1000;
+const CLOSE_WAIT_MAX_MS = 6000;
 // Every fixed closing sentence ends with "יום נעים, להתראות." (apps/backend/src/tools/closings.ts): once the bot
 // said it since the caller last spoke, the reply to end_call is not played (it repeated the goodbye).
 const GOODBYE_WORD = 'להתראות'; // a caller turn for the latency metric: at least 200 ms of voice
@@ -162,6 +166,20 @@ export function saysLinkSent(text) {
   // bot send a link nobody agreed to, twice (26.11, 18:01 and 18:49) - a link is sent only on the customer's yes.
   return /(שולחת|שלחתי) (לך )?(עכשיו )?(את )?ה?קישור|הקישור נשלח/.test(t);
 }
+
+/**
+ * The line's own tool (not on the tools server): the caller spoke of themselves as a man or a woman, unlike how the bot
+ * addresses them (or it was unknown). The line gives the bot that gender's whole address rules (config/address) and
+ * that gender's reminder in every tool answer from then on - as if it had been known from the start (Guy, 9.12).
+ */
+export const GENDER_TOOL = {
+  name: 'set_customer_gender',
+  description:
+    'The customer spoke of themselves in the masculine ("אני מעדיף", "אני מסתכל") or the feminine ("אני מעדיפה") and ' +
+    "you don't address them that way, or their gender is unknown: call it once, saying nothing before it, then go on " +
+    'talking. Its answer has the rules to address them by from then on. Not on the name, not on how others speak.',
+  parameters: { type: 'object', properties: { gender: { type: 'string', enum: ['male', 'female'] } }, required: ['gender'], additionalProperties: false },
+};
 
 /** Tools that act on what the caller said: never on words that came through unclear (notHebrew). */
 const ACTS_ON_CALLER = new Set(['send_purchase_link', 'send_catalog', 'send_company_form', 'schedule_callback', 'request_human', 'end_call']);
@@ -251,7 +269,7 @@ export class CallAgent extends EventEmitter {
    *           denoiser?: import('./denoise.js').Denoiser | null, linkSending?: () => Int16Array | null }} opts
    * linkSending: the fixed "אני שולחת עכשיו את הקישור…" in the bot's voice (fixed-lines.js), null while not ready
    */
-  constructor({ live, tools, openAfterSilenceMs = 4000, genderReminder = null, denoiser = null, manualVad = false, linkSending = () => null }) {
+  constructor({ live, tools, openAfterSilenceMs = 4000, genderReminder = null, gender = 'unknown', genderRules = null, denoiser = null, manualVad = false, linkSending = () => null }) {
     super();
     // the line marks the caller's turns (TURN_END_MS); off: Gemini's own detection
     this.manualVad = manualVad && typeof live.activityStart === 'function';
@@ -272,6 +290,9 @@ export class CallAgent extends EventEmitter {
     this.toolAnsweredAt = 0;
     this.turnCompletedAt = 0;
     this.genderReminder = genderReminder; // added to every tool answer the bot gets (not logged by the server)
+    this.gender = gender; // as decided before the call; set_customer_gender may change it once
+    this.genderRules = genderRules; // { male|female: { reminder, rules } } (line.js, config/address)
+    this.genderSet = false;
     this.usage = new UsageMeter(); // Gemini tokens of this call (what it cost)
     this.live = live;
     this.tools = tools;
@@ -570,6 +591,8 @@ export class CallAgent extends EventEmitter {
       // after a closing action or without one (R2: it said it 4 times - the silence checks asked again). A closing
       // action alone never drops the call: the bot booked a callback nobody asked for, went on talking about the
       // study day, and the line hung up mid-call (9.12, 22:41).
+      // the answer to a question asked after the goodbye: the line drops after it, goodbye or not
+      if (this.turnHadAudio && this.closing?.reopened && !this.closing.spoke) this.closing.spoke = true;
       if (this.turnHadAudio && !this.ending && this.turnText.includes(GOODBYE_WORD) && !this.closing?.spoke) {
         if (!this.closing) this.emit('line', { who: 'note', text: 'goodbye said without end_call: hanging up when the line is quiet' });
         this.closing = { ...(this.closing ?? { doneAt: 0, voiced: 0 }), spoke: true };
@@ -650,7 +673,12 @@ export class CallAgent extends EventEmitter {
         if (blocked(fc)) this.emit('line', { who: 'note', text: `${fc.name} not run: the caller's words were unclear («${heardLast.slice(0, 60)}»)` });
         if (early(fc)) this.emit('line', { who: 'note', text: `${fc.name} not run: the bot asked a question and the caller hasn't answered yet` });
         if (held(fc) && !blocked(fc) && !early(fc)) this.emit('line', { who: 'note', text: `${fc.name} not run: the caller went on talking meanwhile` });
-        const body = blocked(fc) ? UNCLEAR_SPEECH : early(fc) ? NOT_ANSWERED_YET : held(fc) ? SAID_MORE : await this.tools.callTool(fc.name, args);
+        const body =
+          fc.name === GENDER_TOOL.name ? this._setGender(args.gender)
+          : blocked(fc) ? UNCLEAR_SPEECH
+          : early(fc) ? NOT_ANSWERED_YET
+          : held(fc) ? SAID_MORE
+          : await this.tools.callTool(fc.name, args);
         const result = body.status ?? (body.ok ? 'ok' : body.error);
         this.emit('line', { who: 'tool', text: `${fc.name}(${JSON.stringify(args)}) → ${result}` });
         // The link went out even if Gemini dropped the call meanwhile (the caller spoke during Texter's 6 s): kept, so
@@ -685,6 +713,22 @@ export class CallAgent extends EventEmitter {
       if (endCall.voicemail) this._flush();
       if (mute) this.emit('line', { who: 'note', text: 'end_call after a full answer: its reply is not played' });
     }
+  }
+
+  /** set_customer_gender: that gender's rules from now on, once per call (no back and forth). */
+  _setGender(g) {
+    const r = this.genderRules?.[g];
+    if (!r) return { ok: false, error: 'unknown_gender', message_he: 'רק male או female.' };
+    if (this.genderSet || g === this.gender) return { ok: true, status: 'already_set', message_he: 'המגדר כבר נקבע בשיחה הזו – להמשיך לפנות לפיו.' };
+    this.gender = g;
+    this.genderSet = true;
+    this.genderReminder = r.reminder;
+    this.emit('line', { who: 'note', text: `the caller spoke of themselves as ${g}: the bot got that gender's rules` });
+    return {
+      ok: true,
+      status: 'set',
+      message_he: `מעכשיו ועד סוף השיחה – לפנות ללקוח רק לפי הכללים האלה, במקום הקודמים. להמשיך מאיפה שהפסקת, בלי להתנצל ובלי לומר שהחלפת:\n${r.rules}`,
+    };
   }
 
   /**
@@ -1174,8 +1218,19 @@ export class CallAgent extends EventEmitter {
     if (c?.spoke) {
       if (this.queued > 0 || this.agentTurnActive || this.toolsPending > 0) c.doneAt = 0;
       else {
-        c.doneAt ||= now;
-        if (now - c.doneAt >= CLOSE_WAIT_MS) return this._hangup('closing');
+        if (!c.doneAt) {
+          c.doneAt = now;
+          c.talkMs = this.callerTalkMs;
+        }
+        if (!c.reopened && this.callerTalkMs - c.talkMs >= ASKED_AFTER_GOODBYE_MS) {
+          // a question after the goodbye: the bot answers it, once, then the line drops (its next answer)
+          c.reopened = true;
+          c.spoke = false;
+          c.doneAt = 0;
+          this.emit('line', { who: 'note', text: 'the caller asked something after the goodbye: one answer, then the line drops' });
+        } else if (now - c.doneAt >= CLOSE_WAIT_MS && (now - this.callerTalkAt >= TALKING_MS || now - c.doneAt >= CLOSE_WAIT_MAX_MS)) {
+          return this._hangup('closing');
+        }
       }
     }
 
