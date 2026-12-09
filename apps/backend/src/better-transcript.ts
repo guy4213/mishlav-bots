@@ -15,30 +15,35 @@ export interface ImproverOptions {
   apiKey: string;
   models?: string[];
   timeoutMs?: number;
+  /** every model failed (Google busy: 503, or no answer): one more round after this long */
+  retryAfterMs?: number;
   fetchImpl?: typeof fetch;
 }
 
 const MODELS = ["gemini-3-flash-preview", "gemini-flash-latest"]; // one after the other: the second only if the first failed
 const URL = (model: string) => `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 
+// Plain text, as tried on real calls (9.12: ~11 s for a 2.5-minute call). Thinking stays on: "low" answered in 2 s
+// but wrote "הבנתי" for the customer's "פרטי".
 const prompt = (bot: string[]) =>
   "זו הקלטת סטריאו של שיחת טלפון בעברית: בערוץ השמאלי הלקוח, בערוץ הימני הבוט (נועה ממכללת מישלב).\n" +
   "אלה המשפטים שהבוט אמר, ממוספרים ובסדר:\n" +
   bot.map((t, i) => `[${i + 1}] ${t}`).join("\n") +
-  "\n\nכתוב את השיחה כולה בסדר הזמנים, תור אחרי תור: תור של הבוט – רק המספר שלו (bot), כל מספר פעם אחת ובסדר; " +
-  "תור של הלקוח – מה שאמר (customer), מתומלל מהערוץ השמאלי מילה במילה, בעברית כפי שנאמרה. " +
-  "גם תשובה קצרה של הלקוח ('כן', 'לא') היא תור. מילה לא ברורה – [לא ברור]. לא להמציא ולא לתקן.";
+  "\n\nכתוב את השיחה כולה בסדר הזמנים, שורה לכל תור דיבור:\n" +
+  "תור של הבוט – רק 'בוט [מספר]', כל מספר פעם אחת ובסדר.\n" +
+  "תור של הלקוח – 'לקוח: ' ואחריו מה שאמר, מתומלל מהערוץ השמאלי מילה במילה, בעברית כפי שנאמרה.\n" +
+  "גם תשובה קצרה של הלקוח ('כן', 'לא') היא תור. מילה לא ברורה – [לא ברור]. בלי שום טקסט אחר.";
 
-const SCHEMA = {
-  type: "OBJECT",
-  properties: {
-    turns: {
-      type: "ARRAY",
-      items: { type: "OBJECT", properties: { bot: { type: "INTEGER" }, customer: { type: "STRING" } } },
-    },
-  },
-  required: ["turns"],
-};
+/** The model's lines -> turns: "בוט [3]" is the bot's line 3, "לקוח: ..." the customer; anything else is skipped. */
+export function parseTurns(text: string): { bot?: number; customer?: string }[] {
+  return text.split("\n").flatMap((raw): { bot?: number; customer?: string }[] => {
+    const line = raw.replace(/^[\s*>-]+/, "").trim();
+    const bot = /^בוט\s*\[(\d+)\]/.exec(line);
+    if (bot) return [{ bot: Number(bot[1]) }];
+    const customer = /^לקוח\s*:\s*(.*)$/.exec(line);
+    return customer ? [{ customer: customer[1]! }] : [];
+  });
+}
 
 /** The model's turns -> the transcript, or null when its bot numbers aren't exactly 1..n in order. */
 export function mergeTurns(lines: TranscriptLine[], turns: { bot?: number; customer?: string }[]): TranscriptLine[] | null {
@@ -69,29 +74,30 @@ export function geminiTranscriptImprover(opts: ImproverOptions): TranscriptImpro
       headers: { "content-type": "application/json", "x-goog-api-key": opts.apiKey },
       body: JSON.stringify({
         contents: [{ role: "user", parts: [{ inlineData: { mimeType, data: audio.toString("base64") } }, { text }] }],
-        generationConfig: { temperature: 0, responseMimeType: "application/json", responseSchema: SCHEMA },
+        generationConfig: { temperature: 0 },
       }),
-      signal: AbortSignal.timeout(opts.timeoutMs ?? 90_000), // after the call: nobody waits on it
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 60_000), // after the call: nobody waits on it
     });
     if (!res.ok) throw new Error(`Gemini answered HTTP ${res.status}`);
     const body = (await res.json()) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] };
-    const part = (body.candidates?.[0]?.content?.parts ?? []).find((p) => p.text && !p.thought)?.text ?? "";
-    const turns = (JSON.parse(part) as { turns?: unknown }).turns;
-    if (!Array.isArray(turns)) throw new Error("no turns in the answer");
-    return turns as { bot?: number; customer?: string }[];
+    const answer = (body.candidates?.[0]?.content?.parts ?? []).filter((p) => p.text && !p.thought).map((p) => p.text).join("");
+    return parseTurns(answer);
   };
   return async (audio, mimeType, lines) => {
     const bot = lines.filter((l) => l.role === "assistant").map((l) => l.text);
     if (!bot.length || !lines.some((l) => l.role === "user")) return null;
     const text = prompt(bot);
     let lastErr: unknown = null;
-    for (const model of opts.models ?? MODELS) {
-      try {
-        const merged = mergeTurns(lines, await ask(model, audio, mimeType, text));
-        if (merged) return merged;
-        lastErr = new Error(`${model}: the bot's lines didn't come back in order`);
-      } catch (err) {
-        lastErr = err;
+    for (let round = 0; round < 2; round++) {
+      if (round) await new Promise((r) => setTimeout(r, opts.retryAfterMs ?? 30_000)); // Google busy: once more, later
+      for (const model of opts.models ?? MODELS) {
+        try {
+          const merged = mergeTurns(lines, await ask(model, audio, mimeType, text));
+          if (merged) return merged;
+          lastErr = new Error(`${model}: the bot's lines didn't come back in order`);
+        } catch (err) {
+          lastErr = err;
+        }
       }
     }
     throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));

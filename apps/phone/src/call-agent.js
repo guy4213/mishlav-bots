@@ -624,13 +624,18 @@ export class CallAgent extends EventEmitter {
         const body = blocked(fc) ? UNCLEAR_SPEECH : early(fc) ? NOT_ANSWERED_YET : await this.tools.callTool(fc.name, args);
         const result = body.status ?? (body.ok ? 'ok' : body.error);
         this.emit('line', { who: 'tool', text: `${fc.name}(${JSON.stringify(args)}) → ${result}` });
-        if (this.cancelled.has(fc.id)) continue;
+        // The link went out even if Gemini dropped the call meanwhile (the caller spoke during Texter's 6 s): kept, so
+        // its second call for the same link gets no "sending" sentence again (9.12 19:28: said twice)
+        if (SENDS_LINK.has(fc.name) && body.ok && ['sent', 'already_sent'].includes(body.status)) linkKeys(fc).forEach((k) => this.sentLinks.add(k));
+        if (this.cancelled.has(fc.id)) {
+          this.emit('line', { who: 'note', text: `${fc.name}: Gemini cancelled the call meanwhile (the caller spoke) - its answer isn't sent` });
+          continue;
+        }
         // As LiveKit sends it (livekit/plugins/google/utils.py): the JSON text under "output"
         const forBot = this.genderReminder && body && typeof body === 'object' ? { ...body, customer_gender_he: this.genderReminder } : body;
         responses.push({ id: fc.id, name: fc.name, response: { output: JSON.stringify(forBot) } });
         if (fc.name === 'end_call' && body.ok) endCall = { voicemail: args.reason === 'voicemail' };
         if (body.ok && body.closing) closing = true;
-        if (SENDS_LINK.has(fc.name) && body.ok && ['sent', 'already_sent'].includes(body.status)) linkKeys(fc).forEach((k) => this.sentLinks.add(k));
         if (body.ok && body.wait_s > 0) {
           this.lookingUntil = performance.now() + Math.min(body.wait_s, 180) * 1000;
           this.emit('line', { who: 'note', text: `the customer may look in silence for ${body.wait_s}s` });

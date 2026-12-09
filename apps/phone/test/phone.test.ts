@@ -675,6 +675,31 @@ describe("call agent", () => {
       agent.end();
     });
 
+    it("Gemini cancelled the link call while Texter was sending (the caller spoke): the link counts as sent, no second sentence (9.12 19:28)", async () => {
+      const live = new FakeLive();
+      const statuses = ["sent", "already_sent"];
+      const agent = new CallAgent({
+        live,
+        tools: { callTool: async () => (await wait(20), { ok: true, status: statuses.shift() }) },
+        openAfterSilenceMs: 60_000,
+        linkSending: () => clip,
+      });
+      agent.start(new FakeRtp());
+      const said: string[] = [];
+      agent.on("line", (l: { who: string; text: string }) => l.who === "agent" && said.push(l.text));
+      const link = (id: string) => [{ id, name: "send_purchase_link", args: { day_id: "2027-05-17-hotel", registration: "private" } }];
+      live.emit("toolCall", link("1"));
+      await wait(5);
+      live.emit("toolCancel", ["1"]); // the caller said "פרטי" during the 6 s
+      await wait(30);
+      expect(live.toolResponses).toHaveLength(0); // the cancelled call's answer isn't sent
+      live.emit("inputTranscript", "פרטי");
+      live.emit("toolCall", link("2")); // Gemini didn't see the result: it calls again
+      await wait(40);
+      expect(said).toEqual(["אני שולחת עכשיו את הקישור בוואטסאפ, רק רגע."]); // once
+      agent.end();
+    });
+
     it("a link for another study day: the sentence is said for it too", async () => {
       const live = new FakeLive();
       const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true, status: "sent" }) }, openAfterSilenceMs: 60_000, linkSending: () => clip });

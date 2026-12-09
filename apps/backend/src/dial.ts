@@ -10,7 +10,7 @@ import { noAnswerRetryTimes, type Settings } from "@mishlav/shared";
 import type { CallEnded, CallOptions, PhoneLine } from "../../phone/src/line.js";
 import { aiCostUsd } from "./ai-cost";
 import { type CallInfo, type CallOrigin, type ContactEvents, type ContactRecord, dialNumber, firstName, toE164 } from "./contacts";
-import { readTranscript, type TranscriptLine, transcriptForDb } from "./transcripts";
+import { readTranscript, transcriptForDb } from "./transcripts";
 
 /** when the line said the call ended, and its Gemini tokens */
 type Ended = { at: number; usage?: CallEnded["usage"]; recording?: string; talkSec?: number };
@@ -200,14 +200,11 @@ function trackCall(
       if (audio && improve && recording) {
         const mimeType = recording.endsWith(".mp3") ? "audio/mpeg" : "audio/wav";
         void events.run(callId, "better transcript", async (s) => {
-          let better: TranscriptLine[] | null = null;
-          try {
-            better = await improve(audio, mimeType, lines);
-          } finally {
-            // failed or not sure: the live transcript stays, without "improving"
-            if (better) await s.saveBetterTranscript?.(callId, better, lines);
-            else await s.saveTranscriptStatus?.(callId, null);
-          }
+          // failed or not sure: the live transcript stays, without "improving" - quietly: the dashboard's red box is
+          // for updates that were lost, and nothing was (9.12: a timeout showed there as a Supabase error)
+          const better = await improve(audio, mimeType, lines).catch(() => null);
+          if (better) await s.saveBetterTranscript?.(callId, better, lines);
+          else await s.saveTranscriptStatus?.(callId, null);
         });
       }
       // the bot's lines piled up: a summary line is ADDED to the notes (notes.ts), after the call's own updates
