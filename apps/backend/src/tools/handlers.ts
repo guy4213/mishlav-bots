@@ -19,6 +19,7 @@ import {
   SAY_HANDED_TO_REP,
   SAY_LINK_FAILED,
   SAY_LINK_SENT,
+  SAY_LINK_SENT_UNANSWERED,
   SAY_LINKS_PARTLY_SENT,
   SAY_LINKS_SENT,
   sayCallback,
@@ -57,6 +58,8 @@ const LINK_BY_REP = "להציע ללקוח שנציג יחזור אליו עם �
 /** Keys in sentDays for the fixed documents (a study day's id never starts with "#"). */
 export const CATALOG_SENT = "#catalog";
 export const COMPANY_FORM_SENT = "#company_form";
+/** The customer asked for the link without saying who pays, and was asked once (send_purchase_link, not_answered). */
+export const ASKED_WHO_PAYS = "#asked_who_pays";
 
 /** How long the line lets the customer look at the study-day list in silence (apps/phone/src/call-agent.js). */
 export const CATALOG_WAIT_S = 90;
@@ -182,7 +185,23 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
         message_he: "ההרשמה דרך החברה – לא שולחים קישור רכישה. לקרוא עכשיו ל-send_company_form עם ה-day_id, בלי לומר שום דבר לפני.",
       };
     }
-    if (input.registration !== "private") {
+    // "just send the link" without saying who pays (Guy, 9.12): the first time nothing goes - the bot goes on with the
+    // customer, or explains once and asks who pays; asked again without an answer - a private link, the lead isn't lost.
+    // Counted here, not left to the model: it asked again and again, then sent a "private" nobody said (9.12, 21:35)
+    const unanswered = input.registration === "not_answered";
+    if (unanswered && !sentDays?.has(ASKED_WHO_PAYS)) {
+      sentDays?.add(ASKED_WHO_PAYS);
+      return {
+        ok: false,
+        error: "who_pays_not_answered",
+        message_he:
+          "עוד לא נשלח כלום: הלקוח לא אמר מי משלם. אם הוא עוד מתלבט על הימים (שואל על יום נוסף, על ההטבה) – להמשיך איתו בזה, בלי לשאול על ההרשמה, " +
+          "ולוודא שסגר אילו ימים. כשהימים סגורים – להסביר פעם אחת ולשאול, בלשון של הלקוח: " +
+          '"זה כדי לשלוח לך את הדבר הנכון: אם אתה משלם בעצמך יש קישור לתשלום, ואם החברה משלמת – טופס אחר. מי משלם, אתה או החברה?" ' +
+          "משלם בעצמו – registration: private. החברה – send_company_form. שוב מבקש קישור בלי לענות – לקרוא שוב עם not_answered, ולא לשאול שוב.",
+      };
+    }
+    if (input.registration !== "private" && !unanswered) {
       return {
         ok: false,
         error: "ask_private_or_company",
@@ -244,7 +263,7 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
         day_ids: sentIds,
         day_he: sentHe,
         whatsapp: { sent: false, provider: whatsapp.provider },
-        ...closing(todo.length > 1 ? SAY_LINKS_SENT : SAY_LINK_SENT),
+        ...closing(unanswered ? SAY_LINK_SENT_UNANSWERED : todo.length > 1 ? SAY_LINKS_SENT : SAY_LINK_SENT),
       };
     }
     // While Texter works (~3 s per link) the phone line plays "אני שולחת עכשיו את הקישור… רק רגע" itself
@@ -290,7 +309,7 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
       day_ids: sent,
       day_he: sentHe,
       whatsapp: { sent: true, provider },
-      ...closing(sent.length > 1 ? SAY_LINKS_SENT : SAY_LINK_SENT),
+      ...closing(unanswered ? SAY_LINK_SENT_UNANSWERED : sent.length > 1 ? SAY_LINKS_SENT : SAY_LINK_SENT),
     };
   },
 

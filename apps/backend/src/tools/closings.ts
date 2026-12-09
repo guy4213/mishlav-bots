@@ -15,6 +15,8 @@ export const GOODBYE = "יום נעים, להתראות.";
 // no "אליך": written the same for a man and a woman, said differently - a fixed sentence can't know which (28.11)
 export const SAY_LINK_SENT = `הקישור נשלח בוואטסאפ. ${GOODBYE}`;
 export const SAY_LINK_FAILED = `הייתה תקלה בשליחת הקישור, נציג יחזור עם הקישור בהקדם. ${GOODBYE}`;
+// the customer asked for the link again and again without saying who pays (Guy, 9.12: don't lose the lead)
+export const SAY_LINK_SENT_UNANSWERED = `שלחתי בוואטסאפ קישור להרשמה פרטית. אם בסוף החברה משלמת, אפשר לפנות אלינו ונשלח טופס לחברות. ${GOODBYE}`;
 // several study days in one call (send_purchase_link with more_day_ids): a link for each, said once
 export const SAY_LINKS_SENT = `הקישורים נשלחו בוואטסאפ, קישור לכל יום עיון. ${GOODBYE}`;
 export const SAY_LINKS_PARTLY_SENT = `חלק מהקישורים נשלחו בוואטסאפ, ונציג יחזור עם השאר בהקדם. ${GOODBYE}`;

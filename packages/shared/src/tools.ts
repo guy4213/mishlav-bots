@@ -71,12 +71,13 @@ export function buildToolInputSchemas(opts: ToolSchemaOptions) {
         .optional()
         .describe("The other study days the customer also registers for, in the same call. Omit for one day"),
       // the customer's answer to "פרטי או דרך החברה?" (Eden, 30.11: asked before every link, even when the customer
-      // asked for the link). None: the tool sends nothing and says to ask first
+      // asked for the link). not_answered is a real choice: with only private / company, a customer insisting "just send
+      // the link" got a "private" nobody said (9.12, 21:32 and 21:35)
       registration: z
-        .enum(["private", "company"])
-        .optional()
+        .enum(["private", "company", "not_answered"])
         .describe(
-          "The customer's own answer to \"ההרשמה היא באופן פרטי או דרך החברה?\": private or company. Omit when they didn't answer it yet - never guess",
+          "The customer's own answer to \"ההרשמה היא באופן פרטי או דרך החברה?\" (who pays: they or the company). " +
+            "not_answered when they asked for the link without answering it - never guess private",
         ),
     }),
     send_catalog: z.strictObject({}),
@@ -119,8 +120,8 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     "Only after the customer clearly agreed to receive the link, in any wording - a question about the link, hesitation or " +
     "asking for an explanation is not agreement yet: answer it and wait. Then call it at once, saying nothing before it: the line itself plays " +
     "\"I'm sending you the link now\" while it is sent. Its answer comes when the sending is over and has the one sentence to say. " +
-    "Never takes a phone number. Only for a customer who answered that they register privately (registration: private) - " +
-    "ask \"ההרשמה היא באופן פרטי או דרך החברה?\" first, even when they asked for the link; through the company is send_company_form.",
+    "Never takes a phone number. registration: private only when the customer answered that they register privately (pay " +
+    "themselves); through the company is send_company_form; asked for the link without answering - not_answered, and its answer says what next.",
   send_catalog:
     "Send the customer, on WhatsApp, the list of all the study days (dates, topics, Zoom or hotel), to the phone number " +
     "on file. For a customer with no study day in mind, after they agreed to get the list. Its answer says what to " +

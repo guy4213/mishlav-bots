@@ -277,6 +277,7 @@ export class CallAgent extends EventEmitter {
     // links that went out on this call (linkKeys): asked again, the server doesn't send them twice - and the line
     // doesn't say "אני שולחת עכשיו את הקישור" again (6.12: the list, a "כן" then an "אוקיי" - said twice)
     this.sentLinks = new Set(); // answers cut because the caller's words came through longer than they spoke
+    this.askedWhoPays = false; // the server asked "who pays?" once (send_purchase_link, not_answered): the next one sends
     this.pendingCue = null; // an answer was cut: once Gemini ends that turn, it gets this (_dropAnswer)
     this.geminiTurnOpen = false; // Gemini is sending an answer (its audio or words came, no turnComplete yet)
     this.audibleUntil = 0;
@@ -604,11 +605,11 @@ export class CallAgent extends EventEmitter {
     // (8.12 20:14: "...גם ליוני וגם לנובמבר?" and the links went 2 s later, with a "private" nobody said)
     const awaitingAnswer = /\?\s*$/.test(this.saidSinceLead.replace(/\s+/g, ' ').trim());
     const early = (fc) => awaitingAnswer && WAITS_FOR_ANSWER.has(fc.name) && !blocked(fc);
-    // the purchase link goes only with the customer's "private" (send_purchase_link refuses without it): no "sending"
-    // sentence for a call the tool will refuse
+    // the purchase link goes only with the customer's "private", or when asked again without saying who pays (the server
+    // asked once: who_pays_not_answered): no "sending" sentence for a call the tool will refuse
     const willSend = (fc) =>
       SENDS_LINK.has(fc.name) &&
-      (fc.name !== 'send_purchase_link' || fc.args?.registration === 'private') &&
+      (fc.name !== 'send_purchase_link' || fc.args?.registration === 'private' || (fc.args?.registration === 'not_answered' && this.askedWhoPays)) &&
       !linkKeys(fc).every((k) => this.sentLinks.has(k));
     if (calls.some((fc) => willSend(fc) && !blocked(fc) && !early(fc))) this._sayLinkSending();
     // the tool's answer already says to ask again: the answer that follows isn't cut for it too
@@ -627,6 +628,7 @@ export class CallAgent extends EventEmitter {
         // The link went out even if Gemini dropped the call meanwhile (the caller spoke during Texter's 6 s): kept, so
         // its second call for the same link gets no "sending" sentence again (9.12 19:28: said twice)
         if (SENDS_LINK.has(fc.name) && body.ok && (['sent', 'already_sent'].includes(body.status) || body.form_sent)) linkKeys(fc).forEach((k) => this.sentLinks.add(k));
+        if (body.error === 'who_pays_not_answered') this.askedWhoPays = true;
         if (this.cancelled.has(fc.id)) {
           this.emit('line', { who: 'note', text: `${fc.name}: Gemini cancelled the call meanwhile (the caller spoke) - its answer isn't sent` });
           continue;

@@ -716,6 +716,25 @@ describe("call agent", () => {
       agent.end();
     });
 
+    it("a link without saying who pays: no sentence the first time (the server asks), said the second time (it sends)", async () => {
+      const live = new FakeLive();
+      const answers = [{ ok: false, error: "who_pays_not_answered", message_he: "x" }, { ok: true, status: "sent" }];
+      const agent = new CallAgent({ live, tools: { callTool: async () => answers.shift() }, openAfterSilenceMs: 60_000, linkSending: () => clip });
+      agent.start(new FakeRtp());
+      const said: string[] = [];
+      agent.on("line", (l: { who: string; text: string }) => l.who === "agent" && said.push(l.text));
+      const link = (id: string) => [{ id, name: "send_purchase_link", args: { day_id: "x", registration: "not_answered" } }];
+      live.emit("inputTranscript", "תשלחי לי קישור");
+      live.emit("toolCall", link("1"));
+      await wait(10);
+      expect(said).toEqual([]);
+      live.emit("inputTranscript", "אמרתי, תשלחי קישור");
+      live.emit("toolCall", link("2"));
+      await wait(10);
+      expect(said).toEqual([SAY_LINK_SENDING]);
+      agent.end();
+    });
+
     it("the company form: the sentence is said while it is sent, and only once", async () => {
       const live = new FakeLive();
       const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true, status: "handed_to_rep", form_sent: true }) }, openAfterSilenceMs: 60_000, linkSending: () => clip });

@@ -109,8 +109,8 @@ describe("business hours / callback", () => {
 describe("tool schemas", () => {
   it("rejects a phone on send_purchase_link (no link to another number)", () => {
     const s = buildToolInputSchemas({ captureDictatedDetails: true });
-    expect(s.send_purchase_link.safeParse({ day_id: "x", phone: "0501111111" }).success).toBe(false);
-    expect(s.send_purchase_link.safeParse({ day_id: "x" }).success).toBe(true);
+    expect(s.send_purchase_link.safeParse({ day_id: "x", registration: "private", phone: "0501111111" }).success).toBe(false);
+    expect(s.send_purchase_link.safeParse({ day_id: "x", registration: "not_answered" }).success).toBe(true);
   });
 
   it("allows request_human.phone only in capture mode", () => {

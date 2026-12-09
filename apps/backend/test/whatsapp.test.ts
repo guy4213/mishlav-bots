@@ -118,17 +118,24 @@ describe("send_purchase_link on WhatsApp", () => {
 
   it("private or company first (Eden, 30.11): no answer -> nothing sent, ask; company -> the company form", async () => {
     const wa = new FakeWa();
-    expect(await toolHandlers.send_purchase_link({ day_id: "2027-02-21-zoom" }, ctx(wa))).toMatchObject({
-      ok: false,
-      error: "ask_private_or_company",
-      message_he: expect.stringContaining("ההרשמה היא באופן פרטי או דרך החברה?"),
-    });
+    // the model may still leave it out (an older tools list): nothing goes
+    expect(await toolHandlers.send_purchase_link({ day_id: "2027-02-21-zoom" } as never, ctx(wa))).toMatchObject({ ok: false, error: "ask_private_or_company" });
     expect(await toolHandlers.send_purchase_link({ day_id: "2027-02-21-zoom", registration: "company" }, ctx(wa))).toMatchObject({
       ok: false,
       error: "company_registration",
       message_he: expect.stringContaining("send_company_form"),
     });
     expect(wa.sent).toHaveLength(0);
+  });
+
+  it("'just send the link' without saying who pays (9.12): the first time nothing goes and the bot asks once; again -> a private link", async () => {
+    const wa = new FakeWa();
+    const c = ctx(wa, { sentDays: new Set() });
+    const ask = { day_id: "2027-02-21-zoom", registration: "not_answered" as const };
+    expect(await toolHandlers.send_purchase_link(ask, c)).toMatchObject({ ok: false, error: "who_pays_not_answered", message_he: expect.stringContaining("מי משלם") });
+    expect(wa.sent).toHaveLength(0);
+    expect(await toolHandlers.send_purchase_link(ask, c)).toMatchObject({ ok: true, status: "sent", say_he: expect.stringContaining("קישור להרשמה פרטית") });
+    expect(wa.sent).toHaveLength(1);
   });
 
   it("no number, or a link the button can't take: not sent, and the bot offers a rep", async () => {
