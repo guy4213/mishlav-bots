@@ -202,6 +202,24 @@ const SAID_MORE = {
   error: 'caller_kept_talking',
   message_he: 'הלקוח המשיך לדבר אחרי שהתחלת את הפעולה – לא בוצע כלום. להקשיב לכל מה שאמר ולהחליט מחדש לפיו.',
 };
+// A purchase link or the company form before the caller heard the benefit (two study days = the year's training + a
+// 500 ₪ voucher): nothing goes, once per call - the bot says it first. The prompt alone wasn't enough: a customer who
+// said "בואי נתקדם" got "פרטי או חברה?" without it (9.12, 00:13). "Heard" = the bot's own words had "שובר" (the voucher).
+const NEEDS_BENEFIT = new Set(['send_purchase_link', 'send_company_form']);
+const BENEFIT_WORD = 'שובר';
+const benefitFirst = (fc) => {
+  const ids = [fc.args?.day_id, ...(fc.args?.more_day_ids ?? [])].filter(Boolean);
+  return {
+    ok: false,
+    error: 'benefit_not_said',
+    message_he:
+      'עוד לא נשלח כלום: הלקוח עוד לא שמע את ההטבה. לומר אותה עכשיו, בקצרה: מי שנרשם לשני ימי עיון ומעלה, בזום או במלון, ' +
+      'משלים את כל ההשתלמות של השנה ומקבל שובר של 500 ₪ לקורס לימודי המשך ומצגת דיגיטלית של יום העיון. ' +
+      (ids.length > 1 ? '' : 'אם בחר יום אחד – לשאול אם הוא רוצה להוסיף עוד יום. ') +
+      'אחרי התשובה שלו – לשלוח לפיה (מה שכבר ענה, כמו פרטי או חברה – לא לשאול שוב). ' +
+      `השליחה תהיה ל: ${ids.join(', ')} (zoom = בזום, hotel = במלון) – לוודא שזה התאריך והפורמט שהלקוח שמע ממך ובחר; אם לא – לתקן מולו לפני השליחה.`,
+  };
+};
 /** What a link tool sends: the list, or one link per study day (the server sends each once per call). */
 const linkKeys = (fc) =>
   fc.name === 'send_catalog' ? ['catalog'] : fc.name === 'send_company_form' ? ['company'] : [fc.args?.day_id, ...(fc.args?.more_day_ids ?? [])].filter(Boolean).map((d) => `day:${d}`);
@@ -314,6 +332,8 @@ export class CallAgent extends EventEmitter {
     // links that went out on this call (linkKeys): asked again, the server doesn't send them twice - and the line
     // doesn't say "אני שולחת עכשיו את הקישור" again (6.12: the list, a "כן" then an "אוקיי" - said twice)
     this.sentLinks = new Set(); // answers cut because the caller's words came through longer than they spoke
+    this.benefitSaid = false; // the bot's words had the benefit (BENEFIT_WORD): a link may go
+    this.benefitAsked = false; // a link was held once for it (benefitFirst): never again in this call
     this.askedWhoPays = false; // the server asked "who pays?" once (send_purchase_link, not_answered): the next one sends
     this.pendingCue = null; // an answer was cut: once Gemini ends that turn, it gets this (_dropAnswer)
     this.geminiTurnOpen = false; // Gemini is sending an answer (its audio or words came, no turnComplete yet)
@@ -537,6 +557,7 @@ export class CallAgent extends EventEmitter {
       this._answerStarts();
       this.turnText += text;
       this.saidSinceLead += text;
+      if (!this.benefitSaid && this.turnText.includes(BENEFIT_WORD)) this.benefitSaid = true;
       this.playText += text; // kept after turnComplete: the answer may still be playing when the caller cuts in
       if (this.languageCuts < MAX_LANGUAGE_CUTS && botNotHebrew(this.turnText)) this._cutForLanguage();
     });
@@ -661,7 +682,13 @@ export class CallAgent extends EventEmitter {
       (fc.name !== 'send_purchase_link' || fc.args?.registration === 'private' || (fc.args?.registration === 'not_answered' && this.askedWhoPays)) &&
       !linkKeys(fc).every((k) => this.sentLinks.has(k));
     const held = (fc) => (saidMore && acts(fc)) || this.cancelled.has(fc.id); // cancelled by Gemini meanwhile: never run
-    if (calls.some((fc) => willSend(fc) && !blocked(fc) && !early(fc) && !held(fc))) this._sayLinkSending();
+    const forBenefit = new Set(
+      calls
+        .filter((fc) => NEEDS_BENEFIT.has(fc.name) && willSend(fc) && !this.benefitSaid && !this.benefitAsked && !blocked(fc) && !early(fc) && !held(fc))
+        .map((fc) => fc.id),
+    );
+    const noBenefit = (fc) => forBenefit.has(fc.id);
+    if (calls.some((fc) => willSend(fc) && !blocked(fc) && !early(fc) && !held(fc) && !noBenefit(fc))) this._sayLinkSending();
     // the tool's answer already says to ask again: the answer that follows isn't cut for it too
     if (calls.some(blocked)) this.reply = null;
     const responses = [];
@@ -678,6 +705,7 @@ export class CallAgent extends EventEmitter {
           : blocked(fc) ? UNCLEAR_SPEECH
           : early(fc) ? NOT_ANSWERED_YET
           : held(fc) ? SAID_MORE
+          : noBenefit(fc) ? benefitFirst(fc)
           : await this.tools.callTool(fc.name, args);
         const result = body.status ?? (body.ok ? 'ok' : body.error);
         this.emit('line', { who: 'tool', text: `${fc.name}(${JSON.stringify(args)}) → ${result}` });
@@ -685,6 +713,10 @@ export class CallAgent extends EventEmitter {
         // its second call for the same link gets no "sending" sentence again (9.12 19:28: said twice)
         if (SENDS_LINK.has(fc.name) && body.ok && (['sent', 'already_sent'].includes(body.status) || body.form_sent)) linkKeys(fc).forEach((k) => this.sentLinks.add(k));
         if (body.error === 'who_pays_not_answered') this.askedWhoPays = true;
+        if (body.error === 'benefit_not_said') {
+          this.benefitAsked = true;
+          this.emit('line', { who: 'note', text: `${fc.name} not run: the caller hasn't heard the benefit yet - the bot says it first` });
+        }
         if (this.cancelled.has(fc.id)) {
           this.emit('line', { who: 'note', text: `${fc.name}: Gemini cancelled the call meanwhile (the caller spoke) - its answer isn't sent` });
           continue;
