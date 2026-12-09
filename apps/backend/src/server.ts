@@ -1,3 +1,4 @@
+import type { TranscriptImprover } from "./better-transcript";
 import type { CallSummarizer } from "./call-summary";
 import type { NotesSummarizer } from "./notes";
 import { readFileSync } from "node:fs";
@@ -47,6 +48,8 @@ export interface BuildOptions {
   summarizeNotes?: NotesSummarizer;
   /** Each answered call's short summary for the dashboard (call-summary.ts; main.ts: Gemini). None: no summary. */
   summarizeCall?: CallSummarizer;
+  /** Each answered call's transcript made again from its recording (better-transcript.ts; main.ts: Gemini). */
+  improveTranscript?: TranscriptImprover;
   /**
    * The automatic dialer (dialer.ts), with `contacts`: its switch and queue in Supabase (main.ts: the same store).
    * run: start its loop when the server is ready (main.ts only; tests drive it through the routes).
@@ -238,6 +241,7 @@ export async function buildServer(config: AppConfig, opts: BuildOptions = {}): P
   if (contacts) {
     contacts.summarizeNotes = opts.summarizeNotes;
     contacts.summarizeCall = opts.summarizeCall;
+    contacts.improveTranscript = opts.improveTranscript;
   }
   const dialer =
     contacts && opts.dialer

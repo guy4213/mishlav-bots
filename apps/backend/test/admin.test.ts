@@ -117,6 +117,16 @@ class FakeStore implements ContactStore, AdminStore {
   async saveTranscript(callId: string, lines: TranscriptLine[]) {
     this.transcripts.set(callId, lines);
   }
+  statuses: [string, string | null][] = [];
+  live = new Map<string, TranscriptLine[]>();
+  async saveTranscriptStatus(callId: string, status: "improving" | null) {
+    this.statuses.push([callId, status]);
+  }
+  async saveBetterTranscript(callId: string, lines: TranscriptLine[], live: TranscriptLine[]) {
+    this.transcripts.set(callId, lines);
+    this.live.set(callId, live);
+    this.statuses.push([callId, "improved"]);
+  }
   async contactsPage(query: ContactsQuery) {
     this.asked.push(["page", query]);
     return { contacts: [CONTACT], total: 123 };
@@ -216,7 +226,7 @@ class FakeLine extends EventEmitter {
   }
 }
 
-async function setup(env: NodeJS.ProcessEnv = {}, withStore = true) {
+async function setup(env: NodeJS.ProcessEnv = {}, withStore = true, extra: Partial<Parameters<typeof buildServer>[1]> = {}) {
   const store = new FakeStore();
   const line = new FakeLine();
   const config = testConfig();
@@ -228,6 +238,7 @@ async function setup(env: NodeJS.ProcessEnv = {}, withStore = true) {
     contacts: withStore ? store : undefined,
     admin: withStore ? store : undefined,
     phone: { line: line as never, reason: null },
+    ...extra,
   });
   const get = async (url: string) => app.inject({ method: "GET", url, headers: AUTH });
   const post = async (url: string, payload: object = {}, headers: Record<string, string> = {}) =>
@@ -558,6 +569,51 @@ describe("management API (/api/admin)", () => {
     expect(saved[1]!.text).not.toMatch(/\d{4}[ -]?\d{4}[ -]?\d{4}/);
     expect(saved[1]!.text).toContain("תוקף 12/28");
     expect(saved[2]!.text).toContain("0534271418"); // a phone (10 digits) is not a card
+  });
+
+  it("after the call the transcript is made again from the recording: 'improving', then the better one (the live one kept)", async () => {
+    const asked: { mime: string; bytes: number; lines: number }[] = [];
+    const improveTranscript = async (audio: Buffer, mime: string, lines: TranscriptLine[]) => {
+      asked.push({ mime, bytes: audio.length, lines: lines.length });
+      return [lines[0]!, { ts: "t1", role: "user", text: "בסדר" }];
+    };
+    const { post, store, line, config } = await setup({}, true, { improveTranscript });
+    expect((await post("/test/phone/call", { contact_id: ID })).json()).toMatchObject({ ok: true, call_id: "call-1" });
+    const dir = join(config.logDir, "transcripts");
+    mkdirSync(dir, { recursive: true });
+    const live = [
+      { ts: "t1", role: "assistant", text: "היי רועי, מה נשמע?" },
+      { ts: "t2", role: "user", text: "Très bien." },
+    ];
+    writeFileSync(join(dir, "call-1.jsonl"), live.map((l) => JSON.stringify(l)).join("\n") + "\n");
+    const recording = join(config.logDir, "call-1.mp3");
+    writeFileSync(recording, Buffer.from([0xff, 0xf3, 1, 2]));
+    line.emit("ended", { call_id: "call-1", reason: "bye", recording });
+    await settle();
+    expect(asked).toEqual([{ mime: "audio/mpeg", bytes: 4, lines: 2 }]);
+    expect(store.statuses).toEqual([["call-1", "improving"], ["call-1", "improved"]]);
+    expect(store.transcripts.get("call-1")!.map((l) => l.text)).toEqual(["היי רועי, מה נשמע?", "בסדר"]);
+    expect(store.live.get("call-1")!.map((l) => l.text)).toEqual(["היי רועי, מה נשמע?", "Très bien."]);
+  });
+
+  it("the better transcript failed: the live one stays and 'improving' is cleared; nobody spoke: nothing is asked", async () => {
+    let asked = 0;
+    const improveTranscript = async () => {
+      asked++;
+      throw new Error("Gemini answered HTTP 503");
+    };
+    const { post, store, line, config } = await setup({}, true, { improveTranscript });
+    await post("/test/phone/call", { contact_id: ID });
+    const dir = join(config.logDir, "transcripts");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "call-1.jsonl"), [{ ts: "t1", role: "assistant", text: "היי" }, { ts: "t2", role: "user", text: "כן" }].map((l) => JSON.stringify(l)).join("\n"));
+    const recording = join(config.logDir, "call-1.mp3");
+    writeFileSync(recording, Buffer.from([0xff]));
+    line.emit("ended", { call_id: "call-1", reason: "bye", recording });
+    await settle();
+    expect(asked).toBe(1);
+    expect(store.statuses).toEqual([["call-1", "improving"], ["call-1", null]]);
+    expect(store.transcripts.get("call-1")!.map((l) => l.text)).toEqual(["היי", "כן"]);
   });
 });
 

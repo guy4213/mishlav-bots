@@ -211,17 +211,27 @@ export function openCall(callId) {
   let stop = null;
   const d = openDrawer({ title: "שיחה", sub: `<span class="ltr">${esc(callId)}</span>`, onClose: () => stop?.() });
   let first = true;
-  // the recording is uploaded right after the call ends: until it is there, the drawer keeps asking (a minute and a half)
+  // the recording is uploaded right after the call ends, then the transcript is made again from it (better-transcript.ts):
+  // until both are there, the drawer keeps asking (a minute and a half, three minutes for the transcript)
+  const sinceEnd = (c) => Date.now() - new Date(c.started_at).getTime() - (c.duration_sec ?? 0) * 1000;
   const saving = (r) => {
     const c = r.call;
-    if (r.live || !c || c.recording_path) return false;
-    return Date.now() - new Date(c.started_at).getTime() - (c.duration_sec ?? 0) * 1000 < 90_000;
+    if (r.live || !c) return false;
+    if (c.transcript_status === "improving") return sinceEnd(c) < 180_000;
+    return !c.recording_path && sinceEnd(c) < 90_000;
   };
   const render = (r) => {
     const c = r.call;
     d.setTitle(`${esc(c ? callName(c) : "שיחת בדיקה")} ${r.live ? chip("שיחה חיה", "live", { dot: true, cls: "pulse" }) : c ? outcomeChip(c.outcome) : ""}`);
     d.setSub(`${c ? `${esc(fmtDateTime(c.started_at))} · ` : ""}<span class="ltr faint">${esc(callId)}</span>`);
-    const src = { db: "התמלול נשמר במסד", file: "התמלול מהדיסק של השרת הזה (יישמר במסד בסוף השיחה)", none: "" }[r.transcript_source];
+    const status = r.call?.transcript_status;
+    const src = r.live
+      ? "תמלול חי"
+      : status === "improved"
+        ? "תמלול משופר מההקלטה"
+        : status === "improving" && saving(r)
+          ? "תמלול חי · תמלול משופר בעיבוד…"
+          : { db: "התמלול נשמר במסד", file: "התמלול מהדיסק של השרת הזה (יישמר במסד בסוף השיחה)", none: "" }[r.transcript_source];
     const who = c?.gold_record_id
       ? `<a href="#" data-contact="${esc(c.gold_record_id)}">${esc(c.full_name ?? c.gold_record_id)}</a>`
       : `${esc(c ? callName(c) : "")} <span class="faint small">(לא לקוח מהמסד)</span>`;

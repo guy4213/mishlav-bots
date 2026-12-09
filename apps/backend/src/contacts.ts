@@ -20,6 +20,7 @@ import type { Gender } from "./gender";
 import type { LogStore, StoredLogLine } from "./serverlog";
 import { StudyDayExists, type StudyDayRow, type StudyDayStore, type StudyDayWrite } from "./study-days";
 import { type DashboardUser, type UserStore, UserExists } from "./users";
+import type { TranscriptImprover } from "./better-transcript";
 import type { TranscriptLine } from "./transcripts";
 
 /** Gold's columns, as in the export (settings.yaml gold_import.columns). */
@@ -156,6 +157,10 @@ export interface ContactStore {
   callNumber(callId: string): Promise<string | null>;
   /** Stores the call's transcript (calls.transcript) so it outlives the server's disk. Card numbers already removed. */
   saveTranscript?(callId: string, lines: TranscriptLine[]): Promise<void>;
+  /** The transcript made again after the call is on its way ('improving') or failed (null; better-transcript.ts). */
+  saveTranscriptStatus?(callId: string, status: "improving" | null): Promise<void>;
+  /** The transcript made again after the call becomes calls.transcript; the live one is kept (calls.transcript_live). */
+  saveBetterTranscript?(callId: string, lines: TranscriptLine[], live: TranscriptLine[]): Promise<void>;
   /** Stores the call's short summary (calls.summary, the dashboard's call drawer; call-summary.ts). */
   saveCallSummary?(callId: string, summary: string): Promise<void>;
   /** Uploads the call's recording (an MP3 on this server's disk) to Storage and links it (calls.recording_path). */
@@ -198,6 +203,8 @@ export interface CallRow {
   contact_name?: string | null;
   direction?: "in" | "out";
   scenario?: string | null;
+  /** the transcript made again after the call: 'improving' while it runs, 'improved' when done (better-transcript.ts) */
+  transcript_status?: "improving" | "improved" | null;
   /** the contact's name (contacts.full_name) */
   full_name: string | null;
 }
@@ -413,7 +420,7 @@ function normalise(c: ContactRecord): ContactRecord {
 
 /** Supabase over its REST API (PostgREST), with the service role key - the only role the tables let in. */
 const CALL_FIELDS =
-  "call_id,gold_record_id,started_at,duration_sec,outcome,reason,summary,answered,origin,ai_cost_usd,recording_path,number,contact_name,direction,scenario";
+  "call_id,gold_record_id,started_at,duration_sec,outcome,reason,summary,answered,origin,ai_cost_usd,recording_path,number,contact_name,direction,scenario,transcript_status";
 const TASK_FIELDS = "id,gold_record_id,call_id,reason,callback_at,note,done,created_at";
 type Embedded<T> = T | T[] | null;
 const one = <T>(v: Embedded<T> | undefined): T | null => (Array.isArray(v) ? (v[0] ?? null) : (v ?? null));
@@ -715,6 +722,18 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
     await this.req("PATCH", `/calls?call_id=eq.${encodeURIComponent(callId)}`, { transcript: lines });
   }
 
+  async saveTranscriptStatus(callId: string, status: "improving" | null) {
+    await this.req("PATCH", `/calls?call_id=eq.${encodeURIComponent(callId)}`, { transcript_status: status });
+  }
+
+  async saveBetterTranscript(callId: string, lines: TranscriptLine[], live: TranscriptLine[]) {
+    await this.req("PATCH", `/calls?call_id=eq.${encodeURIComponent(callId)}`, {
+      transcript: lines,
+      transcript_live: live,
+      transcript_status: "improved",
+    });
+  }
+
   async saveCallSummary(callId: string, summary: string) {
     await this.req("PATCH", `/calls?call_id=eq.${encodeURIComponent(callId)}`, { summary });
   }
@@ -997,6 +1016,8 @@ export class ContactEvents {
   summarizeNotes?: NotesSummarizer;
   /** each answered call's short summary for the dashboard (call-summary.ts; main.ts: Gemini). None: no summary */
   summarizeCall?: CallSummarizer;
+  /** each answered call's transcript made again from its recording (better-transcript.ts; main.ts: Gemini). None: the live one */
+  improveTranscript?: TranscriptImprover;
   constructor(
     readonly store: ContactStore,
     private readonly onError: (callId: string, what: string, err: Error) => void,

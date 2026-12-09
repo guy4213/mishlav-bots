@@ -4,12 +4,13 @@
  * call so the contact's record is linked now and closed when the line says the call ended (with its transcript
  * stored in calls.transcript, so the dashboard's history survives a deploy).
  */
+import { readFileSync } from "node:fs";
 import { notesForBot, summarizeIfLong } from "./notes";
 import { noAnswerRetryTimes, type Settings } from "@mishlav/shared";
 import type { CallEnded, CallOptions, PhoneLine } from "../../phone/src/line.js";
 import { aiCostUsd } from "./ai-cost";
 import { type CallInfo, type CallOrigin, type ContactEvents, type ContactRecord, dialNumber, firstName, toE164 } from "./contacts";
-import { readTranscript, transcriptForDb } from "./transcripts";
+import { readTranscript, type TranscriptLine, transcriptForDb } from "./transcripts";
 
 /** when the line said the call ended, and its Gemini tokens */
 type Ended = { at: number; usage?: CallEnded["usage"]; recording?: string; talkSec?: number };
@@ -189,8 +190,26 @@ function trackCall(
       }
       // what the call cost in Gemini tokens (the price table is in settings.yaml)
       if (usage) void events.run(callId, "ai usage", async (s) => s.saveUsage?.(callId, usage, aiCostUsd(usage, deps.settings)));
+      // the customer's lines made again from the recording (better-transcript.ts): read before the upload deletes it.
+      // The dashboard shows the live transcript meanwhile, and "improving" until the better one is in.
+      const improve = events.improveTranscript;
+      const audio = recording && improve && lines.some((l) => l.role === "user") ? readAudio(recording) : null;
+      if (audio) void events.run(callId, "transcript status", async (s) => s.saveTranscriptStatus?.(callId, "improving"));
       // the recording outlives the server's disk in Supabase Storage (the dashboard plays it from there)
       if (recording) void events.run(callId, "recording", async (s) => s.saveRecording?.(callId, recording));
+      if (audio && improve && recording) {
+        const mimeType = recording.endsWith(".mp3") ? "audio/mpeg" : "audio/wav";
+        void events.run(callId, "better transcript", async (s) => {
+          let better: TranscriptLine[] | null = null;
+          try {
+            better = await improve(audio, mimeType, lines);
+          } finally {
+            // failed or not sure: the live transcript stays, without "improving"
+            if (better) await s.saveBetterTranscript?.(callId, better, lines);
+            else await s.saveTranscriptStatus?.(callId, null);
+          }
+        });
+      }
       // the bot's lines piled up: a summary line is ADDED to the notes (notes.ts), after the call's own updates
       const summarize = events.summarizeNotes;
       if (goldRecordId && summarize) {
@@ -209,4 +228,13 @@ function trackCall(
     if (already) finish(already);
     else line.on("ended", waitEnd);
   });
+}
+
+/** The recording's bytes for the better transcript; null when the file can't be read (the live transcript stays). */
+function readAudio(file: string): Buffer | null {
+  try {
+    return readFileSync(file);
+  } catch {
+    return null;
+  }
 }
