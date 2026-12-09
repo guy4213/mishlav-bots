@@ -98,6 +98,14 @@ const TURN_MIN_VOICED_FRAMES = 10;
 // (on real calls it said goodbye and left the line open). Talk on the line doesn't hold it: in a room with several
 // people it went on and on after the goodbye, the bot cut again and again (30.11, 13:49).
 const CLOSE_WAIT_MS = 2000;
+// An action the bot takes while the caller is still talking waits until they stop (9.12: it sent a link on the first
+// words of "אני רוצה קישור…" twice, and booked a callback on "אני לא יודעת…" before "…אלך על נובמבר"). Talking =
+// their voice in the last TALKING_MS while the bot is silent; done = QUIET_MS without it, or TALK_WAIT_MAX_MS at most.
+// SAID_MORE_MS of voice meanwhile: nothing runs, the bot decides again on all they said.
+const TALKING_MS = 300;
+const QUIET_MS = 700;
+const TALK_WAIT_MAX_MS = 4000;
+const SAID_MORE_MS = 400;
 // Every fixed closing sentence ends with "יום נעים, להתראות." (apps/backend/src/tools/closings.ts): once the bot
 // said it since the caller last spoke, the reply to end_call is not played (it repeated the goodbye).
 const GOODBYE_WORD = 'להתראות'; // a caller turn for the latency metric: at least 200 ms of voice
@@ -160,13 +168,21 @@ const ACTS_ON_CALLER = new Set(['send_purchase_link', 'send_catalog', 'send_comp
 // The tools that send a link on WhatsApp (~3 s for Texter): the line says the fixed "אני שולחת עכשיו את הקישור
 // בוואטסאפ" meanwhile. The study-day list is a link too (Canva), and so is the company form (9.12: silent until it went).
 const SENDS_LINK = new Set(['send_purchase_link', 'send_catalog', 'send_company_form']);
-// what waits for the caller's answer to the bot's question ("פרטי או דרך החברה?"): every link
-const WAITS_FOR_ANSWER = SENDS_LINK;
+// what waits for the caller's answer to the bot's question ("פרטי או דרך החברה?", "מתי נוח?"): every action on the
+// customer. Not request_human with "other": the bot says a rep will answer that, asks "anything else?" and calls it.
+const waitsForAnswer = (fc) =>
+  SENDS_LINK.has(fc.name) || fc.name === 'schedule_callback' || (fc.name === 'request_human' && fc.args?.reason !== 'other');
 // a link the bot sent before the caller answered its question: nothing is sent, the bot waits for the answer
 const NOT_ANSWERED_YET = {
   ok: false,
   error: 'not_answered_yet',
-  message_he: 'שאלת את הלקוח שאלה והוא עוד לא ענה – לא נשלח כלום. לחכות לתשובה שלו. אם עוד לא ענה אם ההרשמה פרטית או דרך החברה – לשאול אותו שוב.',
+  message_he: 'שאלת את הלקוח שאלה והוא עוד לא ענה – לא בוצע כלום. לחכות לתשובה שלו ולהחליט לפיה.',
+};
+// the caller went on talking while the bot took an action (_untilCallerDone): nothing ran
+const SAID_MORE = {
+  ok: false,
+  error: 'caller_kept_talking',
+  message_he: 'הלקוח המשיך לדבר אחרי שהתחלת את הפעולה – לא בוצע כלום. להקשיב לכל מה שאמר ולהחליט מחדש לפיו.',
 };
 /** What a link tool sends: the list, or one link per study day (the server sends each once per call). */
 const linkKeys = (fc) =>
@@ -281,6 +297,8 @@ export class CallAgent extends EventEmitter {
     this.pendingCue = null; // an answer was cut: once Gemini ends that turn, it gets this (_dropAnswer)
     this.geminiTurnOpen = false; // Gemini is sending an answer (its audio or words came, no turnComplete yet)
     this.audibleUntil = 0;
+    this.callerTalkAt = 0;
+    this.callerTalkMs = 0;
     this.agentTurnActive = false;
     this.turnText = '';
     this.leadText = '';
@@ -464,7 +482,6 @@ export class CallAgent extends EventEmitter {
       if (this._afterGoodbye()) return;
       const now = performance.now();
       if (this.ending) this.ending.replyAudio = true;
-      if (this.closing) this.closing.spoke = true;
       this.turnHadAudio = true;
       if (!this.agentTurnActive) {
         const misheard = this.unclearCuts < MAX_UNCLEAR_CUTS && this._misheard();
@@ -549,11 +566,13 @@ export class CallAgent extends EventEmitter {
       }
       this.agentTurnActive = false;
       if (this.turnHadAudio) this.answeredSinceLead = true;
-      // The fixed goodbye was said without end_call (R2: it said it 4 times - the silence checks asked again):
-      // the call is over, hang up once the line is quiet, as after a closing action.
-      if (this.turnHadAudio && !this.ending && !this.closing && this.turnText.includes(GOODBYE_WORD)) {
-        this.closing = { spoke: true, doneAt: 0, voiced: 0 };
-        this.emit('line', { who: 'note', text: 'goodbye said without end_call: hanging up when the line is quiet' });
+      // Rule 2: the line hangs up only once the bot said goodbye ("…יום נעים, להתראות." ends every closing sentence),
+      // after a closing action or without one (R2: it said it 4 times - the silence checks asked again). A closing
+      // action alone never drops the call: the bot booked a callback nobody asked for, went on talking about the
+      // study day, and the line hung up mid-call (9.12, 22:41).
+      if (this.turnHadAudio && !this.ending && this.turnText.includes(GOODBYE_WORD) && !this.closing?.spoke) {
+        if (!this.closing) this.emit('line', { who: 'note', text: 'goodbye said without end_call: hanging up when the line is quiet' });
+        this.closing = { ...(this.closing ?? { doneAt: 0, voiced: 0 }), spoke: true };
       }
       // It said the link is on its way, but never called the tool: nothing went (26.11, "שולחת לך קישור עכשיו...
       // משהו נוסף?"). It is told so, once, and calls it now.
@@ -592,6 +611,13 @@ export class CallAgent extends EventEmitter {
     }
     this.toolsPending++;
     this._logAgent(false); // the words before the tool call come first in the transcript
+    // Rule 1: no action while the caller is talking - it waits for them to finish; if they said more, nothing runs
+    const acts = (fc) => ACTS_ON_CALLER.has(fc.name) && !(fc.name === 'end_call' && fc.args?.reason === 'voicemail');
+    const saidMore = calls.some(acts) ? await this._untilCallerDone() : false;
+    if (this.ended) {
+      this.toolsPending--;
+      return;
+    }
     // The caller's last words came through as another language (a room with echo and several people: "No, para mí
     // no." -> "wrong number", hung up; 30.11): no action is taken on them - the bot is told to ask again.
     const heardLast = this.leadText.replace(/\s+/g, ' ').trim() || this.lastLeadText;
@@ -604,14 +630,15 @@ export class CallAgent extends EventEmitter {
     // The bot's last words since the caller spoke end in a question: the caller hasn't answered it, so no link goes
     // (8.12 20:14: "...גם ליוני וגם לנובמבר?" and the links went 2 s later, with a "private" nobody said)
     const awaitingAnswer = /\?\s*$/.test(this.saidSinceLead.replace(/\s+/g, ' ').trim());
-    const early = (fc) => awaitingAnswer && WAITS_FOR_ANSWER.has(fc.name) && !blocked(fc);
+    const early = (fc) => awaitingAnswer && waitsForAnswer(fc) && !blocked(fc);
     // the purchase link goes only with the customer's "private", or when asked again without saying who pays (the server
     // asked once: who_pays_not_answered): no "sending" sentence for a call the tool will refuse
     const willSend = (fc) =>
       SENDS_LINK.has(fc.name) &&
       (fc.name !== 'send_purchase_link' || fc.args?.registration === 'private' || (fc.args?.registration === 'not_answered' && this.askedWhoPays)) &&
       !linkKeys(fc).every((k) => this.sentLinks.has(k));
-    if (calls.some((fc) => willSend(fc) && !blocked(fc) && !early(fc))) this._sayLinkSending();
+    const held = (fc) => (saidMore && acts(fc)) || this.cancelled.has(fc.id); // cancelled by Gemini meanwhile: never run
+    if (calls.some((fc) => willSend(fc) && !blocked(fc) && !early(fc) && !held(fc))) this._sayLinkSending();
     // the tool's answer already says to ask again: the answer that follows isn't cut for it too
     if (calls.some(blocked)) this.reply = null;
     const responses = [];
@@ -622,7 +649,8 @@ export class CallAgent extends EventEmitter {
         const args = fc.args ?? {};
         if (blocked(fc)) this.emit('line', { who: 'note', text: `${fc.name} not run: the caller's words were unclear («${heardLast.slice(0, 60)}»)` });
         if (early(fc)) this.emit('line', { who: 'note', text: `${fc.name} not run: the bot asked a question and the caller hasn't answered yet` });
-        const body = blocked(fc) ? UNCLEAR_SPEECH : early(fc) ? NOT_ANSWERED_YET : await this.tools.callTool(fc.name, args);
+        if (held(fc) && !blocked(fc) && !early(fc)) this.emit('line', { who: 'note', text: `${fc.name} not run: the caller went on talking meanwhile` });
+        const body = blocked(fc) ? UNCLEAR_SPEECH : early(fc) ? NOT_ANSWERED_YET : held(fc) ? SAID_MORE : await this.tools.callTool(fc.name, args);
         const result = body.status ?? (body.ok ? 'ok' : body.error);
         this.emit('line', { who: 'tool', text: `${fc.name}(${JSON.stringify(args)}) → ${result}` });
         // The link went out even if Gemini dropped the call meanwhile (the caller spoke during Texter's 6 s): kept, so
@@ -657,6 +685,25 @@ export class CallAgent extends EventEmitter {
       if (endCall.voicemail) this._flush();
       if (mute) this.emit('line', { who: 'note', text: 'end_call after a full answer: its reply is not played' });
     }
+  }
+
+  /**
+   * Rule 1: the bot called an action while the caller is talking (it heard their first words). Waits until they are
+   * quiet (QUIET_MS) or TALK_WAIT_MAX_MS; true if they said more meanwhile (SAID_MORE_MS of voice, or still talking).
+   */
+  async _untilCallerDone() {
+    const started = performance.now();
+    if (started - this.callerTalkAt >= TALKING_MS) return false;
+    const before = this.callerTalkMs;
+    while (!this.ended) {
+      const now = performance.now();
+      if (now - this.callerTalkAt >= QUIET_MS) break;
+      if (now - started >= TALK_WAIT_MAX_MS) return true;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    const more = this.callerTalkMs - before >= SAID_MORE_MS;
+    this.emit('line', { who: 'note', text: `an action while the caller talked: waited ${Math.round(performance.now() - started)}ms${more ? ', they said more' : ''}` });
+    return more;
   }
 
   /**
@@ -751,6 +798,8 @@ export class CallAgent extends EventEmitter {
     const heard = clean ? clean.samples : samples;
     // the caller's own level: their speech while the bot is silent (cutting in is measured against it)
     if (voiced && !(this.queued > 0 || now < this.audibleUntil)) {
+      this.callerTalkAt = now; // the caller's own voice, not the bot's echo (an action waits for them: _untilCallerDone)
+      this.callerTalkMs += 20;
       this.callerLevels.push(level);
       if (this.callerLevels.length > CALLER_LEVEL_FRAMES) this.callerLevels.shift();
     }

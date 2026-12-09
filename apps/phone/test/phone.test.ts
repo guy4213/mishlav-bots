@@ -323,6 +323,7 @@ describe("call agent", () => {
     agent.start(rtp);
     live.emit("toolCall", [{ id: "1", name: "send_purchase_link", args: { day_id: "x", registration: "private" } }]);
     await wait(10);
+    live.emit("outputTranscript", "הקישור נשלח בוואטסאפ. יום נעים, להתראות.");
     live.emit("audio", Buffer.alloc(4800, 1)); // "הקישור נשלח עכשיו בוואטסאפ. יום נעים, להתראות."
     live.emit("turnComplete");
     while (rtp.nextFrame()); // played out
@@ -330,6 +331,55 @@ describe("call agent", () => {
     expect(reasons).toEqual([]); // the customer still has a moment to say something
     await wait(1300);
     expect(reasons).toEqual(["closing"]);
+    agent.end();
+  });
+
+  it("a closing action, then the bot goes on without a goodbye: the call goes on (9.12 22:41: dropped mid-call)", async () => {
+    const live = new FakeLive();
+    const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true, status: "accepted", closing: true }) }, openAfterSilenceMs: 0 });
+    const reasons: string[] = [];
+    agent.on("hangup", (r: string) => reasons.push(r));
+    const rtp = new FakeRtp();
+    agent.start(rtp);
+    live.emit("toolCall", [{ id: "1", name: "schedule_callback", args: { requested_time: "2026-12-14T10:15:00" } }]);
+    await wait(10);
+    live.emit("outputTranscript", "מעולה! מדובר ביום העיון במלון בנובמבר.");
+    live.emit("audio", Buffer.alloc(4800, 1));
+    live.emit("turnComplete");
+    while (rtp.nextFrame());
+    await wait(2500);
+    expect(reasons).toEqual([]);
+    agent.end();
+  });
+
+  it("an action while the caller is still talking waits; they said more -> nothing runs (9.12: a link on 'אני רוצה קישור…')", async () => {
+    const live = new FakeLive();
+    const calls: string[] = [];
+    const agent = new CallAgent({ live, tools: { callTool: async (name: string) => (calls.push(name), { ok: true, status: "sent" }) }, openAfterSilenceMs: 0 });
+    const rtp = new FakeRtp();
+    agent.start(rtp);
+    const voice = new Int16Array(160).fill(3000);
+    const talk = async (frames: number) => {
+      for (let i = 0; i < frames; i++) {
+        rtp.emit("audio", voice);
+        await wait(20);
+      }
+    };
+    const talking = talk(10); // the caller starts...
+    await wait(60);
+    live.emit("toolCall", [{ id: "1", name: "send_purchase_link", args: { day_id: "x", registration: "private" } }]);
+    await talking;
+    await talk(30); // ...and goes on 0.6 s
+    await wait(900);
+    expect(calls).toEqual([]);
+    expect(JSON.stringify(live.toolResponses)).toContain("caller_kept_talking");
+    // a short end of the sentence and quiet: it runs
+    const t2 = talk(3);
+    await wait(10);
+    live.emit("toolCall", [{ id: "2", name: "send_purchase_link", args: { day_id: "x", registration: "private" } }]);
+    await t2;
+    await wait(900);
+    expect(calls).toEqual(["send_purchase_link"]);
     agent.end();
   });
 
@@ -398,6 +448,7 @@ describe("call agent", () => {
     agent.start(rtp);
     live.emit("toolCall", [{ id: "1", name: "send_purchase_link", args: { day_id: "x", registration: "private" } }]);
     await wait(10);
+    live.emit("outputTranscript", "הקישור נשלח בוואטסאפ. יום נעים, להתראות.");
     live.emit("audio", Buffer.alloc(4800, 1));
     live.emit("turnComplete");
     while (rtp.nextFrame());
@@ -454,6 +505,7 @@ describe("call agent", () => {
     agent.start(rtp);
     live.emit("toolCall", [{ id: "1", name: "send_purchase_link", args: { day_id: "x", registration: "private" } }]);
     await wait(10);
+    live.emit("outputTranscript", "הקישור נשלח בוואטסאפ. יום נעים, להתראות.");
     live.emit("audio", Buffer.alloc(4800, 1)); // "הקישור נשלח בוואטסאפ. יום נעים, להתראות."
     live.emit("turnComplete");
     while (rtp.nextFrame());
