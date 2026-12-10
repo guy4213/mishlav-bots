@@ -204,8 +204,8 @@ const SAID_MORE = {
 };
 // A purchase link or the company form before the caller heard the benefit (two study days = the year's training + a
 // 500 ₪ voucher): nothing goes, once per call - the bot says it first. The prompt alone wasn't enough: a customer who
-// said "בואי נתקדם" got "פרטי או חברה?" without it (9.12, 00:13). "Heard" = the bot's own words had the 500 (the
-// discount; no study day costs 500).
+// said "בואי נתקדם" got "פרטי או חברה?" without it (9.12, 00:13). "Heard" = the bot's words had the 500 (the
+// discount; no study day costs 500) and the caller didn't cut in before it.
 const NEEDS_BENEFIT = new Set(['send_purchase_link', 'send_company_form']);
 const BENEFIT_SAID = /500|חמש מאות/;
 const benefitFirst = (fc) => {
@@ -333,7 +333,11 @@ export class CallAgent extends EventEmitter {
     // links that went out on this call (linkKeys): asked again, the server doesn't send them twice - and the line
     // doesn't say "אני שולחת עכשיו את הקישור" again (6.12: the list, a "כן" then an "אוקיי" - said twice)
     this.sentLinks = new Set(); // answers cut because the caller's words came through longer than they spoke
-    this.benefitSaid = false; // the bot's words had the benefit (BENEFIT_WORD): a link may go
+    this.benefitSaid = false; // the caller heard the benefit (BENEFIT_SAID): a link may go
+    this.benefitInPlay = false; // benefitSaid came from the answer playing now: cut before it, it wasn't heard
+    // link tool calls by link (linkKeys) -> { body, delivered }: Gemini cancelled the first (the caller spoke) and asked
+    // again - the server said "already sent, don't repeat the sentence" and the bot made up its own (10.12 15:54, "לך")
+    this.linkCalls = new Map();
     this.benefitAsked = false; // a link was held once for it (benefitFirst): never again in this call
     this.askedWhoPays = false; // the server asked "who pays?" once (send_purchase_link, not_answered): the next one sends
     this.pendingCue = null; // an answer was cut: once Gemini ends that turn, it gets this (_dropAnswer)
@@ -558,7 +562,7 @@ export class CallAgent extends EventEmitter {
       this._answerStarts();
       this.turnText += text;
       this.saidSinceLead += text;
-      if (!this.benefitSaid && BENEFIT_SAID.test(this.turnText)) this.benefitSaid = true;
+      if (!this.benefitSaid && BENEFIT_SAID.test(this.turnText)) this.benefitSaid = this.benefitInPlay = true;
       this.playText += text; // kept after turnComplete: the answer may still be playing when the caller cuts in
       if (this.languageCuts < MAX_LANGUAGE_CUTS && botNotHebrew(this.turnText)) this._cutForLanguage();
     });
@@ -681,7 +685,7 @@ export class CallAgent extends EventEmitter {
     const willSend = (fc) =>
       SENDS_LINK.has(fc.name) &&
       (fc.name !== 'send_purchase_link' || fc.args?.registration === 'private' || (fc.args?.registration === 'not_answered' && this.askedWhoPays)) &&
-      !linkKeys(fc).every((k) => this.sentLinks.has(k));
+      !linkKeys(fc).every((k) => this.sentLinks.has(k) || this.linkCalls.has(k));
     const held = (fc) => (saidMore && acts(fc)) || this.cancelled.has(fc.id); // cancelled by Gemini meanwhile: never run
     const forBenefit = new Set(
       calls
@@ -707,7 +711,7 @@ export class CallAgent extends EventEmitter {
           : early(fc) ? NOT_ANSWERED_YET
           : held(fc) ? SAID_MORE
           : noBenefit(fc) ? benefitFirst(fc)
-          : await this.tools.callTool(fc.name, args);
+          : await this._runTool(fc, args);
         const result = body.status ?? (body.ok ? 'ok' : body.error);
         this.emit('line', { who: 'tool', text: `${fc.name}(${JSON.stringify(args)}) → ${result}` });
         // The link went out even if Gemini dropped the call meanwhile (the caller spoke during Texter's 6 s): kept, so
@@ -725,6 +729,7 @@ export class CallAgent extends EventEmitter {
         // As LiveKit sends it (livekit/plugins/google/utils.py): the JSON text under "output"
         const forBot = this.genderReminder && body && typeof body === 'object' ? { ...body, customer_gender_he: this.genderReminder } : body;
         responses.push({ id: fc.id, name: fc.name, response: { output: JSON.stringify(forBot) } });
+        if (SENDS_LINK.has(fc.name)) this._linkDelivered(fc, body);
         if (fc.name === 'end_call' && body.ok) endCall = { voicemail: args.reason === 'voicemail' };
         if (body.ok && body.closing) closing = true;
         if (body.ok && body.wait_s > 0) {
@@ -745,6 +750,31 @@ export class CallAgent extends EventEmitter {
       this.ending = { ...endCall, mute, at: performance.now(), replyAudio: false, quietSince: 0 };
       if (endCall.voicemail) this._flush();
       if (mute) this.emit('line', { who: 'note', text: 'end_call after a full answer: its reply is not played' });
+    }
+  }
+
+  /**
+   * A tool call on the tools server. A link asked again before Gemini got the first call's answer (it was cancelled,
+   * or still running) gets that answer: the bot says its fixed sentence, once - the link goes once either way.
+   */
+  _runTool(fc, args) {
+    if (!SENDS_LINK.has(fc.name)) return this.tools.callTool(fc.name, args);
+    const keys = linkKeys(fc);
+    const first = keys.length ? this.linkCalls.get(keys[0]) : null;
+    if (first && !first.delivered && keys.every((k) => this.linkCalls.get(k) === first)) {
+      this.emit('line', { who: 'note', text: `${fc.name} asked again before Gemini got the first call's answer: that answer is given` });
+      return first.body;
+    }
+    const entry = { body: this.tools.callTool(fc.name, args), delivered: false };
+    keys.forEach((k) => this.linkCalls.set(k, entry));
+    return entry.body;
+  }
+
+  /** Gemini got a link call's answer: a later call for that link goes to the server (it says "already sent"). */
+  _linkDelivered(fc, body) {
+    for (const k of linkKeys(fc)) {
+      if (body.ok) this.linkCalls.get(k) && (this.linkCalls.get(k).delivered = true);
+      else this.linkCalls.delete(k); // not sent: asked again, it is tried again
     }
   }
 
@@ -1027,6 +1057,12 @@ export class CallAgent extends EventEmitter {
         heard = '';
       } else heard = rest;
     }
+    // the benefit was in this answer but the caller cut in before it: not heard, so no link goes yet (10.12 15:58: cut
+    // after "תרצי להירשם ליום עיון נוסף?" and the link went without the 500)
+    if (this.benefitInPlay && !BENEFIT_SAID.test(heard)) {
+      this.benefitSaid = this.benefitInPlay = false;
+      this.emit('line', { who: 'note', text: 'the caller cut in before the benefit: not heard yet' });
+    }
     if (heard) {
       if (this.turnText) this.turnText = heard; // still coming: its line is only what was heard
       else this.emit('line', { who: 'note', text: `the caller heard only: «${heard}»` }); // its line is already written
@@ -1132,6 +1168,7 @@ export class CallAgent extends EventEmitter {
     this.answerDone = false;
     this.playText = '';
     this.turnSamples = 0;
+    this.benefitInPlay = false;
   }
 
   _play(samples) {
@@ -1167,6 +1204,7 @@ export class CallAgent extends EventEmitter {
     this._flush();
     this.turnText = '';
     this.playText = '';
+    if (this.benefitInPlay) this.benefitSaid = this.benefitInPlay = false; // the answer is dropped and made again
     this.turnHadAudio = false;
     this.answerDone = true;
     // its words can come after Gemini ended the turn: nothing left to drop, it is told at once

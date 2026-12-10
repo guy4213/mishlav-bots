@@ -847,6 +847,30 @@ describe("call agent", () => {
       agent.end();
     });
 
+    it("Gemini cancelled the list's call and asked again: it gets the first call's answer, not 'already sent' (10.12 15:54)", async () => {
+      const live = new FakeLive();
+      const calls: string[] = [];
+      const agent = new CallAgent({
+        live,
+        tools: { callTool: async (name: string) => (calls.push(name), await wait(20), { ok: true, status: "sent", say_he: "הרשימה נשלחה" }) },
+        openAfterSilenceMs: 60_000,
+        linkSending: () => clip,
+      });
+      agent.start(new FakeRtp());
+      const said: string[] = [];
+      agent.on("line", (l: { who: string; text: string }) => l.who === "agent" && said.push(l.text));
+      live.emit("toolCall", [{ id: "1", name: "send_catalog", args: {} }]);
+      await wait(5);
+      live.emit("toolCancel", ["1"]); // the caller spoke
+      live.emit("toolCall", [{ id: "2", name: "send_catalog", args: {} }]); // still running: asked again
+      await wait(40);
+      expect(calls).toEqual(["send_catalog"]); // sent once
+      expect(said).toEqual(["אני שולחת עכשיו את הקישור בוואטסאפ, רק רגע."]); // said once
+      expect(live.toolResponses).toHaveLength(1);
+      expect(JSON.stringify(live.toolResponses)).toContain("הרשימה נשלחה"); // the fixed sentence, not "already sent"
+      agent.end();
+    });
+
     it("a link for another study day: the sentence is said for it too", async () => {
       const live = new FakeLive();
       const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true, status: "sent" }) }, openAfterSilenceMs: 60_000, linkSending: () => clip });
@@ -1241,6 +1265,26 @@ describe("call agent", () => {
       await talk(rtp, 700);
       expect(said[0]).toBe("אני שולחת עכשיו את הקישור בוואטסאפ, רק רגע.");
       expect(said[1]).toMatch(/^הקישור נשלח.*— נקטע$/); // only the answer, as far as it was heard
+      agent.end();
+    });
+
+    it("the caller cut in before the benefit: it wasn't heard, the link is held (10.12 15:58)", async () => {
+      const live = new FakeLive();
+      const calls: string[] = [];
+      const agent = new CallAgent({ live, tools: { callTool: async (name: string) => (calls.push(name), { ok: true, status: "sent" }) }, openAfterSilenceMs: 0 });
+      const rtp = new FakeRtp();
+      agent.start(rtp);
+      live.emit("outputTranscript", "אז סיכמנו על יום העיון בזום בדצמבר, תרצי להירשם ליום עיון נוסף? ורק לידיעה: מי שנרשם לשני ימי עיון ומעלה, בזום או במלון, מקבל הנחה של 500 ש\"ח לקורס במישלב.");
+      live.emit("audio", Buffer.alloc(24000 * 10 * 2, 1)); // 10 s
+      live.emit("turnComplete");
+      for (let i = 0; i < 100; i++) rtp.nextFrame(); // 2 s of it played
+      await talk(rtp, 700);
+      live.emit("inputTranscript", "לא, פרטי");
+      live.emit("turnComplete");
+      live.emit("toolCall", [{ id: "1", name: "send_purchase_link", args: { day_id: "2027-12-20-zoom", registration: "private" } }]);
+      await wait(1500); // the line waits for the caller to be quiet
+      expect(calls).toEqual([]);
+      expect(JSON.stringify(live.toolResponses)).toContain("benefit_not_said");
       agent.end();
     });
 
