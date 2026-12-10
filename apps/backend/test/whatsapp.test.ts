@@ -214,7 +214,7 @@ describe("send_catalog and send_company_form", () => {
     expect(r.closing).toBeUndefined(); // the call goes on
     // both options in one fixed sentence before any silence: look now (the bot waits), or a callback in two days
     expect(r.say_he).toBe(
-      "הרשימה של כל ימי העיון נשלחה עכשיו בוואטסאפ. אפשר להסתכל עליה עכשיו ולומר לי איזה יום עיון מתאים – אני ממתינה על הקו. " +
+      "הרשימה של כל ימי העיון נשלחה עכשיו בוואטסאפ. אפשר לומר לי איזה יום עיון מתאים? אני ממתינה על הקו " +
         "ואם צריך זמן לחשוב, אחזור ביום שני, 30 בנובמבר, בשתים עשרה בצהריים. מה מעדיפים?",
     );
     expect(wa.sent[0]![1]).toEqual({ template: "mishlav_doc", body: ["גיא", doc.url] });
@@ -233,7 +233,7 @@ describe("send_catalog and send_company_form", () => {
     const wa = new FakeWa();
     const r = await toolHandlers.send_company_form({ day_id: "2027-02-21-zoom" }, ctx(wa));
     expect(r).toMatchObject({ ok: true, status: "handed_to_rep", form_sent: true, closing: true, day_he: expect.stringContaining("21–22.2.2027") });
-    expect(r.say_he).toBe("טופס הרישום לחברות נשלח בוואטסאפ, ונציג יחזור בהקדם להשלמת ההרשמה. יום נעים, להתראות.");
+    expect(r.say_he).toBe("טופס הרישום לחברות נשלח בוואטסאפ, בבקשה למלא אותו ולשלוח למייל שרשום בטופס כולל חותמת חברה. יום נעים, להתראות.");
     expect(wa.sent[0]![1]).toMatchObject({ template: "mishlav_company" });
     // several days through the company: one call, every day in the rep's note (9.12: called once per day)
     const second = [...kb.days.keys()].find((id) => id !== "2027-02-21-zoom")!;

@@ -399,7 +399,7 @@ describe("call agent", () => {
     expect(held).toContain("2027-11-21-hotel"); // the day it would send: the bot checks it is the one the caller chose
     // it says the benefit, the caller answers, the link goes
     live.emit("audio", Buffer.alloc(480, 1));
-    live.emit("outputTranscript", "ורק לידיעה: מי שנרשם לשני ימי עיון מקבל שובר של 500 ₪. רוצה להוסיף עוד יום?");
+    live.emit("outputTranscript", "ורק לידיעה: מי שנרשם לשני ימי עיון ומעלה, בזום או במלון, מקבל הנחה של 500 ש\"ח לקורס במישלב. תרצה להירשם ליום עיון נוסף?");
     live.emit("turnComplete");
     live.emit("inputTranscript", "לא, רק את זה");
     live.emit("turnComplete");

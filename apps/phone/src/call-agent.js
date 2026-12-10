@@ -204,18 +204,19 @@ const SAID_MORE = {
 };
 // A purchase link or the company form before the caller heard the benefit (two study days = the year's training + a
 // 500 ₪ voucher): nothing goes, once per call - the bot says it first. The prompt alone wasn't enough: a customer who
-// said "בואי נתקדם" got "פרטי או חברה?" without it (9.12, 00:13). "Heard" = the bot's own words had "שובר" (the voucher).
+// said "בואי נתקדם" got "פרטי או חברה?" without it (9.12, 00:13). "Heard" = the bot's own words had the 500 (the
+// discount; no study day costs 500).
 const NEEDS_BENEFIT = new Set(['send_purchase_link', 'send_company_form']);
-const BENEFIT_WORD = 'שובר';
+const BENEFIT_SAID = /500|חמש מאות/;
 const benefitFirst = (fc) => {
   const ids = [fc.args?.day_id, ...(fc.args?.more_day_ids ?? [])].filter(Boolean);
   return {
     ok: false,
     error: 'benefit_not_said',
     message_he:
-      'עוד לא נשלח כלום: הלקוח עוד לא שמע את ההטבה. לומר אותה עכשיו, בקצרה: מי שנרשם לשני ימי עיון ומעלה, בזום או במלון, ' +
-      'משלים את כל ההשתלמות של השנה ומקבל שובר של 500 ₪ לקורס לימודי המשך ומצגת דיגיטלית של יום העיון. ' +
-      (ids.length > 1 ? '' : 'אם בחר יום אחד – לשאול אם הוא רוצה להוסיף עוד יום. ') +
+      'עוד לא נשלח כלום: הלקוח עוד לא שמע את ההטבה. לומר אותה עכשיו: "ורק לידיעה: מי שנרשם לשני ימי עיון ומעלה, בזום או במלון, ' +
+      'מקבל הנחה של 500 ש"ח לקורס במישלב." ' +
+      (ids.length > 1 ? '' : 'בחר יום אחד – המשפט "יום נוסף" מלשון הפנייה, במקום רק ההטבה. ') +
       'אחרי התשובה שלו – לשלוח לפיה (מה שכבר ענה, כמו פרטי או חברה – לא לשאול שוב). ' +
       `השליחה תהיה ל: ${ids.join(', ')} (zoom = בזום, hotel = במלון) – לוודא שזה התאריך והפורמט שהלקוח שמע ממך ובחר; אם לא – לתקן מולו לפני השליחה.`,
   };
@@ -557,7 +558,7 @@ export class CallAgent extends EventEmitter {
       this._answerStarts();
       this.turnText += text;
       this.saidSinceLead += text;
-      if (!this.benefitSaid && this.turnText.includes(BENEFIT_WORD)) this.benefitSaid = true;
+      if (!this.benefitSaid && BENEFIT_SAID.test(this.turnText)) this.benefitSaid = true;
       this.playText += text; // kept after turnComplete: the answer may still be playing when the caller cuts in
       if (this.languageCuts < MAX_LANGUAGE_CUTS && botNotHebrew(this.turnText)) this._cutForLanguage();
     });

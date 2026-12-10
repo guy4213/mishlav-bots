@@ -23,7 +23,8 @@ export const SAY_LINKS_PARTLY_SENT = `חלק מהקישורים נשלחו בו�
 export const SAY_HANDED_TO_REP = `העברתי את הבקשה, נציג יחזור בהקדם. ${GOODBYE}`;
 // the company pays (send_company_form, Eden 30.11): the form went on WhatsApp, a rep completes the registration.
 // No phone number of anyone is given
-export const SAY_COMPANY_FORM_SENT = `טופס הרישום לחברות נשלח בוואטסאפ, ונציג יחזור בהקדם להשלמת ההרשמה. ${GOODBYE}`;
+// Eden's wording (10.12); the goodbye stays: the line hangs up after "להתראות"
+export const SAY_COMPANY_FORM_SENT = `טופס הרישום לחברות נשלח בוואטסאפ, בבקשה למלא אותו ולשלוח למייל שרשום בטופס כולל חותמת חברה. ${GOODBYE}`;
 export const SAY_COMPANY_FORM_FAILED = `השליחה של הטופס לא הצליחה, נציג יחזור בהקדם עם טופס הרישום לחברות. ${GOODBYE}`;
 
 export const SAY_END_CALL: Record<Exclude<EndCallReason, "voicemail">, string> = {
@@ -80,7 +81,7 @@ export function whenHe(t: Date, now: Date, tz: string): string {
  * the call goes on. No "לך"/"אליך": the same words for a man and a woman.
  */
 export const sayCatalogSent = (whenHe: string) =>
-  `הרשימה של כל ימי העיון נשלחה עכשיו בוואטסאפ. אפשר להסתכל עליה עכשיו ולומר לי איזה יום עיון מתאים – אני ממתינה על הקו. ` +
+  `הרשימה של כל ימי העיון נשלחה עכשיו בוואטסאפ. אפשר לומר לי איזה יום עיון מתאים? אני ממתינה על הקו ` +
   `ואם צריך זמן לחשוב, אחזור ${whenHe}. מה מעדיפים?`;
 
 export const sayCallback = (t: Date, now: Date, tz: string) => `בסדר גמור, נדבר ${whenHe(t, now, tz)}. ${GOODBYE}`;
