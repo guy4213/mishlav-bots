@@ -24,6 +24,7 @@ import {
   SAY_LINKS_SENT,
   sayCallback,
   sayCatalogSent,
+  SAY_CATALOG_SENT_SHORT,
   sayHandedToRepAt,
   whenHe,
 } from "./closings";
@@ -315,14 +316,16 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
 
   // A customer with no study day in mind: the whole list on WhatsApp instead of reading it out (Eden, 30.11). The
   // line then lets them look in silence (wait_s); an undecided customer gets a callback in two business days.
-  async send_catalog(_input, ctx) {
+  async send_catalog(input, ctx) {
     const { settings, now, sentDays } = ctx;
     const zone = tz(ctx);
     const at = businessDaysLater(now(), CATALOG_CALLBACK_BUSINESS_DAYS, settings.business_hours);
     const callback = { requested_time: formatLocalIso(at, zone), when_he: whenHe(at, now(), zone) };
     // Both options said at once, before any silence (Guy, 30.11): look now and say which day - the bot waits on the
     // line - or a callback in two days to decide. Then the customer chooses.
-    const say_he = sayCatalogSent(callback.when_he);
+    // the notes say what the customer wants (from_notes): the list first, then the offer from them (Guy, 11.12)
+    const fromNotes = input.from_notes === true;
+    const say_he = fromNotes ? SAY_CATALOG_SENT_SHORT : sayCatalogSent(callback.when_he);
     const next =
       "אחרי המשפט – לחכות לתשובה, גם אם יש שקט (הלקוח מסתכל ברשימה). אמר איזה יום – להמשיך משם. " +
       "רוצה זמן לחשוב / לא יודע / אין תשובה ברורה – `schedule_callback` עם requested_time של callback_if_undecided. " +
@@ -335,7 +338,9 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
       return {
         ok: false,
         error: r.error,
-        message_he: "אי אפשר לשלוח את הרשימה כרגע. לא לומר שנשלחה. להמשיך כרגיל: לשאול מה נוח לו יותר – זום או יום במלון – ולהציע את המועד הקרוב.",
+        message_he: fromNotes
+          ? "אי אפשר לשלוח את הרשימה כרגע. לא לומר שנשלחה. להמשיך להצעה לפי ההערות: \"ראיתי ש…\" והצעת יום אחת שמתאימה להן, ולשאול אם מתאים."
+          : "אי אפשר לשלוח את הרשימה כרגע. לא לומר שנשלחה. להמשיך כרגיל: לשאול מה נוח לו יותר – זום או יום במלון – ולהציע את המועד הקרוב.",
       };
     }
     sentDays?.add(CATALOG_SENT);
@@ -345,7 +350,10 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
       wait_s: CATALOG_WAIT_S,
       callback_if_undecided: callback,
       say_he,
-      message_he: `לומר ללקוח את המשפט שב-say_he, מילה במילה, בלי להוסיף ובלי לשנות. ${next}`,
+      message_he: fromNotes
+        ? `לומר ללקוח את המשפט שב-say_he, מילה במילה, ומיד אחריו, באותו תור – לפי ההערות: "ראיתי ש…" (מה שכתוב בהן, במילים שלך) ` +
+          `והצעת יום אחת שמתאימה להן, בפורמט של הצעת יום, ולשאול אם מתאים. ${next}`
+        : `לומר ללקוח את המשפט שב-say_he, מילה במילה, בלי להוסיף ובלי לשנות. ${next}`,
     };
   },
 

@@ -222,6 +222,13 @@ describe("send_catalog and send_company_form", () => {
     expect(wa.sent).toHaveLength(1);
   });
 
+  it("the list with relevant notes (from_notes): only the first sentence, then the offer from the notes (11.12)", async () => {
+    const r = await toolHandlers.send_catalog({ from_notes: true }, ctx(new FakeWa()));
+    expect(r).toMatchObject({ ok: true, status: "sent", say_he: "הרשימה של כל ימי העיון נשלחה עכשיו בוואטסאפ." });
+    expect(r.message_he).toContain("ראיתי ש");
+    expect(r.callback_if_undecided).toBeDefined(); // undecided: still a callback in two days
+  });
+
   it("the list not set up, or Texter down: not 'sent' - the bot goes on with Zoom or hotel", async () => {
     expect(await toolHandlers.send_catalog({}, ctx(new FakeWa(), false))).toMatchObject({ ok: false, error: "not_configured" });
     const wa = new FakeWa();

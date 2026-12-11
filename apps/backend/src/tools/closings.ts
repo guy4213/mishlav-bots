@@ -80,6 +80,8 @@ export function whenHe(t: Date, now: Date, tz: string): string {
  * (Guy, 30.11) - look now and say which day while the bot waits on the line, or a callback in two days. Not a goodbye:
  * the call goes on. No "לך"/"אליך": the same words for a man and a woman.
  */
+/** The list went out and the notes say what the customer wants (send_catalog from_notes): the offer from them follows. */
+export const SAY_CATALOG_SENT_SHORT = "הרשימה של כל ימי העיון נשלחה עכשיו בוואטסאפ.";
 export const sayCatalogSent = (whenHe: string) =>
   `הרשימה של כל ימי העיון נשלחה עכשיו בוואטסאפ. אפשר לומר לי איזה יום עיון מתאים? אני ממתינה על הקו ` +
   `ואם צריך זמן לחשוב, אחזור ${whenHe}. מה מעדיפים?`;

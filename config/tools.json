@@ -73,10 +73,15 @@
     },
     {
       "name": "send_catalog",
-      "description": "Send the customer, on WhatsApp, the list of all the study days (dates, topics, Zoom or hotel), to the phone number on file. For a customer with no study day in mind, after they agreed to get the list. Its answer says what to offer next: a minute to look now while you wait on the line, or a callback in two business days (callback_if_undecided) when they don't decide. Never read the whole list out instead.",
+      "description": "Send the customer, on WhatsApp, the list of all the study days (dates, topics, Zoom or hotel), to the phone number on file. For a customer with no study day in mind, after they agreed to get the list. Its answer says what to offer next: a minute to look now while you wait on the line, or a callback in two business days (callback_if_undecided) when they don't decide. Never read the whole list out instead. With relevant notes pass from_notes: true - its answer then has only the first sentence, and you go on to the offer from the notes.",
       "parameters": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "from_notes": {
+            "description": "true when the notes in the call context say what the customer wants or what was agreed: Zoom or hotel, a topic, a month, a question they asked, who pays, a study day already chosen or registered for. Then the answer is only the first sentence, and you offer from the notes in the same turn. Omit for notes that only say they didn't answer or when to call back",
+            "type": "boolean"
+          }
+        },
         "additionalProperties": false
       }
     },

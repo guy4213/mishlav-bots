@@ -80,7 +80,17 @@ export function buildToolInputSchemas(opts: ToolSchemaOptions) {
             "not_answered when they asked for the link without answering it - never guess private",
         ),
     }),
-    send_catalog: z.strictObject({}),
+    // relevant notes: they are brought up right after the list, not instead of offering it (Guy, 11.12)
+    send_catalog: z.strictObject({
+      from_notes: z
+        .boolean()
+        .optional()
+        .describe(
+          "true when the notes in the call context say what the customer wants or what was agreed: Zoom or hotel, a topic, a month, " +
+            "a question they asked, who pays, a study day already chosen or registered for. Then the answer is only the first sentence, " +
+            "and you offer from the notes in the same turn. Omit for notes that only say they didn't answer or when to call back",
+        ),
+    }),
     send_company_form: z.strictObject({
       day_id: dayId().optional().describe("The study day the customer chose (from the catalogue). Omit when none yet"),
       // several days through the company: one call (9.12: called once per day, the second "already sent")
@@ -128,7 +138,8 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     "Send the customer, on WhatsApp, the list of all the study days (dates, topics, Zoom or hotel), to the phone number " +
     "on file. For a customer with no study day in mind, after they agreed to get the list. Its answer says what to " +
     "offer next: a minute to look now while you wait on the line, or a callback in two business days " +
-    "(callback_if_undecided) when they don't decide. Never read the whole list out instead.",
+    "(callback_if_undecided) when they don't decide. Never read the whole list out instead. With relevant notes pass " +
+    "from_notes: true - its answer then has only the first sentence, and you go on to the offer from the notes.",
   send_company_form:
     "The company pays for the customer (or their employees): send the registration form for companies on WhatsApp, " +
     "to the phone number on file, and note that a rep calls them back to complete it. Call it once the customer said " +
