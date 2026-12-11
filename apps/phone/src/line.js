@@ -377,7 +377,8 @@ export class PhoneLine extends EventEmitter {
       genderReminder: GENDER_REMINDER[customerGender],
       gender: customerGender,
       // the whole rules of the other gender, for a caller who speaks of themselves that way (set_customer_gender)
-      genderRules: Object.fromEntries(['male', 'female'].map((g) => [g, { reminder: GENDER_REMINDER[g], rules: addressRules(this.root, g) }])),
+      // unknown too: Eden's fixed sentences for a customer whose gender isn't known (choose_day's say_he)
+      genderRules: Object.fromEntries(['male', 'female', 'unknown'].map((g) => [g, { reminder: GENDER_REMINDER[g] ?? null, rules: addressRules(this.root, g) }])),
       denoiser,
       manualVad: e.manualVad,
       linkSending: () => this.fixed.linkSending(callVoice),

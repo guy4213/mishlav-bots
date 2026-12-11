@@ -32,6 +32,44 @@
       }
     },
     {
+      "name": "choose_day",
+      "description": "The customer confirmed a study day (\"כן, מתאים\", \"נסגור על מאי\"), or is already registered for one (already_registered). Call it at once, saying nothing before it - not when you offer a day or ask \"זה מתאים?\", only after they said yes. It keeps the days chosen on this call and its answer has the one sentence to say now (say_he): after the first day the \"יום נוסף\" sentence, after another day the \"ימים סגורים\" sentence. Never say those sentences without this tool.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "day_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "The study day the customer just confirmed, from the catalogue"
+          },
+          "already_registered": {
+            "description": "true when the customer is already registered for this day (the notes say so, or they said it). Omit otherwise",
+            "type": "boolean"
+          },
+          "instead_of_day_id": {
+            "description": "The customer changed their mind: the day they confirmed before and now replace with this one. Omit otherwise",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "day_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "close_days",
+      "description": "The customer chose their day(s) and doesn't want another one (answered no to \"להירשם ליום עיון נוסף?\"). Call it at once, saying nothing before it; its answer has the question to ask now (say_he). A link or the company form goes only after the days are closed, and only to the days chosen.",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "send_purchase_link",
       "description": "Send the customer a purchase link for a study day, to the phone number on file. A customer who registers for several study days gets them all in ONE call: day_id for the first and more_day_ids for the others - one WhatsApp for each, one sentence at the end; a second call would come after the call is over. Only after the customer clearly agreed to receive the link, in any wording - a question about the link, hesitation or asking for an explanation is not agreement yet: answer it and wait. Then call it at once, saying nothing before it: the line itself plays \"I'm sending you the link now\" while it is sent. Its answer comes when the sending is over and has the one sentence to say. Never takes a phone number. registration: private only when the customer answered that they register privately (pay themselves); through the company is send_company_form; asked for the link without answering - not_answered, and its answer says what next.",
       "parameters": {

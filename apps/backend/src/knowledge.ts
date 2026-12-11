@@ -94,7 +94,7 @@ export function timeHe(hhmm: string): string {
   return `${said} ${dayPartHe(h)}`;
 }
 
-const MONTHS_HE = ["ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני", "יולי", "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר"];
+export const MONTHS_HE = ["ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני", "יולי", "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר"];
 
 /**
  * Dates as they are said: "17 במאי", a Zoom day "21 ו-22 בפברואר" ("31 בדצמבר ו-1 בינואר" across months). The year

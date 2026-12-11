@@ -133,6 +133,8 @@ describe("tool schemas", () => {
     const defs = toolDefinitions({ captureDictatedDetails: false });
     expect(defs.map((d) => d.name)).toEqual([
       "get_day_info",
+      "choose_day",
+      "close_days",
       "send_purchase_link",
       "send_catalog",
       "send_company_form",

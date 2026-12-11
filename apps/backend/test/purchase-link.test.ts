@@ -84,15 +84,16 @@ async function setup(whatsapp: WhatsAppSender = new FakeWa()) {
     phone: { line: line as never, reason: null },
     whatsapp,
   });
-  const send = async (callId?: string) =>
-    (
-      await app.inject({
-        method: "POST",
-        url: "/tools/send_purchase_link",
-        headers: { ...AUTH, ...(callId && { "x-call-id": callId }) },
-        payload: { day_id: DAY, registration: "private" },
-      })
-    ).json();
+  const post = (tool: string, payload: object, callId?: string) =>
+    app.inject({ method: "POST", url: `/tools/${tool}`, headers: { ...AUTH, ...(callId && { "x-call-id": callId }) }, payload });
+  // on a call the link goes once the customer chose the day and wants no other (choose_day, close_days)
+  const send = async (callId?: string) => {
+    if (callId) {
+      await post("choose_day", { day_id: DAY }, callId);
+      await post("close_days", {}, callId);
+    }
+    return (await post("send_purchase_link", { day_id: DAY, registration: "private" }, callId)).json();
+  };
   const rawLog = () => readFileSync(join(config.logDir, "tool-calls.jsonl"), "utf8");
   return { store, whatsapp, send, rawLog, line };
 }
@@ -199,6 +200,8 @@ describe("send_purchase_link sends the WhatsApp to the number on the call", () =
     const wa = new FakeWa();
     const sentDays = new Set<string>();
     const ctx = { knowledge, settings: config.settings, now: () => FIXED_NOW, whatsapp: wa, recipient: "+972501234567", sentDays };
+    toolHandlers.choose_day({ day_id: DAY }, ctx);
+    toolHandlers.choose_day({ day_id: second }, ctx); // two days: closed
     const r = await toolHandlers.send_purchase_link({ day_id: DAY, more_day_ids: [second, DAY], registration: "private" }, ctx);
     expect(r).toMatchObject({ ok: true, status: "sent", day_ids: [DAY, second], closing: true });
     expect(r.ok && r.say_he).toBe("הקישורים נשלחו בוואטסאפ, קישור לכל יום עיון. יום נעים, להתראות."); // once, no "לך"

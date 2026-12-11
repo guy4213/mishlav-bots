@@ -82,6 +82,9 @@ export function whenHe(t: Date, now: Date, tz: string): string {
  */
 /** The list went out and the notes say what the customer wants (send_catalog from_notes): the offer from them follows. */
 export const SAY_CATALOG_SENT_SHORT = "הרשימה של כל ימי העיון נשלחה עכשיו בוואטסאפ.";
+
+/** Eden's question once the customer chose one study day and wants no other (close_days). */
+export const SAY_WHO_PAYS = "ההרשמה תתבצע באופן פרטי או דרך החברה?";
 export const sayCatalogSent = (whenHe: string) =>
   `הרשימה של כל ימי העיון נשלחה עכשיו בוואטסאפ. אפשר לומר לי איזה יום עיון מתאים? אני ממתינה על הקו ` +
   `ואם צריך זמן לחשוב, אחזור ${whenHe}. מה מעדיפים?`;

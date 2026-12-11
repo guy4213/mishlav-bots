@@ -151,7 +151,7 @@ async function main() {
   console.log(`  logs:    ${config.logDir}`);
   console.log(`  capture_dictated_details: ${config.settings.testing.capture_dictated_details}`);
   console.log(`  supabase: ${process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY ? `contacts at ${process.env.SUPABASE_URL}` : "off (SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY not set)"}`);
-  console.log(`  tools:   ${base}/tools/{get_day_info,send_purchase_link,send_catalog,send_company_form,schedule_callback,request_human,end_call}`);
+  console.log(`  tools:   ${base}/tools/{get_day_info,choose_day,close_days,send_purchase_link,send_catalog,send_company_form,schedule_callback,request_human,end_call}`);
   console.log("  auth:    header X-Tools-Secret: <TOOLS_SECRET>");
   console.log(`  gold:    ${base}/api/gold/changes?since=<ISO> ${process.env.GOLD_API_KEY ? "(header X-Api-Key: <GOLD_API_KEY>)" : "off (GOLD_API_KEY not set)"}`);
   console.log(`  dashboard: ${base}/dashboard`);

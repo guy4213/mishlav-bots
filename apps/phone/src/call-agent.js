@@ -188,7 +188,26 @@ export const GENDER_TOOL = {
 };
 
 /** Tools that act on what the caller said: never on words that came through unclear (notHebrew). */
-const ACTS_ON_CALLER = new Set(['send_purchase_link', 'send_catalog', 'send_company_form', 'schedule_callback', 'request_human', 'end_call']);
+const ACTS_ON_CALLER = new Set(['choose_day', 'close_days', 'send_purchase_link', 'send_catalog', 'send_company_form', 'schedule_callback', 'request_human', 'end_call']);
+// The call's stages, kept by the tools server (choose_day, close_days): their answer names Eden's sentence for that
+// point, and the line puts her exact words for the customer's gender in say_he (config/address) - the bot doesn't pick
+// the sentence (11.12: "יום נוסף" before any day was chosen, "ימים סגורים" on one day).
+const STAGE_TOOLS = new Set(['choose_day', 'close_days']);
+
+/** Eden's fixed sentence by its name in the address rules (`- יום נוסף: "..."`), with the chosen days in it. */
+export function fixedSentence(rules, name, chosenHe) {
+  const m = new RegExp(`^\\s*- ${name}: "(.+)"\\s*$`, 'm').exec(rules ?? '');
+  return m ? m[1].replace(/<[^>]+>/, chosenHe) : null;
+}
+
+/** choose_day's sentence for this gender: "יום נוסף" / "ימים סגורים" - or, already registered, "איזה יופי…" first. */
+export function stageSentence(rules, body, gender) {
+  const s = fixedSentence(rules, body.sentence, body.chosen_he ?? '');
+  if (!s || !body.already_registered) return s;
+  const rest = s.replace(/^אז סיכמנו על [^,.]*[,.]\s*/, '');
+  const seen = gender === 'unknown' ? `ראיתי שכבר יש הרשמה ל${body.chosen_he}` : `ראיתי שנרשמת ל${body.chosen_he}`;
+  return `איזה יופי, ${seen}. ${rest}`;
+}
 // The tools that send a link on WhatsApp (~3 s for Texter): the line says the fixed "אני שולחת עכשיו את הקישור
 // בוואטסאפ" meanwhile. The study-day list is a link too (Canva), and so is the company form (9.12: silent until it went).
 const SENDS_LINK = new Set(['send_purchase_link', 'send_catalog', 'send_company_form']);
@@ -223,7 +242,8 @@ const benefitFirst = (fc) => {
       'עוד לא נשלח כלום: הלקוח עוד לא שמע את ההטבה. ' +
       (ids.length > 1
         ? 'לומר אותה עכשיו, עם הסיבה: "ורק לידיעה: שני ימי עיון משלימים את כל ההשתלמות השנתית שלשכת רואי החשבון דורשת, ומי שנרשם לשני ימי עיון ומעלה, בזום או במלון, מקבל הנחה של 500 ש"ח לקורס במישלב." '
-        : 'בחר יום אחד: לומר עכשיו את המשפט "יום נוסף" מלשון הפנייה, ואחריו את הסיבה: יום עיון אחד הוא חצי מההשתלמות השנתית שלשכת רואי החשבון דורשת, ויום נוסף משלים את כולה. ') +
+        : 'בחר יום אחד: לומר אותה עכשיו, עם הסיבה: "ורק לידיעה: יום עיון אחד הוא חצי מההשתלמות השנתית שלשכת רואי החשבון דורשת, ויום נוסף משלים את כולה. ומי שנרשם לשני ימי עיון ומעלה, בזום או במלון, מקבל הנחה של 500 ש"ח לקורס במישלב." ' +
+          'רוצה יום נוסף – להציע יום, וכשאישר – `choose_day`. ') +
       'אחרי התשובה שלו – לשלוח לפיה (מה שכבר ענה, כמו פרטי או חברה – לא לשאול שוב). ' +
       `השליחה תהיה ל: ${ids.join(', ')} (zoom = בזום, hotel = במלון) – לוודא שזה התאריך והפורמט שהלקוח שמע ממך ובחר; אם לא – לתקן מולו לפני השליחה.`,
   };
@@ -346,6 +366,7 @@ export class CallAgent extends EventEmitter {
     // again - the server said "already sent, don't repeat the sentence" and the bot made up its own (10.12 15:54, "לך")
     this.linkCalls = new Map();
     this.benefitAsked = false; // a link was held once for it (benefitFirst): never again in this call
+    this.daysClosed = false; // the customer closed their study days (choose_day / close_days): a link may go
     this.askedWhoPays = false; // the server asked "who pays?" once (send_purchase_link, not_answered): the next one sends
     this.pendingCue = null; // an answer was cut: once Gemini ends that turn, it gets this (_dropAnswer)
     this.geminiTurnOpen = false; // Gemini is sending an answer (its audio or words came, no turnComplete yet)
@@ -695,6 +716,7 @@ export class CallAgent extends EventEmitter {
     // asked once: who_pays_not_answered): no "sending" sentence for a call the tool will refuse
     const willSend = (fc) =>
       SENDS_LINK.has(fc.name) &&
+      (!NEEDS_BENEFIT.has(fc.name) || this.daysClosed) && // the server refuses it before the days are closed
       (fc.name !== 'send_purchase_link' || fc.args?.registration === 'private' || (fc.args?.registration === 'not_answered' && this.askedWhoPays)) &&
       !linkKeys(fc).every((k) => this.sentLinks.has(k) || this.linkCalls.has(k));
     const held = (fc) => (saidMore && acts(fc)) || this.cancelled.has(fc.id); // cancelled by Gemini meanwhile: never run
@@ -716,13 +738,14 @@ export class CallAgent extends EventEmitter {
         if (blocked(fc)) this.emit('line', { who: 'note', text: `${fc.name} not run: the caller's words were unclear («${heardLast.slice(0, 60)}»)` });
         if (early(fc)) this.emit('line', { who: 'note', text: `${fc.name} not run: the bot asked a question and the caller hasn't answered yet` });
         if (held(fc) && !blocked(fc) && !early(fc)) this.emit('line', { who: 'note', text: `${fc.name} not run: the caller went on talking meanwhile` });
-        const body =
+        let body =
           fc.name === GENDER_TOOL.name ? this._setGender(args.gender)
           : blocked(fc) ? UNCLEAR_SPEECH
           : early(fc) ? NOT_ANSWERED_YET
           : held(fc) ? SAID_MORE
           : noBenefit(fc) ? benefitFirst(fc)
           : await this._runTool(fc, args);
+        if (STAGE_TOOLS.has(fc.name) && body.ok) body = this._stage(body);
         const result = body.status ?? (body.ok ? 'ok' : body.error);
         this.emit('line', { who: 'tool', text: `${fc.name}(${JSON.stringify(args)}) → ${result}` });
         // The link went out even if Gemini dropped the call meanwhile (the caller spoke during Texter's 6 s): kept, so
@@ -789,9 +812,18 @@ export class CallAgent extends EventEmitter {
     }
   }
 
+  /** A stage tool answered: the days closed or not, and Eden's sentence for this point in the customer's gender. */
+  _stage(body) {
+    if (body.days_closed) this.daysClosed = true;
+    else if (body.sentence) this.daysClosed = false; // one day chosen (again): another day is asked about first
+    if (!body.sentence || body.say_he) return body;
+    const say = stageSentence(this.genderRules?.[this.gender]?.rules, body, this.gender);
+    return say ? { ...body, say_he: say } : body;
+  }
+
   /** set_customer_gender: that gender's rules from now on, once per call (no back and forth). */
   _setGender(g) {
-    const r = this.genderRules?.[g];
+    const r = ['male', 'female'].includes(g) ? this.genderRules?.[g] : null;
     if (!r) return { ok: false, error: 'unknown_gender', message_he: 'רק male או female.' };
     if (this.genderSet || g === this.gender) return { ok: true, status: 'already_set', message_he: 'המגדר כבר נקבע בשיחה הזו – להמשיך לפנות לפיו.' };
     this.gender = g;
