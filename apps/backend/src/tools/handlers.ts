@@ -10,7 +10,7 @@ import {
   type ToolName,
 } from "@mishlav/shared";
 import type { z } from "zod";
-import { datesHe, FORMAT_HE, type KnowledgeBase, MONTHS_HE, type StudyDay, timeRangeHe } from "../knowledge";
+import { datesHe, FORMAT_HE, type KnowledgeBase, type StudyDay, timeRangeHe } from "../knowledge";
 import { docTemplateValues, type LinkTemplateValues, linkTemplateValues, type WhatsAppDoc, type WhatsAppSender } from "../whatsapp";
 import {
   SAY_COMPANY_FORM_FAILED,
@@ -25,7 +25,6 @@ import {
   sayCallback,
   sayCatalogSent,
   SAY_CATALOG_SENT_SHORT,
-  SAY_WHO_PAYS,
   sayHandedToRepAt,
   whenHe,
 } from "./closings";
@@ -62,49 +61,6 @@ export const CATALOG_SENT = "#catalog";
 export const COMPANY_FORM_SENT = "#company_form";
 /** The customer asked for the link without saying who pays, and was asked once (send_purchase_link, not_answered). */
 export const ASKED_WHO_PAYS = "#asked_who_pays";
-
-/*
- * The call's stages (Guy, 11.12): which study days the customer confirmed (choose_day) and whether they want no more
- * (close_days). Kept here, not left to the model: on a real call it said "יום נוסף" before any day was chosen and
- * "ימים סגורים" on one day. A link or the company form goes only once the days are closed, and only to those days.
- */
-const CHOSEN = "#chosen:";
-const REGISTERED = "#registered:";
-export const DAYS_CLOSED = "#days_closed";
-const idsWith = (prefix: string, s?: Set<string>) => (s ? [...s].filter((k) => k.startsWith(prefix)).map((k) => k.slice(prefix.length)) : []);
-/** The days the customer chose on this call, in order, and those of them they are already registered for. */
-export const chosenDays = (s?: Set<string>) => ({ chosen: idsWith(CHOSEN, s), registered: idsWith(REGISTERED, s) });
-
-/** A study day as said in Eden's sentences: "יום העיון בזום ביוני", "יום העיון הפרונטלי בנובמבר". */
-export const dayLabelHe = (d: StudyDay) => `יום העיון ${d.format === "zoom" ? "בזום" : "הפרונטלי"} ב${MONTHS_HE[Number(d.date.slice(5, 7)) - 1]}`;
-/** "א", "א, וב", "א, ב, וג" (Eden: "יום העיון בזום ביוני, ויום העיון הפרונטלי בנובמבר"). */
-const andHe = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")}, ו${xs.at(-1)}`);
-const labelsHe = (ids: string[], kb: KnowledgeBase) => andHe(ids.flatMap((id) => (kb.days.get(id) ? [dayLabelHe(kb.days.get(id)!)] : [])));
-
-const AFTER_DAYS_CLOSED = "ואז לחכות לתשובה: משלם בעצמו – `send_purchase_link` עם registration: private; החברה משלמת – `send_company_form`.";
-
-/** A link or the company form before the customer closed their days: nothing goes, and the bot is told where it is. */
-function daysNotClosed(sentDays: Set<string> | undefined): ToolResponse | null {
-  if (!sentDays) return null; // no call (a test without a call id): nothing is kept
-  const { chosen } = chosenDays(sentDays);
-  if (!chosen.length) {
-    return {
-      ok: false,
-      error: "no_day_chosen",
-      message_he: "עוד לא נשלח כלום: הלקוח עוד לא אישר יום עיון. להציע יום ולשאול אם מתאים; כשאישר – `choose_day`, בלי לומר כלום לפני.",
-    };
-  }
-  if (!sentDays.has(DAYS_CLOSED)) {
-    return {
-      ok: false,
-      error: "days_not_closed",
-      message_he:
-        "עוד לא נשלח כלום: הלקוח עוד לא ענה אם הוא רוצה יום עיון נוסף. לשאול אותו את זה בקצרה ולחכות: רוצה – להציע יום, וכשאישר – `choose_day`; " +
-        "לא רוצה – `close_days`.",
-    };
-  }
-  return null;
-}
 
 /** How long the line lets the customer look at the study-day list in silence (apps/phone/src/call-agent.js). */
 export const CATALOG_WAIT_S = 90;
@@ -212,101 +168,10 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
     return { ok: true, day: publicDay(day), ...otherDates(day, knowledge, now()), general: knowledge.general };
   },
 
-  // The customer confirmed a day: the answer has the sentence for that point (the line puts Eden's exact words for
-  // the customer's gender in say_he). One day: "יום נוסף" - another day is offered. Two or more: "ימים סגורים".
-  choose_day(input, { knowledge, sentDays }) {
-    const day = knowledge.days.get(input.day_id);
-    if (!day) return unknownDay(knowledge);
-    const registered = input.already_registered === true;
-    if (!registered && !day.open_for_registration) {
-      return { ok: false, error: "registration_closed", message_he: `ההרשמה ל${dayLabelHe(day)} סגורה. לומר את זה ללקוח ולהציע יום אחר מהקטלוג.` };
-    }
-    if (input.instead_of_day_id) {
-      sentDays?.delete(CHOSEN + input.instead_of_day_id);
-      sentDays?.delete(REGISTERED + input.instead_of_day_id);
-    }
-    const before = chosenDays(sentDays).chosen;
-    if (before.includes(day.id)) {
-      return {
-        ok: true,
-        status: "already_chosen",
-        day_ids: before,
-        chosen_he: labelsHe(before, knowledge),
-        message_he: "היום הזה כבר נבחר בשיחה הזו – לא לחזור על המשפט. לחזור בקצרה לשאלה הפתוחה של השלב.",
-      };
-    }
-    sentDays?.add(CHOSEN + day.id);
-    if (registered) sentDays?.add(REGISTERED + day.id);
-    const ids = [...before, day.id];
-    const chosen_he = labelsHe(ids, knowledge);
-    if (ids.length === 1) {
-      sentDays?.delete(DAYS_CLOSED);
-      return {
-        ok: true,
-        status: registered ? "already_registered" : "day_chosen",
-        day_ids: ids,
-        chosen_he,
-        sentence: "יום נוסף",
-        already_registered: registered,
-        message_he:
-          (registered
-            ? `לומר עכשיו: "איזה יופי, ראיתי שנרשמת ל${chosen_he}." ואחריו את המשפט "יום נוסף" מלשון הפנייה בלי "אז סיכמנו על…" – `
-            : `לומר עכשיו את המשפט "יום נוסף" מלשון הפנייה, עם "${chosen_he}" במקום <היום שבחר> – `) +
-          "כשיש say_he, זה המשפט: מילה במילה, בלי להוסיף. התור נגמר איתו – לחכות לתשובה. " +
-          "רוצה יום נוסף – להציע יום, וכשאישר – שוב `choose_day`. " +
-          (registered ? "לא רוצה – `end_call` עם already_registered." : "לא רוצה – `close_days`, בלי לומר כלום לפני."),
-      };
-    }
-    sentDays?.add(DAYS_CLOSED);
-    return {
-      ok: true,
-      status: "days_closed",
-      days_closed: true,
-      day_ids: ids,
-      chosen_he,
-      sentence: "ימים סגורים",
-      message_he:
-        `לומר עכשיו את המשפט "ימים סגורים" מלשון הפנייה, עם "${chosen_he}" במקום <הימים שבחר> – כשיש say_he, זה המשפט: מילה במילה, בלי להוסיף. ` +
-        AFTER_DAYS_CLOSED,
-    };
-  },
-
-  // The customer wants no other day: the days are closed, and the question who pays comes next.
-  close_days(_input, { knowledge, sentDays }) {
-    const { chosen, registered } = chosenDays(sentDays);
-    if (sentDays && !chosen.length) {
-      return { ok: false, error: "no_day_chosen", message_he: "עוד לא נבחר יום. להציע יום ולשאול אם מתאים; כשאישר – `choose_day`." };
-    }
-    const toBuy = chosen.filter((id) => !registered.includes(id));
-    if (sentDays && !toBuy.length) {
-      return {
-        ok: false,
-        error: "only_registered",
-        message_he: "הלקוח כבר רשום ליום שלו ולא רוצה יום נוסף – אין מה לשלוח. `end_call` עם already_registered, בלי לומר כלום לפני.",
-      };
-    }
-    const again = !!sentDays?.has(DAYS_CLOSED);
-    sentDays?.add(DAYS_CLOSED);
-    return {
-      ok: true,
-      status: again ? "already_closed" : "days_closed",
-      days_closed: true,
-      day_ids: toBuy,
-      chosen_he: labelsHe(toBuy, knowledge),
-      say_he: SAY_WHO_PAYS,
-      message_he: `לומר ללקוח רק את השאלה שב-say_he, מילה במילה. ${AFTER_DAYS_CLOSED}`,
-    };
-  },
-
   async send_purchase_link(input, { knowledge, settings, whatsapp, recipient, recipientName, sentDays, onLinkFailed }) {
-    const notClosed = daysNotClosed(sentDays);
-    if (notClosed) return notClosed;
     // A customer registering for several study days (Guy, 1.12): one call, a link for each. A second call never came:
-    // the first answer closes the conversation. On a call the days are the ones the customer chose (choose_day), not
-    // the ones the bot passed - minus a day they are already registered for.
-    const { chosen, registered } = chosenDays(sentDays);
-    const toBuy = chosen.filter((id) => !registered.includes(id));
-    const ids = toBuy.length ? toBuy : [...new Set([input.day_id, ...(input.more_day_ids ?? [])])];
+    // the first answer closes the conversation.
+    const ids = [...new Set([input.day_id, ...(input.more_day_ids ?? [])])];
     const days: StudyDay[] = [];
     for (const id of ids) {
       const d = knowledge.days.get(id);
@@ -495,14 +360,8 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
   // The company pays (Eden, 30.11): the registration form for companies on WhatsApp, and a rep completes it. The
   // route records it as a rep task (request_human, company_purchase) whether the form went out or not.
   async send_company_form(input, ctx) {
-    const notClosed = daysNotClosed(ctx.sentDays);
-    if (notClosed) return notClosed;
-    // every day the customer chose goes into the rep's note (an unknown id is just left out); on a call, the days
-    // chosen with choose_day
-    const stage = chosenDays(ctx.sentDays);
-    const stageIds = stage.chosen.filter((id) => !stage.registered.includes(id));
-    const askedIds = stageIds.length ? stageIds : [input.day_id, ...(input.more_day_ids ?? [])];
-    const chosen = askedIds.flatMap((id) => (id ? [ctx.knowledge.days.get(id)].filter((d) => !!d) : []));
+    // every day the customer chose goes into the rep's note (an unknown id is just left out)
+    const chosen = [input.day_id, ...(input.more_day_ids ?? [])].flatMap((id) => (id ? [ctx.knowledge.days.get(id)].filter((d) => !!d) : []));
     const dayNote = chosen.length ? { day_he: [...new Set(chosen.map((d) => dayNoteHe(d!)))].join(" + ") } : {};
     if (ctx.sentDays?.has(COMPANY_FORM_SENT)) {
       return { ok: true, status: "already_sent", form_sent: true, ...dayNote, ...closing(SAY_COMPANY_FORM_SENT) };

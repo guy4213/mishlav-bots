@@ -359,14 +359,12 @@ describe("Supabase contacts: which record, when", () => {
   it("Supabase down: the bot still gets its answer, the failure is logged", async () => {
     const { app, store, post, config } = await setup();
     store.failTools = true;
-    await post("/tools/choose_day", { day_id: "2027-02-21-zoom" }, { "x-call-id": "call-9" });
-    await post("/tools/close_days", {}, { "x-call-id": "call-9" });
     const r = await post("/tools/send_purchase_link", { day_id: "2027-02-21-zoom", registration: "private" }, { "x-call-id": "call-9" });
     expect(r.json()).toMatchObject({ ok: true, status: "sent" });
     expect(r.json().day_he).toMatch(/^[^A-Za-z]*[א-ת][^A-Za-z]*$/); // the note on the lead names the day in Hebrew, not its id
     await settle();
     const calls = await app.inject({ method: "GET", url: "/test/calls?call_id=call-9", headers: AUTH });
-    expect(calls.json().count).toBe(3); // the day chosen, the days closed, the link
+    expect(calls.json().count).toBe(1); // the tool call itself
     const { readFileSync } = await import("node:fs");
     const { join } = await import("node:path");
     const raw = readFileSync(join(config.logDir, "tool-calls.jsonl"), "utf8");

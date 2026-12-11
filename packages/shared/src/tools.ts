@@ -23,7 +23,7 @@ const note = () =>
         "(e.g. \"מוכן לשלם 590 במקום 790\", \"מעדיף יום במלון\"). Omit when there is nothing to add. Never a card number",
     );
 
-/** Strict zod input schemas for the tools. Unknown fields are rejected. */
+/** Strict zod input schemas for the 7 tools. Unknown fields are rejected. */
 export function buildToolInputSchemas(opts: ToolSchemaOptions) {
   const reason = RequestHumanReason.describe("Why a human rep is needed");
   // when the customer wants the rep to call (same two fields as schedule_callback); none = as soon as possible
@@ -61,19 +61,6 @@ export function buildToolInputSchemas(opts: ToolSchemaOptions) {
 
   return {
     get_day_info: z.strictObject({ day_id: dayId() }),
-    choose_day: z.strictObject({
-      day_id: dayId().describe("The study day the customer just confirmed, from the catalogue"),
-      // a customer already registered (notes, or says so): that day counts as chosen, but no link goes for it
-      already_registered: z
-        .boolean()
-        .optional()
-        .describe("true when the customer is already registered for this day (the notes say so, or they said it). Omit otherwise"),
-      // "not June - July instead": the earlier day is no longer chosen
-      instead_of_day_id: dayId()
-        .optional()
-        .describe("The customer changed their mind: the day they confirmed before and now replace with this one. Omit otherwise"),
-    }),
-    close_days: z.strictObject({}),
     send_purchase_link: z.strictObject({
       day_id: dayId(),
       // a customer who registers for several study days (Guy, 1.12): one call sends a link for each - a call closes
@@ -138,15 +125,6 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     "Get the agenda of one study day (the only thing the catalogue doesn't hold). " +
     "The dates, hours, place, price and lecturers are in the catalogue - say those at once, without this tool. " +
     "Call it without saying anything first; never make up an answer it didn't give. Use only a day_id from the catalogue.",
-  choose_day:
-    "The customer confirmed a study day (\"כן, מתאים\", \"נסגור על מאי\"), or is already registered for one (already_registered). " +
-    "Call it at once, saying nothing before it - not when you offer a day or ask \"זה מתאים?\", only after they said yes. " +
-    "It keeps the days chosen on this call and its answer has the one sentence to say now (say_he): after the first day the " +
-    "\"יום נוסף\" sentence, after another day the \"ימים סגורים\" sentence. Never say those sentences without this tool.",
-  close_days:
-    "The customer chose their day(s) and doesn't want another one (answered no to \"להירשם ליום עיון נוסף?\"). Call it at once, " +
-    "saying nothing before it; its answer has the question to ask now (say_he). A link or the company form goes only after " +
-    "the days are closed, and only to the days chosen.",
   send_purchase_link:
     "Send the customer a purchase link for a study day, to the phone number on file. A customer who registers for several " +
     "study days gets them all in ONE call: day_id for the first and more_day_ids for the others - one WhatsApp for each, " +

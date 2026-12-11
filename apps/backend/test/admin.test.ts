@@ -525,8 +525,6 @@ describe("management API (/api/admin)", () => {
   it("logs: the line's lines and the server's events in one stream, one sequence, since=", async () => {
     const { get, post, line, store } = await setup();
     line.say("📞 calling +97253***1418…", "call-a");
-    await post("/tools/choose_day", { day_id: DAY }, { "x-call-id": "call-a" });
-    await post("/tools/close_days", {}, { "x-call-id": "call-a" });
     await post("/tools/send_purchase_link", { day_id: DAY, registration: "private" }, { "x-call-id": "call-a" }); // WhatsApp (log only: not sent) + tool
     store.failTools = true;
     await post("/tools/get_day_info", { day_id: DAY }, { "x-call-id": "call-a" }); // its Supabase update fails

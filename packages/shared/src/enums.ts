@@ -58,10 +58,6 @@ export type EndCallReason = z.infer<typeof EndCallReason>;
 
 export const TOOL_NAMES = [
   "get_day_info",
-  // the call's stages, kept by the server (Guy, 11.12): the customer confirmed a day / wants no more days. The answer
-  // has Eden's fixed sentence for that point, so the bot never picks the wrong one ("יום נוסף" before any day was chosen)
-  "choose_day",
-  "close_days",
   "send_purchase_link",
   "send_catalog", // the list of all study days on WhatsApp (Canva) - a customer with no day in mind (Eden, 30.11)
   "send_company_form", // the company pays: the registration form for companies on WhatsApp + a rep calls back

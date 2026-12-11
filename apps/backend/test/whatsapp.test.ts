@@ -131,8 +131,6 @@ describe("send_purchase_link on WhatsApp", () => {
   it("'just send the link' without saying who pays (9.12): the first time nothing goes and the bot asks once; again -> a private link", async () => {
     const wa = new FakeWa();
     const c = ctx(wa, { sentDays: new Set() });
-    toolHandlers.choose_day({ day_id: "2027-02-21-zoom" }, c);
-    toolHandlers.close_days({}, c);
     const ask = { day_id: "2027-02-21-zoom", registration: "not_answered" as const };
     expect(await toolHandlers.send_purchase_link(ask, c)).toMatchObject({ ok: false, error: "who_pays_not_answered", message_he: expect.stringContaining("מי משלם") });
     expect(wa.sent).toHaveLength(0);
@@ -240,19 +238,15 @@ describe("send_catalog and send_company_form", () => {
 
   it("the company form: sent + handed to a rep, with the day; not set up: still handed to a rep, who brings the form", async () => {
     const wa = new FakeWa();
-    // no call (no days kept): the days the bot passed
-    const r = await toolHandlers.send_company_form({ day_id: "2027-02-21-zoom" }, ctx(wa, true, { sentDays: undefined }));
+    const r = await toolHandlers.send_company_form({ day_id: "2027-02-21-zoom" }, ctx(wa));
     expect(r).toMatchObject({ ok: true, status: "handed_to_rep", form_sent: true, closing: true, day_he: expect.stringContaining("21–22.2.2027") });
     expect(r.say_he).toBe("טופס הרישום לחברות נשלח בוואטסאפ, בבקשה למלא אותו ולשלוח למייל שרשום בטופס כולל חותמת חברה. יום נעים, להתראות.");
     expect(wa.sent[0]![1]).toMatchObject({ template: "mishlav_company" });
     // several days through the company: one call, every day in the rep's note (9.12: called once per day)
     const second = [...kb.days.keys()].find((id) => id !== "2027-02-21-zoom")!;
-    const call = ctx(new FakeWa());
-    toolHandlers.choose_day({ day_id: "2027-02-21-zoom" }, call);
-    toolHandlers.choose_day({ day_id: second }, call);
-    const both = await toolHandlers.send_company_form({ day_id: "2027-02-21-zoom" }, call); // the chosen days, not only the one passed
+    const both = await toolHandlers.send_company_form({ day_id: "2027-02-21-zoom", more_day_ids: [second] }, ctx(new FakeWa()));
     expect(String(both.day_he)).toContain(" + ");
-    const notSetUp = await toolHandlers.send_company_form({}, ctx(new FakeWa(), false, { sentDays: undefined }));
+    const notSetUp = await toolHandlers.send_company_form({}, ctx(new FakeWa(), false));
     expect(notSetUp).toMatchObject({ ok: true, status: "handed_to_rep", form_sent: false, say_he: expect.stringContaining("השליחה של הטופס לא הצליחה") });
   });
 });

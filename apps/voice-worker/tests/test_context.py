@@ -65,12 +65,10 @@ def test_scenario_context():
     assert scenario_context(ROOT, None) == {}
 
 
-def test_tool_definitions_are_the_nine_tools():
+def test_tool_definitions_are_the_seven_tools():
     names = [t["name"] for t in load_tool_definitions(ROOT)]
     assert names == [
         "get_day_info",
-        "choose_day",
-        "close_days",
         "send_purchase_link",
         "send_catalog",
         "send_company_form",

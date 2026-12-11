@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JS module (apps/phone is not type-checked)
 import { decodeG711, Downsampler, encodeG711, FRAME_SAMPLES } from "../src/audio.js";
 // @ts-expect-error plain JS module
-import { asksToSendLink, botNotHebrew, CallAgent, CUES, fixedSentence, GENDER_TOOL, heardPart, heardTooMuch, isHebrewOpening, notHebrew, saysLinkSent, stageSentence } from "../src/call-agent.js";
+import { asksToSendLink, botNotHebrew, CallAgent, CUES, GENDER_TOOL, heardPart, heardTooMuch, isHebrewOpening, notHebrew, saysLinkSent } from "../src/call-agent.js";
 // @ts-expect-error plain JS module
 import { createDenoiser } from "../src/denoise.js";
 // @ts-expect-error plain JS module
@@ -356,7 +356,7 @@ describe("call agent", () => {
     const live = new FakeLive();
     const calls: string[] = [];
     const agent = new CallAgent({ live, tools: { callTool: async (name: string) => (calls.push(name), { ok: true, status: "sent" }) }, openAfterSilenceMs: 0 });
-    agent.benefitSaid = agent.daysClosed = true; // the caller heard the benefit and closed their days earlier
+    agent.benefitSaid = true; // the caller heard the benefit earlier in the call
     const rtp = new FakeRtp();
     agent.start(rtp);
     const voice = new Int16Array(160).fill(3000);
@@ -388,7 +388,6 @@ describe("call agent", () => {
     const live = new FakeLive();
     const calls: string[] = [];
     const agent = new CallAgent({ live, tools: { callTool: async (name: string) => (calls.push(name), { ok: true, status: "sent" }) }, openAfterSilenceMs: 0 });
-    agent.daysClosed = true; // the customer closed their days (choose_day / close_days)
     agent.start(new FakeRtp());
     live.emit("inputTranscript", "פרטי, בואי נתקדם");
     live.emit("turnComplete");
@@ -414,7 +413,6 @@ describe("call agent", () => {
     const live = new FakeLive();
     const calls: string[] = [];
     const agent = new CallAgent({ live, tools: { callTool: async (name: string) => (calls.push(name), { ok: true, form_sent: true }) }, openAfterSilenceMs: 0 });
-    agent.daysClosed = true; // the customer closed their days (choose_day / close_days)
     agent.start(new FakeRtp());
     live.emit("inputTranscript", "דרך החברה");
     live.emit("turnComplete");
@@ -431,7 +429,7 @@ describe("call agent", () => {
     const live = new FakeLive();
     const calls: string[] = [];
     const agent = new CallAgent({ live, tools: { callTool: async (name: string) => (calls.push(name), { ok: true, status: "sent" }) }, openAfterSilenceMs: 0 });
-    agent.benefitSaid = agent.daysClosed = true; // the caller heard the benefit and closed their days earlier
+    agent.benefitSaid = true; // the caller heard the benefit earlier in the call
     agent.start(new FakeRtp());
     live.emit("inputTranscript", "בואי נלך גם על נובמבר");
     live.emit("turnComplete");
@@ -553,68 +551,6 @@ describe("call agent", () => {
     await wait(10);
     expect(JSON.parse((live.toolResponses.at(-1) as { response: { output: string } }).response.output)).toMatchObject({ status: "already_set", customer_gender_he: "זכר" });
     agent.end();
-  });
-
-  // 11.12 (שירה): the bot said "יום נוסף" before any day was chosen and "ימים סגורים" on one day. The server keeps the
-  // stage (choose_day / close_days); the line puts Eden's exact words for the customer's gender in say_he.
-  describe("the call's stages: Eden's sentence comes from the line, not from the bot", () => {
-    const address = (g: string) => readFileSync(join(findRepoRoot(), "config", "address", `${g}.md`), "utf8");
-    const one = { sentence: "יום נוסף", chosen_he: "יום העיון בזום ביוני" };
-    const two = { sentence: "ימים סגורים", chosen_he: "יום העיון בזום ביוני, ויום העיון הפרונטלי בנובמבר" };
-
-    it("each gender's fixed sentences, word for word, with the days chosen", () => {
-      expect(stageSentence(address("male"), one, "male")).toBe(
-        'אז סיכמנו על יום העיון בזום ביוני, תרצה להירשם ליום עיון נוסף? ורק לידיעה: מי שנרשם לשני ימי עיון ומעלה, בזום או במלון, מקבל הנחה של 500 ש"ח לקורס במישלב.',
-      );
-      expect(stageSentence(address("female"), two, "female")).toBe(
-        "אז סיכמנו על יום העיון בזום ביוני, ויום העיון הפרונטלי בנובמבר. ככה את משלימה את כל ההשתלמות השנתית. ההרשמה תתבצע באופן פרטי או דרך החברה?",
-      );
-      expect(stageSentence(address("unknown"), one, "unknown")).toMatch(/^אז סיכמנו על יום העיון בזום ביוני\. יש עניין גם ביום עיון נוסף\?/);
-      expect(fixedSentence(address("male"), "ממתינה", "")).toBe("אין בעיה, אני ממתינה. תאמר לי כשתסיים.");
-      expect(fixedSentence("", "יום נוסף", "x")).toBeNull();
-    });
-
-    it("already registered: 'איזה יופי…' instead of 'אז סיכמנו על…', then the rest of the sentence", () => {
-      const reg = { ...one, chosen_he: "יום העיון בזום בפברואר", already_registered: true };
-      expect(stageSentence(address("male"), reg, "male")).toBe(
-        'איזה יופי, ראיתי שנרשמת ליום העיון בזום בפברואר. תרצה להירשם ליום עיון נוסף? ורק לידיעה: מי שנרשם לשני ימי עיון ומעלה, בזום או במלון, מקבל הנחה של 500 ש"ח לקורס במישלב.',
-      );
-      expect(stageSentence(address("unknown"), reg, "unknown")).toMatch(/^איזה יופי, ראיתי שכבר יש הרשמה ליום העיון בזום בפברואר\. יש עניין גם/);
-    });
-
-    it("choose_day's answer gets say_he for the gender now in use (after set_customer_gender too); no 'sending' sentence until the days are closed", async () => {
-      const live = new FakeLive();
-      const clip = new Int16Array(8000).fill(2000);
-      const genderRules = Object.fromEntries(["male", "female", "unknown"].map((g) => [g, { reminder: g, rules: address(g) }]));
-      const answers: Record<string, object> = {
-        choose_day: { ok: true, status: "day_chosen", ...one },
-        close_days: { ok: true, status: "days_closed", days_closed: true, say_he: "ההרשמה תתבצע באופן פרטי או דרך החברה?" },
-        send_purchase_link: { ok: false, error: "days_not_closed", message_he: "x" },
-      };
-      const agent = new CallAgent({ live, tools: { callTool: async (n: string) => answers[n] }, openAfterSilenceMs: 60_000, gender: "unknown", genderRules, linkSending: () => clip });
-      agent.benefitSaid = true;
-      agent.start(new FakeRtp());
-      const said: string[] = [];
-      agent.on("line", (l: { who: string; text: string }) => l.who === "agent" && said.push(l.text));
-      const out = () => JSON.parse((live.toolResponses.at(-1) as { response: { output: string } }).response.output);
-      live.emit("toolCall", [{ id: "g", name: GENDER_TOOL.name, args: { gender: "female" } }]);
-      await wait(10);
-      live.emit("toolCall", [{ id: "1", name: "choose_day", args: { day_id: "d" } }]);
-      await wait(10);
-      expect(out().say_he).toMatch(/^אז סיכמנו על יום העיון בזום ביוני, תרצי להירשם/);
-      // a link asked for now (one day, no answer on another day yet): the server refuses it, the line says nothing
-      live.emit("toolCall", [{ id: "2", name: "send_purchase_link", args: { day_id: "d", registration: "private" } }]);
-      await wait(10);
-      expect(said).toEqual([]);
-      live.emit("toolCall", [{ id: "3", name: "close_days", args: {} }]);
-      await wait(10);
-      expect(out().say_he).toBe("ההרשמה תתבצע באופן פרטי או דרך החברה?"); // the server's own, kept
-      answers.send_purchase_link = { ok: true, status: "sent", closing: true, say_he: "הקישור נשלח" };
-      live.emit("toolCall", [{ id: "4", name: "send_purchase_link", args: { day_id: "d", registration: "private" } }]);
-      await wait(10);
-      expect(said).toEqual(["אני שולחת עכשיו את הקישור בוואטסאפ, רק רגע."]); // now it goes
-      agent.end();
-    });
   });
 
   describe("unclear speech: no action on words that came through as another language (30.11, a room with echo)", () => {
@@ -852,7 +788,7 @@ describe("call agent", () => {
       const sending = new Promise<void>((r) => (release = r)); // Texter takes its time
       const tools = { callTool: async () => (await sending, { ok: true, status: "sent", closing: true, say_he: "הקישור נשלח בוואטסאפ. יום נעים, להתראות." }) };
       const agent = new CallAgent({ live, tools, openAfterSilenceMs: 60_000, linkSending: () => clip });
-      agent.benefitSaid = agent.daysClosed = true; // the caller heard the benefit and closed their days earlier
+      agent.benefitSaid = true; // the caller heard the benefit earlier in the call
       agent.start(new FakeRtp());
       const lines: { who: string; text: string }[] = [];
       agent.on("line", (l: { who: string; text: string }) => lines.push(l));
@@ -894,7 +830,7 @@ describe("call agent", () => {
         openAfterSilenceMs: 60_000,
         linkSending: () => clip,
       });
-      agent.benefitSaid = agent.daysClosed = true; // the caller heard the benefit and closed their days earlier
+      agent.benefitSaid = true; // the caller heard the benefit earlier in the call
       agent.start(new FakeRtp());
       const said: string[] = [];
       agent.on("line", (l: { who: string; text: string }) => l.who === "agent" && said.push(l.text));
@@ -938,7 +874,7 @@ describe("call agent", () => {
     it("a link for another study day: the sentence is said for it too", async () => {
       const live = new FakeLive();
       const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true, status: "sent" }) }, openAfterSilenceMs: 60_000, linkSending: () => clip });
-      agent.benefitSaid = agent.daysClosed = true; // the caller heard the benefit and closed their days earlier
+      agent.benefitSaid = true; // the caller heard the benefit earlier in the call
       agent.start(new FakeRtp());
       const said: string[] = [];
       agent.on("line", (l: { who: string; text: string }) => l.who === "agent" && said.push(l.text));
@@ -956,7 +892,7 @@ describe("call agent", () => {
       const live = new FakeLive();
       const answers = [{ ok: false, error: "who_pays_not_answered", message_he: "x" }, { ok: true, status: "sent" }];
       const agent = new CallAgent({ live, tools: { callTool: async () => answers.shift() }, openAfterSilenceMs: 60_000, linkSending: () => clip });
-      agent.benefitSaid = agent.daysClosed = true; // the caller heard the benefit and closed their days earlier
+      agent.benefitSaid = true; // the caller heard the benefit earlier in the call
       agent.start(new FakeRtp());
       const said: string[] = [];
       agent.on("line", (l: { who: string; text: string }) => l.who === "agent" && said.push(l.text));
@@ -975,7 +911,7 @@ describe("call agent", () => {
     it("the company form: the sentence is said while it is sent, and only once", async () => {
       const live = new FakeLive();
       const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true, status: "handed_to_rep", form_sent: true }) }, openAfterSilenceMs: 60_000, linkSending: () => clip });
-      agent.benefitSaid = agent.daysClosed = true; // the caller heard the benefit and closed their days earlier
+      agent.benefitSaid = true; // the caller heard the benefit earlier in the call
       agent.start(new FakeRtp());
       const said: string[] = [];
       agent.on("line", (l: { who: string; text: string }) => l.who === "agent" && said.push(l.text));
@@ -1007,7 +943,7 @@ describe("call agent", () => {
     it("its words before the tool that aren't 'sending' (\"מעולה.\"): the sentence still plays", async () => {
       const live = new FakeLive();
       const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true, status: "sent" }) }, openAfterSilenceMs: 60_000, linkSending: () => clip });
-      agent.benefitSaid = agent.daysClosed = true; // the caller heard the benefit and closed their days earlier
+      agent.benefitSaid = true; // the caller heard the benefit earlier in the call
       agent.start(new FakeRtp());
       live.emit("outputTranscript", "מעולה.");
       live.emit("audio", Buffer.alloc(4800, 1));
@@ -1021,7 +957,7 @@ describe("call agent", () => {
     it("not ready (a new voice, the first call after a restart): the tool still runs, the log says so", async () => {
       const live = new FakeLive();
       const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true, status: "sent" }) }, openAfterSilenceMs: 60_000 });
-      agent.benefitSaid = agent.daysClosed = true; // the caller heard the benefit and closed their days earlier
+      agent.benefitSaid = true; // the caller heard the benefit earlier in the call
       agent.start(new FakeRtp());
       const lines: { who: string; text: string }[] = [];
       agent.on("line", (l: { who: string; text: string }) => lines.push(l));
@@ -1316,7 +1252,7 @@ describe("call agent", () => {
       const live = new FakeLive();
       const clip = new Int16Array(8000 * 2).fill(2000); // 2 s
       const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true, status: "sent" }) }, openAfterSilenceMs: 0, linkSending: () => clip });
-      agent.benefitSaid = agent.daysClosed = true; // the caller heard the benefit and closed their days earlier
+      agent.benefitSaid = true;
       const rtp = new FakeRtp();
       agent.start(rtp);
       const said: string[] = [];
@@ -1336,7 +1272,6 @@ describe("call agent", () => {
       const live = new FakeLive();
       const calls: string[] = [];
       const agent = new CallAgent({ live, tools: { callTool: async (name: string) => (calls.push(name), { ok: true, status: "sent" }) }, openAfterSilenceMs: 0 });
-    agent.daysClosed = true; // the customer closed their days (choose_day / close_days)
       const rtp = new FakeRtp();
       agent.start(rtp);
       live.emit("outputTranscript", "אז סיכמנו על יום העיון בזום בדצמבר, תרצי להירשם ליום עיון נוסף? ורק לידיעה: מי שנרשם לשני ימי עיון ומעלה, בזום או במלון, מקבל הנחה של 500 ש\"ח לקורס במישלב.");
@@ -1609,7 +1544,7 @@ describe("call agent", () => {
           tools: { callTool: () => new Promise((r) => (release = () => r({ ok: true, status: "sent", closing: true, say_he: "הקישור נשלח" }))) },
           openAfterSilenceMs: 0,
         });
-        agent.benefitSaid = agent.daysClosed = true; // the caller heard the benefit and closed their days earlier
+        agent.benefitSaid = true;
         const rtp = new FakeRtp();
         agent.start(rtp);
         live.emit("toolCall", [{ id: "1", name: "send_purchase_link", args: { day_id: "d", registration: "private" } }]);

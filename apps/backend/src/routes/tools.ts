@@ -133,7 +133,7 @@ export function contactEvent(
 ): { tool: ToolName; params: unknown } | null {
   const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
   const botNote = typeof p.note === "string" && p.note.trim() ? p.note.trim() : null;
-  if (tool === "send_catalog" || tool === "choose_day" || tool === "close_days") return null; // nothing for the lead (the link that follows is)
+  if (tool === "send_catalog") return null;
   if (tool === "send_company_form") {
     const form = response.form_sent ? "נשלח טופס רישום לחברות בוואטסאפ" : "לשלוח ללקוח טופס רישום לחברות (לא נשלח בוואטסאפ)";
     return { tool: "request_human", params: { reason: "company_purchase", day_id: p.day_id, note: [form, botNote].filter(Boolean).join(" · ") } };
