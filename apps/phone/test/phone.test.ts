@@ -166,9 +166,13 @@ describe("mishlav prompt", () => {
     expect(buildInstructions(ROOT, VARS)).toContain("`2027-05-17-hotel`");
   });
 
-  it("long calls: the context is trimmed before it grows (every turn is billed on all of it)", () => {
+  it("long calls: the context is trimmed only far past a normal call, never down into the instructions (11.12)", () => {
     const setup = buildSetup({ instructions: "x", tools: [] });
-    expect(setup.contextWindowCompression).toEqual({ triggerTokens: 20000, slidingWindow: { targetTokens: 12000 } });
+    const { triggerTokens, slidingWindow } = setup.contextWindowCompression;
+    // the instructions count toward the target and always stay: what is kept after a trim must hold them (their
+    // characters are more than their tokens) and ~5 minutes of the call (25 audio tokens a second each way)
+    expect(slidingWindow.targetTokens).toBeGreaterThan(buildInstructions(ROOT, VARS).length + 15_000);
+    expect(triggerTokens).toBeGreaterThan(slidingWindow.targetTokens);
   });
 
   it("an unknown variable is an error", () => {
@@ -550,6 +554,43 @@ describe("call agent", () => {
     live.emit("toolCall", [{ id: "2", name: GENDER_TOOL.name, args: { gender: "female" } }]);
     await wait(10);
     expect(JSON.parse((live.toolResponses.at(-1) as { response: { output: string } }).response.output)).toMatchObject({ status: "already_set", customer_gender_he: "זכר" });
+    agent.end();
+  });
+
+  // 11.12 (מיכל, 19:10): 2:40 into the call the context reached the trim and the whole conversation was dropped -
+  // the bot said its opening again. Near the trim the line reminds it what happened, from what it knows itself.
+  it("the context nears the trim: one reminder of what happened, from the line's own facts; again only after a trim", async () => {
+    const live = new FakeLive();
+    const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 60_000, gender: "female", memoryNoteTokens: 1000 });
+    agent.start(new FakeRtp());
+    agent.sentLinks.add("catalog");
+    live.emit("outputTranscript", 'אז סיכמנו על יום העיון בזום בפברואר, ויום העיון הפרונטלי בנובמבר. ככה את משלימה את כל ההשתלמות השנתית. ההרשמה תתבצע באופן פרטי או דרך החברה?');
+    live.emit("turnComplete");
+    await wait(10);
+    live.emit("usage", { promptTokenCount: 500 });
+    await wait(10);
+    expect(live.sent).toEqual([]); // far from the trim
+    live.emit("usage", { promptTokenCount: 1200 });
+    await wait(20);
+    expect(live.sent).toHaveLength(1);
+    const note = live.sent[0]!;
+    expect(note).toContain("לא לפתוח מחדש");
+    expect(note).toContain("הלקוח: אישה");
+    expect(note).toContain("רשימת ימי העיון נשלחה");
+    expect(note).toContain("סוכם על: יום העיון בזום בפברואר, ויום העיון הפרונטלי בנובמבר");
+    expect(note).toContain('"פרטי או דרך החברה?"');
+    live.emit("usage", { promptTokenCount: 1300 });
+    await wait(20);
+    expect(live.sent).toHaveLength(1); // once, not every turn
+    agent.end();
+  });
+
+  it("a very long call: once, the bot is told to offer a rep and end it well (before the line drops at 15 minutes)", async () => {
+    const live = new FakeLive();
+    const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 60_000, wrapUpMs: 100 });
+    agent.start(new FakeRtp());
+    await wait(300);
+    expect(live.sent).toEqual([CUES.wrapUp]);
     agent.end();
   });
 

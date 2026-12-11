@@ -4,6 +4,7 @@
 import { EventEmitter } from 'node:events';
 import { Downsampler, FRAME_SAMPLES, PHONE_RATE, pcmBuffer, pcmView, rms } from './audio.js';
 import { SAY_LINK_SENDING } from './fixed-lines.js';
+import { CONTEXT_TRIGGER_TOKENS } from './gemini-live.js';
 import { UsageMeter } from './usage.js';
 
 const VOICE_RMS = 0.02; // above this level on the line, the caller is talking (for the silence count)
@@ -33,7 +34,19 @@ const ECHO_PRESENT_RMS = 0.01;
 // Silence on a real phone line is very faint noise (samples of ±8, about -72 dB) and Gemini's end-of-speech
 // detection thinks the caller is still talking: on a real call it detected the end only after 14 s and the bot
 // never answered. Such a frame is sent as clean silence, and the end of speech is detected at once.
-const SILENCE_RMS = 0.002;const MAX_CALL_MS = 15 * 60 * 1000;
+const SILENCE_RMS = 0.002;
+const MAX_CALL_MS = 15 * 60 * 1000;
+// A very long call (Guy, 11.12): this long in, the bot offers that a rep calls back to finish, and ends it well -
+// before MAX_CALL_MS drops the line without a word.
+export const WRAP_UP_MS = 12 * 60 * 1000;
+// The context is about to be trimmed (gemini-live.js: the oldest turns go once it passes CONTEXT_TRIGGER_TOKENS):
+// this close to it, the line tells the bot what already happened, so the reminder is among the turns that stay and
+// the bot goes on from there (11.12: the whole call was dropped and it said its opening again).
+export const MEMORY_NOTE_TOKENS = CONTEXT_TRIGGER_TOKENS - 9000;
+// Eden's fixed sentences say what was agreed: "אז סיכמנו על <day>, תרצה…" / "אז סיכמנו על <days>. ככה…"
+const AGREED = /סיכמנו על (.+?)(?:\.|, (?:תרצ|יש עניין))/;
+const ASKED_WHO_PAYS = /פרטי או דרך החברה/;
+const GENDER_HE = { male: 'גבר', female: 'אישה' };
 // Barge-in: while the bot is audible, the caller's audio is held aside (Gemini gets silence). On real calls
 // every short word ("כן", "מעולה") stopped the bot mid-sentence; now only real speech cuts in, and what was
 // held is sent with it so the start of the sentence isn't lost. What the caller said right at the end of the
@@ -149,6 +162,9 @@ export const CUES = {
   notHebrew: '(הודעת מערכת: התחלת לענות באנגלית, והלקוח לא שמע את זה. השיחה כולה בעברית. לומר עכשיו את אותו הדבר בעברית.)',
   // what came through is much longer than the caller spoke (heardTooMuch): not what they said
   lookReply: '(הודעת מערכת: הלקוח אמר משהו ועוד לא ענית לו. לענות עכשיו על מה שאמר.)',
+  wrapUp:
+    '(הודעת מערכת: השיחה ארוכה מאוד. לענות בקצרה על מה שהלקוח אמר עכשיו, ואז להציע שנציג יחזור אליו כדי להשלים את מה שנשאר, ולשאול מתי נוח. ' +
+    'הסכים – `request_human` עם `wants_human` והמועד שאמר. כבר נשלח קישור או טופס – רק להיפרד בנימוס.)',
   unclear: '(הודעת מערכת: מה שהלקוח אמר עכשיו לא נקלט טוב, ומה ששמעת כנראה לא מה שאמר. לא להגיב לזה ולא להחליט כלום: לבקש בנימוס שיחזור על זה.)',
 };
 // at most this many answers cut for their language in one call: then it is let through (no endless loop)
@@ -295,7 +311,7 @@ export class CallAgent extends EventEmitter {
    *           denoiser?: import('./denoise.js').Denoiser | null, linkSending?: () => Int16Array | null }} opts
    * linkSending: the fixed "אני שולחת עכשיו את הקישור…" in the bot's voice (fixed-lines.js), null while not ready
    */
-  constructor({ live, tools, openAfterSilenceMs = 4000, genderReminder = null, gender = 'unknown', genderRules = null, denoiser = null, manualVad = false, linkSending = () => null }) {
+  constructor({ live, tools, openAfterSilenceMs = 4000, genderReminder = null, gender = 'unknown', genderRules = null, denoiser = null, manualVad = false, linkSending = () => null, wrapUpMs = WRAP_UP_MS, memoryNoteTokens = MEMORY_NOTE_TOKENS }) {
     super();
     // the line marks the caller's turns (TURN_END_MS); off: Gemini's own detection
     this.manualVad = manualVad && typeof live.activityStart === 'function';
@@ -346,6 +362,13 @@ export class CallAgent extends EventEmitter {
     // again - the server said "already sent, don't repeat the sentence" and the bot made up its own (10.12 15:54, "לך")
     this.linkCalls = new Map();
     this.benefitAsked = false; // a link was held once for it (benefitFirst): never again in this call
+    // what the line knows happened, for the reminder before the context is trimmed (_memoryNote)
+    this.daysAgreed = ''; // from the bot's own "אז סיכמנו על …"
+    this.askedPrivateOrCompany = false; // the bot said "פרטי או דרך החברה?"
+    this.memoryNoteTokens = memoryNoteTokens;
+    this.memoryArmed = true; // a reminder goes when the context nears the trim; again only after a trim
+    this.wrapUpMs = wrapUpMs;
+    this.wrappedUp = false;
     this.askedWhoPays = false; // the server asked "who pays?" once (send_purchase_link, not_answered): the next one sends
     this.pendingCue = null; // an answer was cut: once Gemini ends that turn, it gets this (_dropAnswer)
     this.geminiTurnOpen = false; // Gemini is sending an answer (its audio or words came, no turnComplete yet)
@@ -648,7 +671,10 @@ export class CallAgent extends EventEmitter {
       this._logAgent(false);
     });
     a.on('toolCall', (calls) => this._onToolCall(calls));
-    a.on('usage', (md) => this.usage.add(md));
+    a.on('usage', (md) => {
+      this.usage.add(md);
+      this._watchContext(md);
+    });
     a.on('toolCancel', (ids) => ids.forEach((id) => this.cancelled.add(id)));
     a.on('goAway', (timeLeft) => this.emit('line', { who: 'note', text: `Gemini goAway (${timeLeft ?? '?'})` }));
     a.on('close', ({ code, reason }) => {
@@ -887,6 +913,31 @@ export class CallAgent extends EventEmitter {
     const note = this.pendingNotes.shift();
     this.emit('line', { who: 'note', text: `server update for the bot: ${note.slice(0, 80)}` });
     this._cue(note);
+  }
+
+  /** Each turn's usage: the context nears the trim -> one reminder of what happened (again only after a trim). */
+  _watchContext(md) {
+    const tokens = Number(md?.promptTokenCount) || 0;
+    if (!tokens) return;
+    if (tokens < this.memoryNoteTokens - 5000) this.memoryArmed = true; // trimmed (or still far): armed again
+    if (!this.memoryArmed || tokens < this.memoryNoteTokens || this.ended) return;
+    this.memoryArmed = false;
+    this.emit('line', { who: 'note', text: `the context is near the trim (${tokens} tokens): the bot is reminded what happened` });
+    this.notify(this._memoryNote());
+  }
+
+  /** What already happened on this call, as the line knows it (never from the bot's memory). */
+  _memoryNote() {
+    const f = ['הפתיחה כבר נאמרה – לא לפתוח מחדש ולא להציג את עצמך שוב'];
+    if (GENDER_HE[this.gender]) f.push(`הלקוח: ${GENDER_HE[this.gender]} – לפנות לפי זה`);
+    if (this.sentLinks.has('catalog')) f.push('רשימת ימי העיון נשלחה בוואטסאפ');
+    if (this.daysAgreed) f.push(`סוכם על: ${this.daysAgreed}`);
+    if (this.benefitSaid) f.push('ההטבה של 500 ש"ח כבר נאמרה');
+    if (this.askedPrivateOrCompany) f.push('כבר נשאלה השאלה "פרטי או דרך החברה?"');
+    const days = [...this.sentLinks].filter((k) => k.startsWith('day:')).map((k) => k.slice(4));
+    if (days.length) f.push(`נשלח קישור רכישה ל: ${days.join(', ')}`);
+    if (this.sentLinks.has('company')) f.push('נשלח טופס רישום לחברות');
+    return `(הודעת מערכת: תזכורת – מה שכבר קרה בשיחה הזו: ${f.join('. ')}. להמשיך מאותה נקודה, בלי לחזור על מה שכבר נאמר ובלי לשאול שוב.)`;
   }
 
   _cue(text) {
@@ -1289,6 +1340,11 @@ export class CallAgent extends EventEmitter {
     if (this.ended) return;
     const now = performance.now();
     if (now - this.startedAt > MAX_CALL_MS) return this._hangup('max-duration');
+    if (!this.wrappedUp && now - this.startedAt > this.wrapUpMs && !this.closing && !this.ending && !this.hangupState) {
+      this.wrappedUp = true;
+      this.emit('line', { who: 'note', text: `the call is ${Math.round(this.wrapUpMs / 60000)} minutes long: the bot offers a rep to finish` });
+      this.notify(CUES.wrapUp);
+    }
     this._flushNotes(now);
 
     const e = this.ending;
@@ -1405,6 +1461,11 @@ export class CallAgent extends EventEmitter {
   _logAgent(interrupted) {
     const text = this.turnText.replace(/\s+/g, ' ').trim();
     this.turnText = '';
+    if (text && !interrupted) {
+      const agreed = AGREED.exec(text);
+      if (agreed) this.daysAgreed = agreed[1].trim();
+      if (ASKED_WHO_PAYS.test(text)) this.askedPrivateOrCompany = true;
+    }
     if (text) this.emit('line', { who: 'agent', text: interrupted ? `${text} — נקטע` : text });
   }
 }

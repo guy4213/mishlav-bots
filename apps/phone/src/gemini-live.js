@@ -13,9 +13,11 @@ export const DEFAULT_SILENCE_MS = 500;
 // The caller's speech is transcribed as Hebrew (not by automatic language detection). The reply language
 // comes from the prompt: the Live audio models take no speech language code.
 export const LANGUAGE = 'he-IL';
-// About 25 audio tokens per second each way: 20,000 tokens is a ~5-6 minute call on top of the instructions.
-export const CONTEXT_TRIGGER_TOKENS = 20000;
-export const CONTEXT_TARGET_TOKENS = 12000;
+// The system instructions count toward these and always stay (google-genai SlidingWindow): ours are ~13,000 tokens,
+// so the old 20,000 -> 12,000 dropped the whole conversation 3 minutes into a call - the bot said its opening again
+// (11.12, 18:51). A 5-minute call is ~30,000 tokens with the instructions: a normal call is never cut now.
+export const CONTEXT_TRIGGER_TOKENS = 64000;
+export const CONTEXT_TARGET_TOKENS = 48000;
 
 const LIVE_URL =
   'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
@@ -78,7 +80,7 @@ export function buildSetup({
     inputAudioTranscription: { languageCodes: [LANGUAGE] },
     outputAudioTranscription: {},
     // Every turn is billed on the whole context: once it passes CONTEXT_TRIGGER_TOKENS, the oldest turns are dropped
-    // down to CONTEXT_TARGET_TOKENS (the system instructions always stay). A 2-3 minute call never gets there.
+    // down to CONTEXT_TARGET_TOKENS (the system instructions always stay, and count). Only a very long call gets there.
     contextWindowCompression: { triggerTokens: CONTEXT_TRIGGER_TOKENS, slidingWindow: { targetTokens: CONTEXT_TARGET_TOKENS } },
   };
 }
