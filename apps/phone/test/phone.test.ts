@@ -619,6 +619,7 @@ describe("call agent", () => {
     expect(seen[0]!.map((l) => l.who)).toEqual(["agent"]);
     expect(live.sent[0]).toContain("- הלקוחה רוצה זום בפברואר");
     expect(live.sent[0]).toContain("לא לומר ללקוח שקיבלת סיכום");
+    expect(live.sent[0]).not.toContain("סוכם על:"); // the summary has the days: not the line's older line
     live.emit("usage", { promptTokenCount: 400 }); // trimmed
     fail = true;
     live.emit("usage", { promptTokenCount: 1050 }); // near it again

@@ -951,14 +951,16 @@ export class CallAgent extends EventEmitter {
     const f = ['הפתיחה כבר נאמרה – לא לפתוח מחדש ולא להציג את עצמך שוב'];
     if (GENDER_HE[this.gender]) f.push(`הלקוח: ${GENDER_HE[this.gender]} – לפנות לפי זה`);
     if (this.sentLinks.has('catalog')) f.push('רשימת ימי העיון נשלחה בוואטסאפ');
-    if (this.daysAgreed) f.push(`סוכם על: ${this.daysAgreed}`);
+    // the days from the bot's own last "אז סיכמנו על…": only without a summary - a cut sentence leaves it behind
+    // (11.12, מיכל: "…בפברואר, ויום…" cut, the summary had both days)
+    const days = this.daysAgreed;
     if (this.benefitSaid) f.push('ההטבה של 500 ש"ח כבר נאמרה');
     if (this.askedPrivateOrCompany) f.push('כבר נשאלה השאלה "פרטי או דרך החברה?"');
-    const days = [...this.sentLinks].filter((k) => k.startsWith('day:')).map((k) => k.slice(4));
-    if (days.length) f.push(`נשלח קישור רכישה ל: ${days.join(', ')}`);
+    const linked = [...this.sentLinks].filter((k) => k.startsWith('day:')).map((k) => k.slice(4));
+    if (linked.length) f.push(`נשלח קישור רכישה ל: ${linked.join(', ')}`);
     if (this.sentLinks.has('company')) f.push('נשלח טופס רישום לחברות');
     return (items) =>
-      `(הודעת מערכת: סיכום – מה שכבר קרה בשיחה הזו: ${f.join('. ')}.` +
+      `(הודעת מערכת: סיכום – מה שכבר קרה בשיחה הזו: ${[...f, ...(days && !items.length ? [`סוכם על: ${days}`] : [])].join('. ')}.` +
       (items.length ? `\nמהשיחה עד עכשיו:\n${items.map((i) => `- ${i}`).join('\n')}\n` : ' ') +
       'להמשיך מאותה נקודה, בלי לחזור על מה שכבר נאמר ובלי לשאול שוב. לא לומר ללקוח שקיבלת סיכום.)';
   }
