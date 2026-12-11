@@ -1514,6 +1514,54 @@ describe("call agent", () => {
         agent.end();
       });
 
+      it("a sentence while the customer looks at the list, no answer: the bot is reminded after 2.5 s - once (11.12)", async () => {
+        const { live, agent, rtp } = await asked();
+        agent.lookingUntil = performance.now() + 90_000; // send_catalog's wait_s
+        await line(rtp, at(0.06), 1400); // "יש לכם בנובמבר?"
+        await line(rtp, at(0), 2000);
+        expect(live.sent).toEqual([]); // Gemini may still answer by itself
+        await line(rtp, at(0), 800);
+        expect(live.sent).toEqual([CUES.lookReply]);
+        await line(rtp, at(0), 3000);
+        expect(live.sent).toEqual([CUES.lookReply]); // not again
+        agent.end();
+      });
+
+      it("while looking, a short word or a quiet line gets no reminder", async () => {
+        const { live, agent, rtp } = await asked();
+        agent.lookingUntil = performance.now() + 90_000;
+        await line(rtp, at(0.06), 300); // "רגע"
+        await line(rtp, at(0), 4000);
+        expect(live.sent).toEqual([]);
+        agent.end();
+      });
+
+      it("the goodbye after an action isn't cut when the caller's words meanwhile came through too long (11.12, 16:30)", async () => {
+        const live = new FakeLive();
+        let release = () => {};
+        const agent = new CallAgent({
+          live,
+          tools: { callTool: () => new Promise((r) => (release = () => r({ ok: true, status: "sent", closing: true, say_he: "הקישור נשלח" }))) },
+          openAfterSilenceMs: 0,
+        });
+        agent.benefitSaid = true;
+        const rtp = new FakeRtp();
+        agent.start(rtp);
+        live.emit("toolCall", [{ id: "1", name: "send_purchase_link", args: { day_id: "d", registration: "private" } }]);
+        await wait(10);
+        await line(rtp, at(0.06), 300); // the caller says something short while it sends
+        live.emit("inputTranscript", "אני מנהל חברה. אני לא יודע מה זה בכלל, תסבירי לי.");
+        live.emit("turnComplete");
+        await line(rtp, at(0), 800);
+        release();
+        await wait(10);
+        live.emit("outputTranscript", "הקישור נשלח בוואטסאפ. יום נעים, להתראות.");
+        live.emit("audio", Buffer.alloc(4800, 1));
+        expect(agent.queued).toBeGreaterThan(0); // played
+        expect(live.sent).not.toContain(CUES.unclear);
+        agent.end();
+      });
+
       it("Gemini answers by itself: no cue", async () => {
         const { live, agent, rtp } = await asked();
         await line(rtp, at(0.06), 160);

@@ -68,6 +68,11 @@ const NO_REPLY_CUE_MANUAL_MS = 4000;
 const REPLY_MIN_MS = 60; // this much of the caller's voice after the bot finished is an answer (a "כן": 100-200 ms)
 // Only a short answer: after a longer one Gemini may take a moment more (a tool call), and a cue then made it twice
 const REPLY_MAX_MS = 1000;
+// While the customer looks at the list (send_catalog's wait_s) the line is quiet on purpose - but a real sentence from
+// them ("יש לכם בנובמבר?", "לא צריכה את הקישור") went ~10 s without an answer (11.12, all three calls; elsewhere
+// 1-3 s): Gemini had been told to wait even in silence. A sentence this long, then this much quiet: it is reminded.
+const LOOK_REPLY_MIN_MS = 1000;
+const LOOK_REPLY_CUE_MS = 2500;
 // manualVad: the line, not Gemini, says when the caller talks. Gemini's own detection let a short "כן" / "לא" through
 // as nothing (no transcript, no reply) or as half a word it made a sentence of (1.12, 07:41-07:54); the line's own
 // check (a voice, louder than the echo) caught every one of them. A turn starts at the first such frame, with the
@@ -143,6 +148,7 @@ export const CUES = {
   // you're ready…" after the customer said "חכי רגע"
   notHebrew: '(הודעת מערכת: התחלת לענות באנגלית, והלקוח לא שמע את זה. השיחה כולה בעברית. לומר עכשיו את אותו הדבר בעברית.)',
   // what came through is much longer than the caller spoke (heardTooMuch): not what they said
+  lookReply: '(הודעת מערכת: הלקוח אמר משהו ועוד לא ענית לו. לענות עכשיו על מה שאמר.)',
   unclear: '(הודעת מערכת: מה שהלקוח אמר עכשיו לא נקלט טוב, ומה ששמעת כנראה לא מה שאמר. לא להגיב לזה ולא להחליט כלום: לבקש בנימוס שיחזור על זה.)',
 };
 // at most this many answers cut for their language in one call: then it is let through (no endless loop)
@@ -214,9 +220,10 @@ const benefitFirst = (fc) => {
     ok: false,
     error: 'benefit_not_said',
     message_he:
-      'עוד לא נשלח כלום: הלקוח עוד לא שמע את ההטבה. לומר אותה עכשיו: "ורק לידיעה: מי שנרשם לשני ימי עיון ומעלה, בזום או במלון, ' +
-      'מקבל הנחה של 500 ש"ח לקורס במישלב." ' +
-      (ids.length > 1 ? '' : 'בחר יום אחד – המשפט "יום נוסף" מלשון הפנייה, במקום רק ההטבה. ') +
+      'עוד לא נשלח כלום: הלקוח עוד לא שמע את ההטבה. ' +
+      (ids.length > 1
+        ? 'לומר אותה עכשיו, עם הסיבה: "ורק לידיעה: שני ימי עיון משלימים את כל ההשתלמות השנתית שלשכת רואי החשבון דורשת, ומי שנרשם לשני ימי עיון ומעלה, בזום או במלון, מקבל הנחה של 500 ש"ח לקורס במישלב." '
+        : 'בחר יום אחד: לומר עכשיו את המשפט "יום נוסף" מלשון הפנייה, ואחריו את הסיבה: יום עיון אחד הוא חצי מההשתלמות השנתית שלשכת רואי החשבון דורשת, ויום נוסף משלים את כולה. ') +
       'אחרי התשובה שלו – לשלוח לפיה (מה שכבר ענה, כמו פרטי או חברה – לא לשאול שוב). ' +
       `השליחה תהיה ל: ${ids.join(', ')} (zoom = בזום, hotel = במלון) – לוודא שזה התאריך והפורמט שהלקוח שמע ממך ובחר; אם לא – לתקן מולו לפני השליחה.`,
   };
@@ -530,7 +537,11 @@ export class CallAgent extends EventEmitter {
       if (this.ending) this.ending.replyAudio = true;
       this.turnHadAudio = true;
       if (!this.agentTurnActive) {
-        const misheard = this.unclearCuts < MAX_UNCLEAR_CUTS && this._misheard();
+        // Not the answer to an action's result (the goodbye after a link, the list's sentence): the action already
+        // checked the caller's words before it ran, and the answer doesn't depend on them. Cut, the caller heard 10-14 s
+        // of silence after "רק רגע" and then half a goodbye (11.12, 16:30 and 16:34).
+        const afterTool = this.toolAnsweredAt > this.callerTalkAt;
+        const misheard = !afterTool && this.unclearCuts < MAX_UNCLEAR_CUTS && this._misheard();
         this._logLead(); // the bot starts answering: what the caller said so far goes to the transcript
         this.bargedIn = false; // a new answer: a short word doesn't cut it again
         if (misheard) {
@@ -1353,6 +1364,12 @@ export class CallAgent extends EventEmitter {
       const heard = this.manualVad ? 'its turn was sent' : this.geminiActivityAt >= r.first - 1000 ? 'Gemini heard speech' : 'Gemini heard no speech';
       this.emit('line', { who: 'note', text: `the caller answered (${Math.round(r.ms)}ms) and the bot stayed silent ${Math.round(now - r.last)}ms (${heard}): reply cue` });
       this._cue(CUES.noReply);
+    }
+
+    if (looking && r && !r.cued && r.ms >= LOOK_REPLY_MIN_MS && now - r.last >= LOOK_REPLY_CUE_MS && !speaking && !this.toolsPending && this.agentSpoke && !this.hangupState && !this.ending) {
+      r.cued = true;
+      this.emit('line', { who: 'note', text: `the customer said something (${Math.round(r.ms)}ms) while looking at the list and the bot stayed silent ${Math.round(now - r.last)}ms: reply cue` });
+      this._cue(CUES.lookReply);
     }
 
     const h = this.hangupState;
