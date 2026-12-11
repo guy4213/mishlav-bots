@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JS module (apps/phone is not type-checked)
 import { decodeG711, Downsampler, encodeG711, FRAME_SAMPLES } from "../src/audio.js";
 // @ts-expect-error plain JS module
-import { asksToSendLink, botNotHebrew, CallAgent, CUES, GENDER_TOOL, heardPart, heardTooMuch, isHebrewOpening, notHebrew, saysLinkSent } from "../src/call-agent.js";
+import { asksToSendLink, botNotHebrew, CallAgent, CUES, GENDER_TOOL, MEMORY_NOTE_TOKENS, heardPart, heardTooMuch, isHebrewOpening, notHebrew, saysLinkSent } from "../src/call-agent.js";
 // @ts-expect-error plain JS module
 import { createDenoiser } from "../src/denoise.js";
 // @ts-expect-error plain JS module
@@ -20,6 +20,7 @@ import { dialable, maskNumber } from "../src/numbers.js";
 // @ts-expect-error plain JS module
 import { buildSdp, digestResponse, parseSdp, parseSip, pickCodec, SipUA } from "../src/sip.js";
 import { missingPhoneEnv, phoneEnv } from "../src/line.js";
+import { geminiTalkSummarizer } from "../src/talk-summary.js";
 
 const ROOT = findRepoRoot();
 const VARS = {
@@ -173,6 +174,21 @@ describe("mishlav prompt", () => {
     // characters are more than their tokens) and ~5 minutes of the call (25 audio tokens a second each way)
     expect(slidingWindow.targetTokens).toBeGreaterThan(buildInstructions(ROOT, VARS).length + 15_000);
     expect(triggerTokens).toBeGreaterThan(slidingWindow.targetTokens);
+    // the summary goes in before the trim, and after a trim the next one can go again (call-agent.js)
+    expect(MEMORY_NOTE_TOKENS).toBeLessThan(triggerTokens);
+    expect(slidingWindow.targetTokens).toBeLessThan(MEMORY_NOTE_TOKENS * 0.9);
+  });
+
+  it("the call summary: the talk as לקוח / נציגה lines to a small Gemini text model, its items back", async () => {
+    const asked: { url: string; body: { contents: { parts: { text: string }[] }[] } }[] = [];
+    const fetchImpl = (async (url: string, init: RequestInit) => {
+      asked.push({ url, body: JSON.parse(init.body as string) });
+      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ items: ["א", "ב"] }) }] } }] }));
+    }) as unknown as typeof fetch;
+    const summarize = geminiTalkSummarizer({ apiKey: "k", models: ["m"], fetchImpl });
+    expect(await summarize([{ who: "agent", text: "זה מתאים?" }, { who: "lead", text: "כן" }])).toEqual(["א", "ב"]);
+    expect(asked[0]!.url).toContain("/models/m:generateContent");
+    expect(asked[0]!.body.contents[0]!.parts[0]!.text).toContain("נציגה: זה מתאים?\nלקוח: כן");
   });
 
   it("an unknown variable is an error", () => {
@@ -585,12 +601,44 @@ describe("call agent", () => {
     agent.end();
   });
 
-  it("a very long call: once, the bot is told to offer a rep and end it well (before the line drops at 15 minutes)", async () => {
+  it("near the trim: a summary of the whole talk goes in too; after a trim, the next time again; a failed summary -> the facts alone", async () => {
     const live = new FakeLive();
-    const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 60_000, wrapUpMs: 100 });
+    const seen: { who: string; text: string }[][] = [];
+    let fail = false;
+    const summarize = async (lines: { who: string; text: string }[]) => {
+      seen.push(lines);
+      if (fail) throw new Error("down");
+      return ["הלקוחה רוצה זום בפברואר", "מחכים לתשובה על יום נוסף"];
+    };
+    const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 60_000, memoryNoteTokens: 1000, summarize });
     agent.start(new FakeRtp());
-    await wait(300);
+    live.emit("outputTranscript", "יש בפברואר יום עיון בזום. זה מתאים?");
+    live.emit("turnComplete");
+    live.emit("usage", { promptTokenCount: 1100 });
+    await wait(30);
+    expect(seen[0]!.map((l) => l.who)).toEqual(["agent"]);
+    expect(live.sent[0]).toContain("- הלקוחה רוצה זום בפברואר");
+    expect(live.sent[0]).toContain("לא לומר ללקוח שקיבלת סיכום");
+    live.emit("usage", { promptTokenCount: 400 }); // trimmed
+    fail = true;
+    live.emit("usage", { promptTokenCount: 1050 }); // near it again
+    await wait(30);
+    expect(seen).toHaveLength(2);
+    expect(live.sent).toHaveLength(2);
+    expect(live.sent[1]).toContain("הפתיחה כבר נאמרה");
+    expect(live.sent[1]).not.toContain("מהשיחה עד עכשיו");
+    agent.end();
+  });
+
+  it("a very long call: the bot offers a rep (one who wants to go on goes on); later it ends it with a rep, before the line drops", async () => {
+    const live = new FakeLive();
+    const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 60_000, wrapUpMs: 100, finalMs: 400 });
+    agent.start(new FakeRtp());
+    await wait(250);
     expect(live.sent).toEqual([CUES.wrapUp]);
+    expect(CUES.wrapUp).toContain("רוצה להמשיך – להמשיך איתו כרגיל");
+    await wait(300);
+    expect(live.sent).toEqual([CUES.wrapUp, CUES.finalWrap]);
     agent.end();
   });
 

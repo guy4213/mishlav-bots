@@ -8,6 +8,7 @@ import { join, resolve } from 'node:path';
 import { mp3, wav } from './audio.js';
 import { createDenoiser } from './denoise.js';
 import { CallAgent, GENDER_TOOL } from './call-agent.js';
+import { geminiTalkSummarizer } from './talk-summary.js';
 import { FixedLines } from './fixed-lines.js';
 import { buildSetup, DEFAULT_PHONE_MODEL, DEFAULT_VOICE, GeminiLive, PHONE_MODELS, PHONE_VOICES } from './gemini-live.js';
 import { buildInstructions, loadToolDefinitions, ToolsClient } from './mishlav.js';
@@ -376,6 +377,8 @@ export class PhoneLine extends EventEmitter {
       openAfterSilenceMs: e.openAfterSilenceMs,
       genderReminder: GENDER_REMINDER[customerGender],
       gender: customerGender,
+      // near the context's trim: a summary of the call so far, so the bot goes on without a break (talk-summary.js)
+      summarize: geminiTalkSummarizer({ apiKey: e.apiKey }),
       // the whole rules of the other gender, for a caller who speaks of themselves that way (set_customer_gender)
       genderRules: Object.fromEntries(['male', 'female'].map((g) => [g, { reminder: GENDER_REMINDER[g], rules: addressRules(this.root, g) }])),
       denoiser,
