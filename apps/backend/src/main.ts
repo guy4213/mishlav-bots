@@ -135,6 +135,11 @@ async function main() {
     tapConsole: true,
   });
   await app.listen({ port: config.port, host: config.host });
+  // the A/B listening test (ab-test.js): only on Render, where the phone line and the Live model are
+  if (process.env.RENDER) {
+    const { startAbWatcher } = await import("../../phone/src/ab-test.js");
+    startAbWatcher({ apiKey: googleKey, supabaseUrl: process.env.SUPABASE_URL, serviceKey: process.env.SUPABASE_SERVICE_ROLE_KEY });
+  }
   // in the background: registration takes a few seconds and must not hold the server (or Render's port check)
   startPhoneLine(config, phone).catch((err) => {
     phone.reason = (err as Error).message;
