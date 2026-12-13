@@ -174,11 +174,6 @@ export class GeminiLive extends EventEmitter {
     this.#send({ realtimeInput: { text } });
   }
 
-  /** Any other client message (the interruption test sends the call so far this way). */
-  sendRaw(obj) {
-    this.#send(obj);
-  }
-
   /** [{ id, name, response }] */
   sendToolResponse(functionResponses) {
     if (functionResponses.length) this.#send({ toolResponse: { functionResponses } });
