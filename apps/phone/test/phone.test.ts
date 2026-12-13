@@ -2011,6 +2011,29 @@ describe("call agent", () => {
       agent.end();
     });
 
+    it("a late final transcript isn't waited for: the words so far are judged 250 ms after their pause", async () => {
+      let calls = 0;
+      const stream = {
+        ready: true, open() {}, close() {}, begin() {}, audio() {}, onPartial: (_t: string) => {},
+        finish: (ms?: number) => new Promise<string | null>((r) => setTimeout(() => r(null), ms ?? 2000)),
+      };
+      const judge = async () => {
+        if (++calls === 1) throw new Error("Gemini answered HTTP 429");
+        return "stop";
+      };
+      const { agent, rtp, lines } = await setup({ stream, judge });
+      await frames(rtp, voice, 300);
+      stream.onPartial("איזה מלון");
+      await frames(rtp, voice, 100);
+      const paused = performance.now();
+      while (agent.queued > 0 && performance.now() - paused < 1500) await frames(rtp, quiet, 20);
+      expect(agent.queued).toBe(0);
+      expect(performance.now() - paused).toBeLessThan(800); // 200 ms of pause + 250 ms + the judge, not 2 s
+      const note = lines.find((t) => /bot stopped/.test(t))!;
+      expect(note).toMatch(/«איזה מלון».*\(so far\).*while they spoke: «איזה מלון» failed: Gemini answered HTTP 429/);
+      agent.end();
+    });
+
     it("'כן' judged while they spoke isn't asked again at their pause", async () => {
       const { judged, overlap } = overlapOf("כן, כן.", "continue");
       const { agent, rtp, lines } = await setup(overlap);
@@ -2020,7 +2043,7 @@ describe("call agent", () => {
       await frames(rtp, quiet, 700);
       expect(judged.map((j) => j.callerSaid)).toEqual(["כן כן"]);
       expect(agent.queued).toBeGreaterThan(0);
-      expect(lines.some((t) => /«כן, כן\.».*judged while they spoke\): listening, bot went on/.test(t))).toBe(true);
+      expect(lines.some((t) => /«כן, כן\.».*while they spoke: «כן כן» continue \d+ms\): listening, bot went on/.test(t))).toBe(true);
       agent.end();
     });
 

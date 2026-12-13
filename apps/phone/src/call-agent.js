@@ -68,6 +68,8 @@ const HELD_MAX_MS = 8000;
 // ...but someone talking on this long over the bot is taking the turn: it stops without waiting for the meaning
 const LONG_OVERLAP_MS = 2500;
 const RAW_PREROLL_FRAMES = 10; // 200 ms before the voice, for the transcription
+const OVERLAP_GAP_MS = 200; // the caller's pause that ends their words over the bot (13.12: 400 ms was felt as delay)
+const FINAL_WAIT_MS = 250; // at that pause, how long the final transcript may take before the words-so-far are used
 const EARLY_JUDGE = 2; // questions to the judge while the caller still talks over the bot (_overlapEarly)
 /** The same words, as far as the judge goes (the final transcript adds punctuation the partial one lacks). */
 const same = (a, b) => !!a && !!b && a.replace(/[^\p{L}\p{N}]+/gu, '') === b.replace(/[^\p{L}\p{N}]+/gu, '');
@@ -1270,7 +1272,7 @@ export class CallAgent extends EventEmitter {
       stream.audio(samples);
       if (voiced && level >= o.bar) o.last = now;
       if (o.last - o.start + 20 >= LONG_OVERLAP_MS) return true;
-      if (now - o.last >= WORD_GAP_MS) {
+      if (now - o.last >= OVERLAP_GAP_MS) {
         o.state = 'judging';
         o.endAt = now;
         this._overlapJudge(o);
@@ -1288,23 +1290,28 @@ export class CallAgent extends EventEmitter {
   _overlapEarly(o, text) {
     if (this.ended || this.ov !== o) return;
     o.partial = text;
+    o.firstWords ??= Math.round(performance.now() - o.start);
     if (o.asking || o.early >= EARLY_JUDGE || same(text, o.going)) return;
     o.asking = true;
     o.early++;
+    const asked = performance.now();
+    (o.trail ??= []);
     this.overlap
       .judge({ botSaid: this.playText, callerSaid: text })
       .then((decision) => {
         o.asking = false;
+        o.trail.push(`«${text}» ${decision} ${Math.round(performance.now() - asked)}ms`);
         if (this.ended || this.ov !== o) return;
         if (decision === 'stop') {
-          this._overlapStop(`caller said «${text}» over the bot (judged while they spoke, ${Math.round(performance.now() - o.start)}ms after they began): bot stopped`);
+          this._overlapStop(`caller said «${text}» over the bot (judged while they spoke, ${Math.round(performance.now() - o.start)}ms after they began; first words ${o.firstWords}ms after): bot stopped`);
           return;
         }
         o.going = text;
         if (!same(o.partial, text)) this._overlapEarly(o, o.partial); // more came meanwhile
       })
-      .catch(() => {
+      .catch((err) => {
         o.asking = false; // the judge at their pause decides (or length)
+        o.trail.push(`«${text}» failed: ${err.message.slice(0, 60)}`);
       });
   }
 
@@ -1318,11 +1325,17 @@ export class CallAgent extends EventEmitter {
       if (ms >= BARGE_MS) this._overlapStop(`caller talked ${ms}ms over the bot, ${why}: bot stopped (by length)`);
       else this._overlapGo(`caller said something short (${ms}ms) over the bot, ${why}; bot went on (by length)`);
     };
-    const text = await this.overlap.stream.finish();
+    const final = await this.overlap.stream.finish(o.partial ? FINAL_WAIT_MS : undefined);
     if (!current()) return;
+    const text = final ?? o.partial ?? null; // the final transcript, or the words so far if it's late
+    const wordsMs = Math.round(performance.now() - o.endAt);
+    const how = () =>
+      `${ms}ms; words ${wordsMs}ms after their pause${final == null && o.partial ? ' (so far)' : ''}` +
+      `${o.firstWords != null ? `, first words ${o.firstWords}ms after they began` : ', no words while they spoke'}` +
+      `${o.trail?.length ? `; while they spoke: ${o.trail.join(', ')}` : ''}`;
     if (text === null) return byLength('no transcription in time');
     if (!text) return this._overlapGo(`voice over the bot without words (${ms}ms: a cough / noise); bot went on`);
-    if (same(text, o.going)) return this._overlapGo(`caller said «${text}» over the bot (${ms}ms, judged while they spoke): listening, bot went on`);
+    if (same(text, o.going)) return this._overlapGo(`caller said «${text}» over the bot (${how()}): listening, bot went on`);
     let decision;
     try {
       decision = await this.overlap.judge({ botSaid: this.playText, callerSaid: text });
@@ -1331,8 +1344,9 @@ export class CallAgent extends EventEmitter {
     }
     if (!current()) return;
     const took = Math.round(performance.now() - o.endAt);
-    if (decision === 'stop') this._overlapStop(`caller said «${text}» over the bot (${ms}ms, judged ${took}ms after): bot stopped`);
-    else this._overlapGo(`caller said «${text}» over the bot (${ms}ms, judged ${took}ms after): listening, bot went on`);
+    const judged = `judged ${took}ms after their pause (+${OVERLAP_GAP_MS}ms of it)`;
+    if (decision === 'stop') this._overlapStop(`caller said «${text}» over the bot (${how()}; ${judged}): bot stopped`);
+    else this._overlapGo(`caller said «${text}» over the bot (${how()}; ${judged}): listening, bot went on`);
   }
 
   /** The caller's words over the bot are a turn of theirs: the bot stops, and all they said reaches Gemini. */
