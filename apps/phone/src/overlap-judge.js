@@ -87,6 +87,7 @@ export class ScribeStream {
     this.WebSocketImpl = WebSocketImpl;
     this.ready = false;
     this.broken = false; // an error said it won't work in this call (a bad key, no quota): the line judges by length
+    this.onPartial = null; // (text) => ..., set by the line for the current stretch of speech
   }
 
   open() {
@@ -110,6 +111,11 @@ export class ScribeStream {
       const type = msg.message_type;
       if (type === 'session_started') {
         this.ready = true;
+        return;
+      }
+      if (type === 'partial_transcript') {
+        const text = String(msg.text ?? '').trim();
+        if (text) this.onPartial?.(text); // the words so far, while the caller still talks
         return;
       }
       if (type === 'committed_transcript') {

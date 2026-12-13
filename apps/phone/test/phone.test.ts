@@ -1997,6 +1997,33 @@ describe("call agent", () => {
       agent.end();
     });
 
+    it("the words are judged while the caller still talks: a question stops the bot before they finish", async () => {
+      const { judged, overlap } = overlapOf("איזה מלון בדיוק?", "stop");
+      const { live, agent, rtp, lines } = await setup(overlap);
+      await frames(rtp, voice, 300);
+      (overlap.stream as unknown as { onPartial: (t: string) => void }).onPartial("איזה מלון");
+      await wait(5);
+      expect(agent.queued).toBe(0); // stopped mid-question, not after their pause
+      expect(judged[0]!.callerSaid).toBe("איזה מלון");
+      expect(lines.some((t) => /«איזה מלון».*judged while they spoke.*bot stopped/.test(t))).toBe(true);
+      await frames(rtp, voice, 300); // the rest of the question goes straight to Gemini
+      expect(live.voiced / 8).toBeGreaterThan(500);
+      agent.end();
+    });
+
+    it("'כן' judged while they spoke isn't asked again at their pause", async () => {
+      const { judged, overlap } = overlapOf("כן, כן.", "continue");
+      const { agent, rtp, lines } = await setup(overlap);
+      await frames(rtp, voice, 200);
+      (overlap.stream as unknown as { onPartial: (t: string) => void }).onPartial("כן כן");
+      await frames(rtp, voice, 200);
+      await frames(rtp, quiet, 700);
+      expect(judged.map((j) => j.callerSaid)).toEqual(["כן כן"]);
+      expect(agent.queued).toBeGreaterThan(0);
+      expect(lines.some((t) => /«כן, כן\.».*judged while they spoke\): listening, bot went on/.test(t))).toBe(true);
+      agent.end();
+    });
+
     it("'כן כן, הבנתי' over the bot - longer than the old 600 ms - lets it go on", async () => {
       const { overlap } = overlapOf("כן כן, הבנתי", "continue");
       const { live, agent, rtp, lines } = await setup(overlap);

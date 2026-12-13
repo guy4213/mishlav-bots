@@ -66,6 +66,17 @@ describe("the caller's transcription over the bot (ElevenLabs Scribe v2 Realtime
     s.close();
   });
 
+  it("passes on the words so far while the caller talks", () => {
+    const { s, ws } = opened();
+    const seen: string[] = [];
+    s.onPartial = (t: string) => seen.push(t);
+    ws.reply({ message_type: "partial_transcript", text: " איזה " });
+    ws.reply({ message_type: "partial_transcript", text: "" });
+    ws.reply({ message_type: "partial_transcript", text: "איזה מלון" });
+    expect(seen).toEqual(["איזה", "איזה מלון"]);
+    s.close();
+  });
+
   it("no answer in time: null, and a late answer isn't taken for the next one", async () => {
     const { s, ws } = opened();
     s.begin();

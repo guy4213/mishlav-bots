@@ -68,6 +68,9 @@ const HELD_MAX_MS = 8000;
 // ...but someone talking on this long over the bot is taking the turn: it stops without waiting for the meaning
 const LONG_OVERLAP_MS = 2500;
 const RAW_PREROLL_FRAMES = 10; // 200 ms before the voice, for the transcription
+const EARLY_JUDGE = 2; // questions to the judge while the caller still talks over the bot (_overlapEarly)
+/** The same words, as far as the judge goes (the final transcript adds punctuation the partial one lacks). */
+const same = (a, b) => !!a && !!b && a.replace(/[^\p{L}\p{N}]+/gu, '') === b.replace(/[^\p{L}\p{N}]+/gu, '');
 // ...but only speech that STARTED near the bot's end. In a room with echo (speakerphone, 30.11) the bot's own voice
 // comes back on the line through its whole sentence: sent to Gemini when the bot finished, it was taken for the
 // caller's words and transcribed as another language ("No, para mí no", "C'est dégueulasse"). An answer starts
@@ -1257,8 +1260,9 @@ export class CallAgent extends EventEmitter {
     if (!o && callerVoice) {
       // the bar it started at holds while they talk: their own voice over the bot is counted as the line's echo level
       // (lineLevels), which would otherwise climb to it after 2 s and end their speech mid-sentence
-      o = this.ov = { id: ++this.ovId, start: now, last: now, state: 'listening', bar: this._bargeLevel() };
+      o = this.ov = { id: ++this.ovId, start: now, last: now, state: 'listening', bar: this._bargeLevel(), early: 0 };
       stream.begin();
+      stream.onPartial = (text) => this._overlapEarly(o, text);
       for (const f of this.rawRecent.slice(0, -1)) stream.audio(f); // the moment before the voice
     }
     if (!o) return false;
@@ -1275,6 +1279,35 @@ export class CallAgent extends EventEmitter {
     return false;
   }
 
+  /**
+   * The words so far, while the caller still talks over the bot (13.12: waiting for their pause, the last word, the
+   * final transcript and only then the judge stopped the bot ~2 s after "איזה מלון?" began - sometimes after its
+   * sentence was over). Judged at once: "stop" stops the bot mid-question; "continue" waits for the rest. One question
+   * at a time, at most EARLY_JUDGE per stretch of speech (the Gemini key's free tier allows ~15 a minute).
+   */
+  _overlapEarly(o, text) {
+    if (this.ended || this.ov !== o) return;
+    o.partial = text;
+    if (o.asking || o.early >= EARLY_JUDGE || same(text, o.going)) return;
+    o.asking = true;
+    o.early++;
+    this.overlap
+      .judge({ botSaid: this.playText, callerSaid: text })
+      .then((decision) => {
+        o.asking = false;
+        if (this.ended || this.ov !== o) return;
+        if (decision === 'stop') {
+          this._overlapStop(`caller said «${text}» over the bot (judged while they spoke, ${Math.round(performance.now() - o.start)}ms after they began): bot stopped`);
+          return;
+        }
+        o.going = text;
+        if (!same(o.partial, text)) this._overlapEarly(o, o.partial); // more came meanwhile
+      })
+      .catch(() => {
+        o.asking = false; // the judge at their pause decides (or length)
+      });
+  }
+
   /** What the caller said over the bot, and whether the bot stops for it. Ignored if things moved on meanwhile. */
   async _overlapJudge(o) {
     const ms = Math.round(o.last - o.start + 20);
@@ -1289,6 +1322,7 @@ export class CallAgent extends EventEmitter {
     if (!current()) return;
     if (text === null) return byLength('no transcription in time');
     if (!text) return this._overlapGo(`voice over the bot without words (${ms}ms: a cough / noise); bot went on`);
+    if (same(text, o.going)) return this._overlapGo(`caller said «${text}» over the bot (${ms}ms, judged while they spoke): listening, bot went on`);
     let decision;
     try {
       decision = await this.overlap.judge({ botSaid: this.playText, callerSaid: text });
