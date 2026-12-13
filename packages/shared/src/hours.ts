@@ -91,3 +91,51 @@ export function resolveCallback(requested: Date, now: Date, bh: BusinessHours, p
   // whole minutes: "in 10 minutes" at 12:13:40 is 12:23, as the customer counts it
   return { status: "accepted", scheduled: new Date(Math.floor(requested.getTime() / 60000) * 60000) };
 }
+
+/**
+ * Rep callbacks (Guy, 13.12). Mishlav's CRM is updated only at the end of each business day (while it is being built),
+ * so a rep may be asked to call back from the next business day on (`nextDayOnly`, an admin switch in the dashboard).
+ * And no two customers share the same minutes: each callback takes `slotMinutes`, at most `parallel` reps at once,
+ * against the open rep tasks' times (`taken`).
+ */
+export interface RepRules {
+  nextDayOnly: boolean;
+  slotMinutes: number;
+  parallel: number;
+  /** callback times of the open rep tasks */
+  taken: Date[];
+}
+
+/** The opening of the first business day after `now`'s date. */
+export function nextBusinessDayStart(now: Date, bh: BusinessHours): Date {
+  const d = addDays(toLocalParts(now, bh.timezone), 1);
+  return nextOpenSlot(fromLocal(d.year, d.month, d.day, 0, 0, bh.timezone), bh);
+}
+
+/**
+ * When a rep calls back, given the time asked for (`t`, already a valid business time or "as soon as possible"):
+ * before the next business day (when the rule is on) -> the same hour on that day (its opening if earlier); then the
+ * first free slot from there. `t` itself when nothing stands in the way.
+ */
+export function repCallbackTime(t: Date, now: Date, bh: BusinessHours, rules: RepRules): Date {
+  let at = t;
+  if (rules.nextDayOnly) {
+    const first = nextBusinessDayStart(now, bh);
+    if (at.getTime() < first.getTime()) {
+      const day = toLocalParts(first, bh.timezone);
+      const hm = toLocalParts(at, bh.timezone);
+      const same = fromLocal(day.year, day.month, day.day, hm.hour, hm.minute, bh.timezone);
+      at = same.getTime() < first.getTime() ? first : same;
+    }
+  }
+  const slot = Math.max(1, rules.slotMinutes) * 60000;
+  const parallel = Math.max(1, rules.parallel);
+  at = nextOpenSlot(at, bh);
+  for (let i = 0; i < 1000; i++) {
+    const busy = rules.taken.filter((x) => Math.abs(x.getTime() - at.getTime()) < slot);
+    if (busy.length < parallel) return at;
+    // the earliest of them ends first: try right after it
+    at = nextOpenSlot(new Date(Math.min(...busy.map((x) => x.getTime() + slot))), bh);
+  }
+  return at;
+}

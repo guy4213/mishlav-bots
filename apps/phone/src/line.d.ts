@@ -53,6 +53,9 @@ export interface CallOptions {
   voice?: string;
   /** a Gemini Live model for this call (one of PHONE_MODELS), else the line's PHONE_GEMINI_MODEL */
   model?: string;
+  /** the caller's words over the bot (the admins' settings): judged by meaning or by length only, and after how long
+   * talking stops the bot anyway */
+  overlap?: { judge: boolean; long_ms: number };
   /** no answer by then: cancel (ends like any unanswered call). Outgoing calls only. */
   ringTimeoutMs?: number;
   /** a follow-up call: the contact's recent notes (Gold), so the bot knows what was said before */

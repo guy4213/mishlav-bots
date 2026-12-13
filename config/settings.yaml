@@ -78,6 +78,11 @@ whatsapp:
     template: mishlav_company     # approved in Texter 2.12 (title "טופס הרשמה לחברות"); button "לטופס ההרשמה"
     url: "https://otimdvfajyywwkkwccyz.supabase.co/storage/v1/object/public/public-files/company-registration-form-2027.pdf"
     button_prefix: "https://otimdvfajyywwkkwccyz.supabase.co/storage/v1/object/public/public-files/"
+  # The system's alerts to the phone in the admins' settings screen (credits running out, a service down; Guy 13.12).
+  # Template "mishlav_alert" (utility, no button - the server's address will still change): "שלום, יש התראה ממערכת
+  # הבוט של משלב: {{1}} כדאי להיכנס לדשבורד ולבדוק."
+  # Empty: the alerts are on the dashboard only (a red bar for admins). Not approved yet: the send fails, logged; the bar stays.
+  alert_template: mishlav_alert   # sent to Texter for approval 13.12
 
 # Field/outcome mapping: how tool calls translate into outcomes (model proposes, backend decides).
 outcome_mapping:

@@ -1254,7 +1254,8 @@ export class CallAgent extends EventEmitter {
 
   /** The caller's words over the bot are judged by meaning (not length): a transcription works, the opening is over. */
   _judging() {
-    return !!(this.overlap?.stream.ready && this.botEndedAt);
+    // not after the judge failed twice in this call (overlap.off): by length, as in 2.6
+    return !!(this.overlap?.stream.ready && !this.overlap.off && this.botEndedAt);
   }
 
   /**
@@ -1276,7 +1277,7 @@ export class CallAgent extends EventEmitter {
     if (o.state === 'listening') {
       stream.audio(samples);
       if (voiced && level >= o.bar) o.last = now;
-      if (o.last - o.start + 20 >= LONG_OVERLAP_MS) return true;
+      if (o.last - o.start + 20 >= (this.overlap.longMs ?? LONG_OVERLAP_MS)) return true; // the admins' setting
       if (now - o.last >= OVERLAP_GAP_MS) {
         o.state = 'judging';
         o.endAt = now;

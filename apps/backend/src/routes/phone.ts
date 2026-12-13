@@ -9,6 +9,7 @@
  *   POST /api/me/test-call   {day_id?} -> { call_id }
  *   POST /api/me/hangup      -> only a call they placed
  */
+import type { Alerts } from "../alerts";
 import type { Settings } from "@mishlav/shared";
 import { PHONE_VOICES, VOICE_HE } from "../../../phone/src/voices.js";
 import { MODEL_HE, PHONE_MODELS } from "../../../phone/src/models.js";
@@ -53,6 +54,8 @@ export interface PhoneRouteDeps {
   /** the study days a test call can be about (Mishlav's own test call) */
   knowledge?: () => KnowledgeBase;
   now?: () => Date;
+  /** the line's alerts (a service fell back to length): the dashboard's red bar and the admins' WhatsApp */
+  alerts?: Alerts;
 }
 
 // "שיחה אליי": the day the caller is interested in, and a voice to try on this call (any of the bot's voices)
@@ -67,6 +70,7 @@ export async function registerPhoneRoutes(app: FastifyInstance, holder: PhoneHol
   const testDeps = (line: PhoneLine) => ({ line, contacts: deps.contacts, settings: deps.settings, transcriptsDir: deps.transcriptsDir });
   // someone called the line (it answers with the active test session): kept in calls the same way
   const followIncoming = (line: PhoneLine) => {
+    if (deps.alerts) line.on?.("alert", (a: { key: string; text: string }) => deps.alerts!.raise(a.key, a.text));
     if (!deps.contacts) return;
     const contacts = deps.contacts;
     line.on("call", (s: ReturnType<PhoneLine["status"]>) => {

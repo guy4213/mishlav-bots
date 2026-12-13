@@ -75,6 +75,9 @@ export const Settings = z.object({
     /** The list of all study days (send_catalog) and the company registration form (send_company_form). */
     catalog: whatsappDoc,
     company_form: whatsappDoc,
+    /** The system's alerts to the admins' phone (apps/backend/src/alerts.ts): body {{1}} = the alert. Empty: until
+     * Texter approves it, alerts are on the dashboard only. */
+    alert_template: z.union([z.literal(""), z.string().regex(/^[a-zA-Z0-9_-]+$/)]).default(""),
   }),
   outcome_mapping: z.object({
     request_human: z.record(z.enum(REQUEST_HUMAN_REASONS), Outcome),

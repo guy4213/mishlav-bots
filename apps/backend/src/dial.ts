@@ -9,7 +9,7 @@ import { notesForBot, summarizeIfLong } from "./notes";
 import { noAnswerRetryTimes, type Settings } from "@mishlav/shared";
 import type { CallEnded, CallOptions, PhoneLine } from "../../phone/src/line.js";
 import { aiCostUsd } from "./ai-cost";
-import { type CallInfo, type CallOrigin, type ContactEvents, type ContactRecord, dialNumber, firstName, toE164 } from "./contacts";
+import { type CallInfo, type CallOrigin, type ContactEvents, type ContactRecord, type ContactStore, dialNumber, firstName, toE164 } from "./contacts";
 import { readTranscript, transcriptForDb } from "./transcripts";
 
 /** when the line said the call ended, and its Gemini tokens */
@@ -99,12 +99,14 @@ export async function dialContact(deps: DialDeps, goldRecordId: string, opts: Di
   const voice = callOpts.voice || ((await deps.contacts.store.botVoice?.().catch(() => null)) ?? undefined);
   // and the model picked for every call (סקירה → מודל הבוט), unless a test call tries another
   const model = callOpts.model || ((await deps.contacts.store.botModel?.().catch(() => null)) ?? undefined);
+  const overlap = await overlapSettings(deps.contacts.store);
   let callId: string;
   try {
     ({ call_id: callId } = await line.dial(toDial, {
       ...callOpts,
       voice,
       model,
+      ...(overlap && { overlap }),
       name: callOpts.name ?? firstName(contact.full_name) ?? undefined,
       day: callOpts.day ?? contact.bot_state?.interested_day_id ?? undefined,
       gender: contact.bot_state?.customer_gender ?? undefined,
@@ -142,9 +144,10 @@ export async function dialTestCall(
   // it and every self-call had the server's voice, so the voices "sounded the same" (Guy, 25.11)
   const voice = opts.voice || ((await contacts?.store.botVoice?.().catch(() => null)) ?? undefined);
   const model = opts.model || ((await contacts?.store.botModel?.().catch(() => null)) ?? undefined);
+  const overlap = contacts ? await overlapSettings(contacts.store) : null;
   let callId: string;
   try {
-    ({ call_id: callId } = await line.dial(number, { ...opts, voice, model }));
+    ({ call_id: callId } = await line.dial(number, { ...opts, voice, model, ...(overlap && { overlap }) }));
   } catch (err) {
     if (watch) line.off("ended", watch.onEnded);
     throw err;
@@ -259,4 +262,10 @@ function readAudio(file: string): Buffer | null {
   } catch {
     return null;
   }
+}
+
+/** The caller's words over the bot, from the admins' settings (13.12). Supabase down: the line's defaults. */
+async function overlapSettings(store: ContactStore): Promise<{ judge: boolean; long_ms: number } | null> {
+  const s = await store.adminSettings?.().catch(() => null);
+  return s ? { judge: s.overlap_judge, long_ms: s.overlap_long_ms } : null;
 }

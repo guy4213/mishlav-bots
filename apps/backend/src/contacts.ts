@@ -15,7 +15,7 @@
  */
 import type { CallSummarizer } from "./call-summary";
 import type { NotesSummarizer } from "./notes";
-import type { AiUsage, Settings } from "@mishlav/shared";
+import type { AiUsage, RepRules, Settings } from "@mishlav/shared";
 import type { Gender } from "./gender";
 import type { LogStore, StoredLogLine } from "./serverlog";
 import { StudyDayExists, type StudyDayRow, type StudyDayStore, type StudyDayWrite } from "./study-days";
@@ -104,6 +104,23 @@ export interface DialerControl {
   daily_limit?: number | null;
 }
 
+/** The admins' settings screen (dialer_control, 13.12). */
+export interface AdminSettings {
+  /** a rep calls back from the next business day only (Mishlav's CRM updates at the end of each business day) */
+  rep_next_day_only: boolean;
+  /** minutes per rep callback: no two customers in the same minutes */
+  rep_slot_minutes: number;
+  /** reps who call back at the same time */
+  rep_parallel: number;
+  /** the caller's words over the bot judged by meaning (ElevenLabs + Gemini); off: by length only (as in 2.6) */
+  overlap_judge: boolean;
+  /** the caller talking over the bot this long stops it without waiting for the judge */
+  overlap_long_ms: number;
+  /** the system's alerts on WhatsApp (+972...); null: on the dashboard only */
+  alert_phone: string | null;
+}
+export const ADMIN_SETTINGS_FIELDS = "rep_next_day_only,rep_slot_minutes,rep_parallel,overlap_judge,overlap_long_ms,alert_phone";
+
 /** A contact in the dialing queue (bot_next_due). */
 export interface QueuedContact {
   gold_record_id: string;
@@ -181,6 +198,11 @@ export interface ContactStore {
   /** The Gemini Live model the team picked for every call (dialer_control.model); null: PHONE_GEMINI_MODEL. */
   botModel?(): Promise<string | null>;
   setBotModel?(model: string | null): Promise<void>;
+  /** The admins' settings (dialer_control). */
+  adminSettings?(): Promise<AdminSettings>;
+  setAdminSettings?(patch: Partial<AdminSettings>): Promise<AdminSettings>;
+  /** The rep-callback rules and the open rep tasks' callback times from `since` on (request_human, 13.12). */
+  repRules?(since: Date): Promise<RepRules>;
 }
 
 /** One row of calls (the list leaves the transcript out). */
@@ -839,6 +861,36 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
 
   async setBotModel(model: string | null) {
     await this.req("PATCH", "/dialer_control?id=eq.true", { model });
+  }
+
+  async adminSettings() {
+    const rows = await this.req<AdminSettings[]>("GET", `/dialer_control?select=${ADMIN_SETTINGS_FIELDS}`);
+    if (!rows[0]) throw new Error("dialer_control has no row (supabase/migrations)");
+    return rows[0];
+  }
+
+  async setAdminSettings(patch: Partial<AdminSettings>) {
+    const rows = await this.req<AdminSettings[]>("PATCH", `/dialer_control?id=eq.true&select=${ADMIN_SETTINGS_FIELDS}`, patch, {
+      prefer: "return=representation",
+    });
+    if (!rows[0]) throw new Error("dialer_control has no row (supabase/migrations)");
+    return rows[0];
+  }
+
+  async repRules(since: Date) {
+    const [s, open] = await Promise.all([
+      this.adminSettings(),
+      this.req<{ callback_at: string }[]>(
+        "GET",
+        `/rep_tasks?select=callback_at&done=eq.false&callback_at=gte.${encodeURIComponent(since.toISOString())}`,
+      ),
+    ]);
+    return {
+      nextDayOnly: s.rep_next_day_only,
+      slotMinutes: s.rep_slot_minutes,
+      parallel: s.rep_parallel,
+      taken: open.map((r) => new Date(r.callback_at)),
+    };
   }
 
   // ---- the study days (study-days.ts): the dashboard edits them, the bot reads them every minute

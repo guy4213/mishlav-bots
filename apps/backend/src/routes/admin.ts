@@ -28,6 +28,7 @@ import { fromLocal, type Settings, toLocalParts } from "@mishlav/shared";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import type { ServerResponse } from "node:http";
+import type { Alerts } from "../alerts";
 import type { Changes } from "../changes";
 import { type AdminStore, type CallOrigin, type ContactRecord, type ContactStore, toE164 } from "../contacts";
 import type { Dialer } from "../dialer";
@@ -50,6 +51,8 @@ import type { PhoneHolder } from "./phone";
 import { toolCallsWhere } from "./test";
 
 export interface AdminRouteDeps {
+  /** the system's alerts (alerts.ts): the dashboard's red bar */
+  alerts?: Alerts;
   /** none without Supabase (SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY) */
   dialer?: Dialer;
   /** the automatic-dialing test on the TEST- contacts (admins only: access.ts doesn't open it to Mishlav) */
@@ -364,6 +367,52 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRoute
     } catch (err) {
       return supabaseError(reply, err);
     }
+  });
+
+  // ---- the admins' settings screen (13.12): a rep's callback, words over the bot, who gets the alerts.
+  // Admins only (access.ts doesn't open it to Mishlav's users). Used from the next call / the next hand-off.
+  app.get("/api/admin/settings", async (_req, reply) => {
+    if (!deps.contacts?.adminSettings) return reply.code(409).send(noSupabase);
+    try {
+      return { ok: true, settings: await deps.contacts.adminSettings() };
+    } catch (err) {
+      return supabaseError(reply, err);
+    }
+  });
+  const SettingsBody = z
+    .strictObject({
+      rep_next_day_only: z.boolean(),
+      rep_slot_minutes: z.number().int().min(1).max(120),
+      rep_parallel: z.number().int().min(1).max(20),
+      overlap_judge: z.boolean(),
+      overlap_long_ms: z.number().int().min(300).max(5000),
+      alert_phone: z.string().trim().max(20).nullable(),
+    })
+    .partial();
+  app.post("/api/admin/settings", async (req, reply) => {
+    if (!deps.contacts?.setAdminSettings) return reply.code(409).send(noSupabase);
+    const parsed = SettingsBody.safeParse(req.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ ok: false, error: "invalid_params", details: z.prettifyError(parsed.error) });
+    const patch = { ...parsed.data };
+    if (patch.alert_phone !== undefined) {
+      const phone = patch.alert_phone ? toE164(patch.alert_phone) : null;
+      if (patch.alert_phone && !phone) return reply.code(400).send({ ok: false, error: "invalid_phone", details: "מספר טלפון לא תקין" });
+      patch.alert_phone = phone;
+    }
+    try {
+      return { ok: true, settings: await deps.contacts.setAdminSettings(patch) };
+    } catch (err) {
+      return supabaseError(reply, err);
+    }
+  });
+
+  // ---- the system's alerts (admins only): the red bar at the top, and a test of the WhatsApp alert
+  app.get("/api/admin/alerts", async () => ({ ok: true, alerts: deps.alerts?.list() ?? [], balances: deps.alerts?.balances() ?? [] }));
+  app.post("/api/admin/alerts/test", async (_req, reply) => {
+    if (!deps.alerts) return reply.code(409).send({ ok: false, error: "unavailable" });
+    deps.alerts.clear("test");
+    deps.alerts.raise("test", "בדיקה – ההתראות של הבוט מגיעות אליך");
+    return { ok: true };
   });
 
   // ---- overview

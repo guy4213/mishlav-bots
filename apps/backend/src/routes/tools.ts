@@ -1,3 +1,4 @@
+import type { Alerts } from "../alerts";
 import { performance } from "node:perf_hooks";
 import { buildToolInputSchemas, TOOL_NAMES, type ToolCallLogEntry, type ToolName } from "@mishlav/shared";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -15,6 +16,8 @@ export interface ToolRouteDeps extends Omit<ToolContext, "recipient" | "recipien
   sessions: SessionStore;
   /** Supabase contacts: every tool of a contact's call updates that contact (by call_id) */
   contacts?: ContactEvents;
+  /** a WhatsApp that didn't go out: an alert (the dashboard's red bar and the admins' WhatsApp) */
+  alerts?: Alerts;
   /** the phone line: who a scenario call is on (send_purchase_link's recipient) */
   phone?: PhoneHolder;
   /** the automatic-dialing test's call: callbacks and rep times at any hour (the test runs in the evening too) */
@@ -50,6 +53,7 @@ export async function registerToolRoutes(app: FastifyInstance, deps: ToolRouteDe
   };
   // the WhatsApp failed: a rep task with a note, so a person sends the link (the bot says it from the tool's answer)
   const linkFailed = (callId: string | null) => (error: string, dayHe: string) => {
+    deps.alerts?.raise("whatsapp", `קישור בוואטסאפ ללקוח לא נשלח (${error}) – נפתחה משימה לנציג לשלוח אותו`);
     if (!callId || !deps.contacts) return;
     const note = `הקישור בוואטסאפ לא נשלח (${error}) – לשלוח ללקוח את הקישור`;
     void deps.contacts.run(callId, "link failed", (s) =>

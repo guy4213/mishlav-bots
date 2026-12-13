@@ -91,8 +91,9 @@ export class ScribeStream {
   #uncommitted = 0;
   #keepalive = null;
 
-  constructor({ apiKey, language = 'he', log = () => {}, WebSocketImpl = globalThis.WebSocket }) {
+  constructor({ apiKey, language = 'he', log = () => {}, WebSocketImpl = globalThis.WebSocket, onBroken = () => {} }) {
     this.apiKey = apiKey;
+    this.onBroken = onBroken;
     this.language = language;
     this.log = log;
     this.WebSocketImpl = WebSocketImpl;
@@ -232,13 +233,66 @@ export class ScribeStream {
     this.ready = false;
     this.log(`⚠ the caller's transcription over the bot (ElevenLabs) is off for this call: ${reason}. Cutting in by length, as before`);
     for (const done of this.#pending.splice(0)) done(null);
+    this.onBroken(reason);
   }
 }
 
-/** The line's helper for one call, or null without an ElevenLabs key (then the bot is cut by length, as before). */
-export function createOverlap({ elevenLabsKey, googleKey, log }) {
-  if (!elevenLabsKey || !googleKey) return null;
-  return { stream: new ScribeStream({ apiKey: elevenLabsKey, log }), judge: geminiOverlapJudge({ apiKey: googleKey }) };
+/**
+ * When a service fails (ElevenLabs, or the judge twice in a call), the next calls go by length for this long, then
+ * try again - nobody needs to touch anything (Guy, 13.12). Kept in this process: a restart tries again at once.
+ */
+export const OVERLAP_REST_MS = 30 * 60_000;
+/** The judge failing this many times in one call: the rest of the call goes by length. */
+export const JUDGE_FAILS_MAX = 2;
+const rest = { until: 0, why: null };
+
+/** Why the calls go by length now, and until when; null: words over the bot are judged by meaning. */
+export function overlapResting(now = Date.now()) {
+  return now < rest.until ? { until: rest.until, why: rest.why } : null;
+}
+export function resetOverlapRest() {
+  rest.until = 0;
+  rest.why = null;
+}
+
+/**
+ * The line's helper for one call, or null: by length, as in 2.6 - no ElevenLabs key, turned off in the admins'
+ * settings (judgeByMeaning false), or resting after a service failed. `longMs`: the caller talking this long stops the
+ * bot without waiting for the judge (the admins' settings). `onTrouble(why)`: a service failed (an alert).
+ */
+export function createOverlap({ elevenLabsKey, googleKey, log, judgeByMeaning = true, longMs, onTrouble = () => {}, now = Date.now, WebSocketImpl, fetchImpl }) {
+  if (!elevenLabsKey || !googleKey || !judgeByMeaning) return null;
+  const resting = overlapResting(now());
+  if (resting) {
+    log(`words over the bot by length for this call: ${resting.why} - tried again in ${Math.ceil((resting.until - now()) / 60000)} min`);
+    return null;
+  }
+  const trouble = (why) => {
+    rest.until = now() + OVERLAP_REST_MS;
+    rest.why = why;
+    onTrouble(why);
+  };
+  const overlap = {
+    stream: new ScribeStream({ apiKey: elevenLabsKey, log, onBroken: (why) => trouble(`ElevenLabs: ${why}`), ...(WebSocketImpl ? { WebSocketImpl } : {}) }),
+    off: false, // the judge failed JUDGE_FAILS_MAX times: the rest of this call goes by length
+    longMs,
+    fails: 0,
+  };
+  const judge = geminiOverlapJudge({ apiKey: googleKey, ...(fetchImpl ? { fetchImpl } : {}) });
+  overlap.judge = async (args) => {
+    if (overlap.off) throw new Error('the judge is off for this call');
+    try {
+      return await judge(args);
+    } catch (err) {
+      if (++overlap.fails >= JUDGE_FAILS_MAX && !overlap.off) {
+        overlap.off = true;
+        log(`⚠ the judge failed ${overlap.fails} times in this call (${err.message}): the rest of the call goes by length, as before`);
+        trouble(`the judge (Gemini): ${err.message}`);
+      }
+      throw err;
+    }
+  };
+  return overlap;
 }
 
 /**

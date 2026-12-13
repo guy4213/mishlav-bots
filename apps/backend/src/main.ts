@@ -133,6 +133,7 @@ async function main() {
     // who may log in to the dashboard (Supabase dashboard_users); TOOLS_SECRET keeps working
     users: contacts,
     tapConsole: true,
+    alertChecks: true,
   });
   await app.listen({ port: config.port, host: config.host });
   // in the background: registration takes a few seconds and must not hold the server (or Render's port check)

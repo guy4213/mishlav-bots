@@ -5,6 +5,7 @@ import {
   fromLocal,
   nextOpenSlot,
   parseRequestedTime,
+  repCallbackTime,
   resolveCallback,
   toolDefinitions,
   type BusinessHours,
@@ -156,5 +157,48 @@ describe("customer_said: what the bot understood, on every action (13.12)", () =
     expect(s.request_human.safeParse({ reason: "wants_human", asap: true, customer_said: "אני רוצה נציג" }).success).toBe(true);
     expect(s.send_company_form.safeParse({ customer_said: "דרך החברה" }).success).toBe(true);
     expect(s.send_catalog.safeParse({ customer_said: "כן, תשלחי את הרשימה" }).success).toBe(true);
+  });
+});
+
+describe("rep callbacks: next business day, no two customers on the same minutes (13.12)", () => {
+  const rules = (o: Partial<{ nextDayOnly: boolean; slotMinutes: number; parallel: number; taken: Date[] }> = {}) => ({
+    nextDayOnly: true,
+    slotMinutes: 5,
+    parallel: 1,
+    taken: [],
+    ...o,
+  });
+  const now = local(2026, 12, 13, 11); // Sunday
+
+  it("today -> the same hour on the next business day; tomorrow stays", () => {
+    expect(iso(repCallbackTime(local(2026, 12, 13, 14), now, bh, rules()))).toBe("2026-12-14T14:00:00+02:00");
+    expect(iso(repCallbackTime(local(2026, 12, 14, 10, 30), now, bh, rules()))).toBe("2026-12-14T10:30:00+02:00");
+  });
+
+  it("Thursday -> Sunday (no Friday / Saturday)", () => {
+    const thu = local(2026, 12, 17, 12);
+    expect(iso(repCallbackTime(local(2026, 12, 17, 12, 10), thu, bh, rules()))).toBe("2026-12-20T12:10:00+02:00");
+  });
+
+  it("the rule off: today is fine", () => {
+    expect(iso(repCallbackTime(local(2026, 12, 13, 14), now, bh, rules({ nextDayOnly: false })))).toBe("2026-12-13T14:00:00+02:00");
+  });
+
+  it("a taken slot -> the next free one, past every customer already booked", () => {
+    const taken = [local(2026, 12, 14, 9), local(2026, 12, 14, 9, 5), local(2026, 12, 14, 9, 12)];
+    expect(iso(repCallbackTime(local(2026, 12, 14, 9), now, bh, rules({ taken })))).toBe("2026-12-14T09:17:00+02:00");
+    expect(iso(repCallbackTime(local(2026, 12, 14, 9, 30), now, bh, rules({ taken })))).toBe("2026-12-14T09:30:00+02:00");
+  });
+
+  it("two reps: two customers on the same time, the third moves", () => {
+    const taken = [local(2026, 12, 14, 9)];
+    expect(iso(repCallbackTime(local(2026, 12, 14, 9), now, bh, rules({ taken, parallel: 2 })))).toBe("2026-12-14T09:00:00+02:00");
+    const two = [...taken, local(2026, 12, 14, 9)];
+    expect(iso(repCallbackTime(local(2026, 12, 14, 9), now, bh, rules({ taken: two, parallel: 2 })))).toBe("2026-12-14T09:05:00+02:00");
+  });
+
+  it("the day's last slot taken -> the next business day's opening", () => {
+    const taken = [local(2026, 12, 14, 16, 55)];
+    expect(iso(repCallbackTime(local(2026, 12, 14, 16, 55), now, bh, rules({ taken })))).toBe("2026-12-15T09:00:00+02:00");
   });
 });

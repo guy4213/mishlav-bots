@@ -206,7 +206,7 @@ export class PhoneLine extends EventEmitter {
    * 'ended' for that. Throws on a bad number, a busy line, or a bot that can't be prepared.
    * ringTimeoutMs: no answer by then -> the call is cancelled and ends like any unanswered call.
    */
-  async dial(rawNumber, { scenario, name, day, gender, voice, model, ringTimeoutMs, notes } = {}) {
+  async dial(rawNumber, { scenario, name, day, gender, voice, model, overlap, ringTimeoutMs, notes } = {}) {
     if (!this.registered) throw new Error(this.error || 'the line is not registered with Zadarma');
     if (this.call) throw new Error('a call is already running on the line');
     const number = dialable(rawNumber);
@@ -214,7 +214,7 @@ export class PhoneLine extends EventEmitter {
     this.call = { id: callId, direction: 'out', number, scenario: scenario ?? null, started_at: new Date().toISOString(), sip: null };
     let prep;
     try {
-      prep = await this._prepare(callId, { scenario, name, day, gender, voice, model, notes });
+      prep = await this._prepare(callId, { scenario, name, day, gender, voice, model, overlap, notes });
     } catch (err) {
       this._finish(callId, `could not prepare the bot: ${err.message}`);
       throw err;
@@ -352,7 +352,7 @@ export class PhoneLine extends EventEmitter {
   }
 
   /** One call's bot: prompt variables, Gemini session and tools client. */
-  async _prepare(callId, { scenario, name, day, gender, voice, model, notes }) {
+  async _prepare(callId, { scenario, name, day, gender, voice, model, overlap: overlapSettings, notes }) {
     const e = this.env;
     const tools = new ToolsClient({ baseUrl: e.baseUrl, secret: e.secret, provider: 'C', callId });
     const session = await tools.currentSession();
@@ -375,6 +375,15 @@ export class PhoneLine extends EventEmitter {
     const customerGender = ctx.variables.customer_gender ?? 'unknown'; // as decided for this call
     const denoiser = e.denoise ? await createDenoiser() : null;
     if (e.denoise && !denoiser) this.log('noise filter (RNNoise) did not load: this call works by volume', callId);
+    // the caller's words over the bot: by meaning, unless the admins turned it off or a service failed lately (then by length)
+    const overlap = createOverlap({
+      elevenLabsKey: e.elevenLabsKey,
+      googleKey: e.apiKey,
+      judgeByMeaning: overlapSettings?.judge !== false,
+      longMs: overlapSettings?.long_ms ?? undefined,
+      log: (text) => this.log(text, callId),
+      onTrouble: (why) => this.emit('alert', { key: 'overlap', text: `שיפוט מילים על הבוט עבר לשיטה הישנה (לפי אורך) לחצי שעה: ${why}` }),
+    });
     const agent = new CallAgent({
       live: new GeminiLive({ apiKey: e.apiKey, setup }),
       tools,
@@ -388,10 +397,10 @@ export class PhoneLine extends EventEmitter {
       denoiser,
       manualVad: e.manualVad,
       linkSending: () => this.fixed.linkSending(callVoice),
-      overlap: createOverlap({ elevenLabsKey: e.elevenLabsKey, googleKey: e.apiKey, log: (text) => this.log(text, callId) }),
+      overlap,
     });
     if (this.call?.id === callId) this.call.firstName = ctx.variables.first_name;
-    this.log(`call ${callId}: scenario ${ctx.scenario ?? '-'}, first_name ${ctx.variables.first_name} (${GENDER_HE[customerGender] ?? customerGender}), day ${ctx.variables.interested_day_id}, model ${callModel}, voice ${callVoice}, noise filter ${denoiser ? 'on' : 'off'}, turns by ${e.manualVad ? 'the line' : 'Gemini'}, words over the bot ${e.elevenLabsKey ? 'judged by meaning (ElevenLabs)' : 'by length'}`, callId);
+    this.log(`call ${callId}: scenario ${ctx.scenario ?? '-'}, first_name ${ctx.variables.first_name} (${GENDER_HE[customerGender] ?? customerGender}), day ${ctx.variables.interested_day_id}, model ${callModel}, voice ${callVoice}, noise filter ${denoiser ? 'on' : 'off'}, turns by ${e.manualVad ? 'the line' : 'Gemini'}, words over the bot ${overlap ? `judged by meaning (ElevenLabs; stops anyway after ${overlap.longMs ?? 1000}ms)` : 'by length'}`, callId);
     return { callId, tools, session, agent, scenario: ctx.scenario, model: callModel };
   }
 

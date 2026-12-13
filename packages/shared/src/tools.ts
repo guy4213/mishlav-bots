@@ -173,11 +173,12 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   request_human:
     "Note that a human rep should call the customer back, at the time the customer chose (requested_time / in_minutes, " +
     "or asap when they answered that any time is fine). Ask when first and wait for the answer: without a time the " +
-    "hand-off is not noted (except other). Reasons: wants a person, pays via a rep, a company purchase already in " +
+    "hand-off is not noted (except other and course_interest). Reasons: wants a person, pays via a rep, a company purchase already in " +
     "process (company_purchase; a new registration through the company is send_company_form), " +
     "asks for a discount, asks about another course (course_interest), or asks something that is not in the knowledge base (other). It is not a live " +
-    "transfer: the rep calls back the number on file - never ask for a phone number. With other, only that " +
-    "question goes to the rep: the call goes on (e.g. the link can still be sent).",
+    "transfer: the rep calls back the number on file - never ask for a phone number. With other and course_interest " +
+    "the call goes on (e.g. the link can still be sent): other - only that question goes to the rep; course_interest - " +
+    "pass the time if the customer said one, never ask for it.",
   end_call:
     "Only on a clear statement of the customer (garbled speech, a lone word or talk in the background is not one: ask them to repeat). " +
     "End the call. Its answer carries the closing sentence (say_he): say it word for word unless you already " +

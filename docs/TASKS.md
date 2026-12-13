@@ -179,6 +179,17 @@ Gemini Live's voice decides how "לך / שלך / אותך / אליך" sound (lec
       voice and gender with the Gemini key and listen (needs `GOOGLE_API_KEY` in the session). Then drop the failed
       voices from the dashboard's list (`apps/phone/src/voices.js`), and Kore with them
 
+## Rep callbacks, the admins' settings screen, alerts (13.12, v3.3)
+- [x] "Register me, and a rep should call me tomorrow at 2" (16:06 call): the bot handed off (course_interest) and hung up - no link. `course_interest` no longer closes the call: the rep task is noted (with the time if the customer gave one, never asked), and the registration goes on (link / company form). wants_human, pay_via_rep, discount_request, company_purchase still close it (`handlers.ts` request_human, `prompt.md`).
+- [x] A rep calls back from the next business day only (Mishlav's CRM updates at the end of each business day, for about two months) - an admin switch; a request for today gets the same hour on the next business day, offered to the customer (`hours.ts` repCallbackTime).
+- [x] No two customers on the same minutes: each callback takes 5 minutes (setting), 1 rep at a time (setting), against the open rep tasks' times; up to 30 minutes later is just booked (the closing sentence says the real time), more is offered first. asap gets the first free time too (the sentence stays "בהקדם").
+- [x] הגדרות (admins only, `views/settings.js`, `/api/admin/settings`, migration `20261213000000_admin_settings.sql`): the rep rules, words over the bot (by meaning / by length as in 2.6, and the talk length that stops the bot anyway), the alerts' WhatsApp number; the daily limit, voice and model moved here from סקירה.
+- [x] Words over the bot fall back by themselves: the judge failing twice in a call -> the rest of it by length; ElevenLabs or the judge failing -> the next calls by length for 30 minutes, then tried again (`overlap-judge.js` createOverlap). Nobody touches anything.
+- [x] יתרות card in הגדרות: ElevenLabs' credits left and Zadarma's balance as last checked (Google has no balance API).
+- [x] Alerts (`alerts.ts`): ElevenLabs credits under 10% (hourly), Zadarma's balance under 5 (hourly; needs ZADARMA_API_KEY + ZADARMA_API_SECRET from Zadarma's API settings), a WhatsApp link not sent, words over the bot fell back. A red bar for admins; a WhatsApp to the admins' number once the template is approved (settings `whatsapp.alert_template`, empty until then).
+- [ ] Guy: the Texter template `mishlav_alert` (utility, he): "שלום, יש התראה ממערכת הבוט של משלב: {{1}} כדאי להיכנס לדשבורד ולבדוק." (no button: the server's address will still change) -> its name in settings.yaml `alert_template`.
+- [ ] Phase 2 of the settings screen: business hours / holidays, retries, follow-up days, requested courses.
+
 ## Open with Mishlav (non-blocking)
 - [ ] Sample Gold Excel (columns, activity id, notes content)
 - [ ] How Gold pulls results

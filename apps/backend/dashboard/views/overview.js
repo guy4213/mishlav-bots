@@ -1,7 +1,7 @@
 // סקירה: the dialer calls' numbers for a period (today / week / month / all time / a range; Guy, 1.12), the contacts'
 // funnel, the queue, rep tasks, the dialer and the live call. A tile or a funnel category opens the contacts screen
 // filtered by it (the same categories: ui.js STATUS_GROUPS).
-import { get, isAdmin, post } from "../api.js";
+import { get } from "../api.js";
 import { live, liveCall, subscribe } from "../live.js";
 import {
   chip, conversationHtml, CONTACT_STATUS_HE, DIALER_STATE_HE, emptyState, errorState, esc, every, fmtDateTime, fmtDuration, fmtRel,
@@ -11,109 +11,6 @@ import { openCall } from "./calls.js";
 import { openContact } from "./contacts.js";
 
 let stops = [];
-
-// the voices' Hebrew words come with the list (GET /api/admin/voice: labels)
-
-/**
- * The pilot's daily limit (admins only: not shown to Mishlav's users nor in "view as Mishlav"): at most N automatic
- * calls a day, so every call can be checked, raised step by step. Rendered once: typing isn't lost to the live refresh.
- */
-async function limitCard(el) {
-  const head = `<div class="card-head"><h2>מגבלת שיחות יומית (פיילוט)</h2></div>`;
-  let d;
-  try {
-    d = (await get("/api/admin/dialer")).dialer;
-  } catch (e) {
-    el.innerHTML = head + errorState(e.message, true);
-    return;
-  }
-  el.innerHTML = `${head}<div class="card-body stack">
-      <label class="field full">כמה שיחות אוטומטיות ביום, לכל היותר
-        <input type="number" id="ovLimit" min="1" max="1000" placeholder="בלי מגבלה" value="${d?.daily_limit ?? ""}">
-      </label>
-      <div class="row"><button class="btn primary sm" id="ovLimitSave">שמירה</button>
-        <span class="small muted">כשמגיעים למספר, החיוג נעצר עד מחר. ריק = בלי מגבלה. שיחות בדיקה לא נספרות.</span></div>
-    </div>`;
-  el.querySelector("#ovLimitSave").onclick = async (e) => {
-    const raw = el.querySelector("#ovLimit").value.trim();
-    const daily_limit = raw ? Number(raw) : null;
-    e.target.disabled = true;
-    try {
-      await post("/api/admin/dialer/limit", { daily_limit });
-      toast(daily_limit ? `נשמר: עד ${daily_limit} שיחות ביום` : "נשמר: בלי מגבלה", "ok");
-    } catch (err) {
-      toast(err.message, "bad");
-    } finally {
-      e.target.disabled = false;
-    }
-  };
-}
-
-/** קול הבוט: the team picks the voice for every call; it is kept in Supabase and used from the next call. */
-async function voiceCard(el) {
-  const head = `<div class="card-head"><h2>קול הבוט</h2></div>`;
-  let r;
-  try {
-    r = await get("/api/admin/voice");
-  } catch (e) {
-    el.innerHTML = head + errorState(e.message, true);
-    return;
-  }
-  const opt = (v, cur) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(v)} – ${esc(r.labels?.[v] ?? "")}</option>`;
-  el.innerHTML = `${head}<div class="card-body stack">
-      <label class="field full">הקול בכל השיחות <select id="ovVoiceSel">
-        <option value=""${r.voice ? "" : " selected"}>ברירת המחדל של השרת (${esc(r.server_voice)})</option>
-        ${r.voices.map((v) => opt(v, r.voice)).join("")}
-      </select></label>
-      <div class="row"><button class="btn primary sm" id="ovVoiceSave">שמירה</button>
-        <span class="small muted">חל מהשיחה הבאה. לשמוע קול לפני שבוחרים: שיחת בדיקה במסך "בדיקות".</span></div>
-    </div>`;
-  el.querySelector("#ovVoiceSave").onclick = async (e) => {
-    const voice = el.querySelector("#ovVoiceSel").value || null;
-    e.target.disabled = true;
-    try {
-      await post("/api/admin/voice", { voice });
-      toast(`הקול נשמר: ${voice ?? "ברירת המחדל של השרת"}`, "ok");
-    } catch (err) {
-      toast(err.message, "bad");
-    } finally {
-      e.target.disabled = false;
-    }
-  };
-}
-
-/** מודל הבוט (Guy, 1.12): the Gemini Live model for every call - compared on test calls first, then picked here. */
-async function modelCard(el) {
-  const head = `<div class="card-head"><h2>מודל הבוט</h2></div>`;
-  let r;
-  try {
-    r = await get("/api/admin/model");
-  } catch (e) {
-    el.innerHTML = head + errorState(e.message, true);
-    return;
-  }
-  const opt = (m, cur) => `<option value="${esc(m)}"${m === cur ? " selected" : ""}>${esc(r.labels?.[m] ?? m)}</option>`;
-  el.innerHTML = `${head}<div class="card-body stack">
-      <label class="field full">המודל בכל השיחות <select id="ovModelSel">
-        <option value=""${r.model ? "" : " selected"}>ברירת המחדל של השרת (${esc(r.labels?.[r.server_model] ?? r.server_model)})</option>
-        ${r.models.map((m) => opt(m, r.model)).join("")}
-      </select></label>
-      <div class="row"><button class="btn primary sm" id="ovModelSave">שמירה</button>
-        <span class="small muted">חל מהשיחה הבאה. להשוות לפני שבוחרים: שיחת בדיקה עם מודל אחר במסך "בדיקות".</span></div>
-    </div>`;
-  el.querySelector("#ovModelSave").onclick = async (e) => {
-    const model = el.querySelector("#ovModelSel").value || null;
-    e.target.disabled = true;
-    try {
-      await post("/api/admin/model", { model });
-      toast(`המודל נשמר: ${model ? (r.labels?.[model] ?? model) : "ברירת המחדל של השרת"}`, "ok");
-    } catch (err) {
-      toast(err.message, "bad");
-    } finally {
-      e.target.disabled = false;
-    }
-  };
-}
 
 // ---- the period of the calls' numbers
 const PERIODS = [["today", "היום"], ["week", "7 ימים אחרונים"], ["month", "30 ימים אחרונים"], ["all", "מכל הזמנים"], ["custom", "טווח תאריכים"]];
@@ -215,17 +112,11 @@ export default {
         </div>
         <div class="stack">
           <div id="ovDialer"></div>
-          ${isAdmin() ? `<div class="card" id="ovLimitCard"></div><div class="card" id="ovVoice"></div><div class="card" id="ovModel"></div>` : ""}
           <div id="ovQueue"></div>
           <div class="card" id="ovTasks"></div>
         </div>
       </div>`;
     const $r = (id) => root.querySelector(`#${id}`);
-    if (isAdmin()) {
-      limitCard($r("ovLimitCard")); // the pilot's daily limit: ours
-      voiceCard($r("ovVoice")); // the bot's voice: ours
-      modelCard($r("ovModel")); // the bot's model: ours
-    }
     const showPeriod = () => {
       root.querySelectorAll("#ovPeriod button").forEach((b) => b.classList.toggle("on", b.dataset.p === period.name));
       $r("ovRange").hidden = period.name !== "custom";

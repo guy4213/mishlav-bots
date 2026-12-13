@@ -1,0 +1,232 @@
+// הגדרות (admins only, Guy 13.12): our own settings, from the dashboard - a rep's callback (from the next business
+// day, minutes per callback, reps at once), the caller's words over the bot (by meaning or by length), the alerts'
+// phone, the pilot's daily limit, the bot's voice and model. Kept in Supabase (dialer_control): a deploy keeps them,
+// used from the next call / the next hand-off. The server enforces admins only (access.ts).
+import { get, post } from "../api.js";
+import { errorState, esc, fmtDateTime, loadingState, toast } from "../ui.js";
+
+/** One save button for a card: posts what `read()` returns to /api/admin/settings. */
+function saver(el, id, read, done) {
+  el.querySelector(`#${id}`).onclick = async (e) => {
+    let body;
+    try {
+      body = read();
+    } catch (err) {
+      return toast(err.message, "bad");
+    }
+    e.target.disabled = true;
+    try {
+      const r = await post("/api/admin/settings", body);
+      toast("נשמר. חל מהשיחה הבאה", "ok");
+      done?.(r.settings);
+    } catch (err) {
+      toast(err.message, "bad");
+    } finally {
+      e.target.disabled = false;
+    }
+  };
+}
+
+const int = (el, id, min, max, what) => {
+  const n = Number(el.querySelector(`#${id}`).value);
+  if (!Number.isInteger(n) || n < min || n > max) throw new Error(`${what}: מספר שלם בין ${min} ל-${max}`);
+  return n;
+};
+
+function repCard(el, s) {
+  el.innerHTML = `<div class="card-head"><h2>חזרה של נציג</h2></div><div class="card-body stack">
+      <label class="switch full"><input type="checkbox" id="stNextDay" ${s.rep_next_day_only ? "checked" : ""}> נציג חוזר ללקוח רק מיום העסקים הבא</label>
+      <p class="small muted">עד שה-CRM של משלב יתעדכן במהלך היום (היום הוא מתעדכן רק בסוף יום העסקים). לקוח שמבקש היום – הבוט מציע לו את אותה שעה ביום העסקים הבא.</p>
+      <div class="grid cols-2">
+        <label class="field">דקות לכל חזרה <input type="number" id="stSlot" min="1" max="120" value="${s.rep_slot_minutes}"></label>
+        <label class="field">כמה נציגים חוזרים באותו זמן <input type="number" id="stParallel" min="1" max="20" value="${s.rep_parallel}"></label>
+      </div>
+      <p class="small muted">כך שני לקוחות לא נקבעים לאותן דקות. אם השעה שביקש תפוסה – נקבעת הפנויה הבאה (עד חצי שעה אחרי בלי לשאול, יותר מזה הבוט מציע ללקוח).</p>
+      <div class="row"><button class="btn primary sm" id="stRepSave">שמירה</button></div>
+    </div>`;
+  saver(el, "stRepSave", () => ({
+    rep_next_day_only: el.querySelector("#stNextDay").checked,
+    rep_slot_minutes: int(el, "stSlot", 1, 120, "דקות לכל חזרה"),
+    rep_parallel: int(el, "stParallel", 1, 20, "נציגים באותו זמן"),
+  }));
+}
+
+function overlapCard(el, s) {
+  el.innerHTML = `<div class="card-head"><h2>כשהלקוח מדבר על הבוט</h2></div><div class="card-body stack">
+      <label class="switch full"><input type="checkbox" id="stJudge" ${s.overlap_judge ? "checked" : ""}> להבין מה הלקוח אמר (תמלול + שיפוט לפי משמעות)</label>
+      <p class="small muted">דלוק: "כן", "אוקיי", שיעול – הבוט ממשיך; שאלה או בקשה – הבוט עוצר. כבוי: לפי אורך הדיבור בלבד, כמו בגרסה 2.6. אם שירות נופל, המערכת עוברת לבד לשיטה הישנה לחצי שעה ושולחת התראה – אין צורך לגעת כאן.</p>
+      <label class="field">אחרי כמה זמן דיבור הבוט עוצר בכל מקרה (אלפיות שנייה) <input type="number" id="stLong" min="300" max="5000" step="100" value="${s.overlap_long_ms}"></label>
+      <div class="row"><button class="btn primary sm" id="stOverlapSave">שמירה</button></div>
+    </div>`;
+  saver(el, "stOverlapSave", () => ({
+    overlap_judge: el.querySelector("#stJudge").checked,
+    overlap_long_ms: int(el, "stLong", 300, 5000, "זמן דיבור"),
+  }));
+}
+
+/** יתרות: what is left at the providers, as last checked (hourly, alerts.ts). */
+function balancesCard(el, balances) {
+  const by = Object.fromEntries(balances.map((b) => [b.key, b]));
+  const row = (name, b, none) =>
+    `<dt>${name}</dt><dd>${b ? `${b.low ? "🔴 " : ""}${esc(b.text)} <span class="muted small">(נבדק ${esc(fmtDateTime(b.checked))})</span>` : `<span class="muted">${none}</span>`}</dd>`;
+  el.innerHTML = `<div class="card-head"><h2>יתרות</h2></div><div class="card-body stack">
+      <dl class="kv">
+        ${row("ElevenLabs", by.elevenlabs, "עוד לא נבדק (בדיקה דקה אחרי שהשרת עולה, ואז כל שעה)")}
+        ${row("זדרמה", by.zadarma, "לא נבדק – חסר מפתח API של זדרמה ב-Render")}
+        <dt>Google (Gemini)</dt><dd><span class="muted">אין לגוגל בדיקת יתרה – מקבלים התראה כשיש חריגה</span></dd>
+      </dl>
+    </div>`;
+}
+
+async function alertsCard(el, s, list) {
+  const local = (p) => String(p ?? "").replace(/^\+972/, "0");
+  el.innerHTML = `<div class="card-head"><h2>התראות</h2></div><div class="card-body stack">
+      <p class="small muted">כל שעה המערכת בודקת את היתרה ב-ElevenLabs ובזדרמה, ומתריעה גם כשוואטסאפ ללקוח לא נשלח או ששיפוט המילים על הבוט עבר לשיטה הישנה. ההתראה מופיעה כפס אדום למעלה, ונשלחת בוואטסאפ למספר הזה (אחרי שהתבנית אושרה ב-Texter).</p>
+      <label class="field">מספר וואטסאפ להתראות <input type="tel" id="stPhone" class="ltr" maxlength="20" placeholder="050-1234567" value="${esc(local(s.alert_phone))}"></label>
+      <div class="row"><button class="btn primary sm" id="stAlertSave">שמירה</button><button class="btn sm" id="stAlertTest">שליחת התראת בדיקה</button></div>
+      <div class="small">${list.length ? list.map((a) => `<div>🔴 ${esc(a.text)} <span class="muted">(מ-${esc(fmtDateTime(a.since))})</span></div>`).join("") : "אין התראות פתוחות."}</div>
+    </div>`;
+  saver(el, "stAlertSave", () => ({ alert_phone: el.querySelector("#stPhone").value.trim() || null }));
+  el.querySelector("#stAlertTest").onclick = async () => {
+    try {
+      await post("/api/admin/alerts/test", {});
+      toast("נשלחה התראת בדיקה (אם התבנית מאושרת והמספר שמור)", "ok");
+    } catch (err) {
+      toast(err.message, "bad");
+    }
+  };
+}
+
+// the voices' Hebrew words come with the list (GET /api/admin/voice: labels)
+
+/**
+ * The pilot's daily limit (admins only: not shown to Mishlav's users nor in "view as Mishlav"): at most N automatic
+ * calls a day, so every call can be checked, raised step by step. Rendered once: typing isn't lost to the live refresh.
+ */
+async function limitCard(el) {
+  const head = `<div class="card-head"><h2>מגבלת שיחות יומית (פיילוט)</h2></div>`;
+  let d;
+  try {
+    d = (await get("/api/admin/dialer")).dialer;
+  } catch (e) {
+    el.innerHTML = head + errorState(e.message, true);
+    return;
+  }
+  el.innerHTML = `${head}<div class="card-body stack">
+      <label class="field full">כמה שיחות אוטומטיות ביום, לכל היותר
+        <input type="number" id="ovLimit" min="1" max="1000" placeholder="בלי מגבלה" value="${d?.daily_limit ?? ""}">
+      </label>
+      <div class="row"><button class="btn primary sm" id="ovLimitSave">שמירה</button>
+        <span class="small muted">כשמגיעים למספר, החיוג נעצר עד מחר. ריק = בלי מגבלה. שיחות בדיקה לא נספרות.</span></div>
+    </div>`;
+  el.querySelector("#ovLimitSave").onclick = async (e) => {
+    const raw = el.querySelector("#ovLimit").value.trim();
+    const daily_limit = raw ? Number(raw) : null;
+    e.target.disabled = true;
+    try {
+      await post("/api/admin/dialer/limit", { daily_limit });
+      toast(daily_limit ? `נשמר: עד ${daily_limit} שיחות ביום` : "נשמר: בלי מגבלה", "ok");
+    } catch (err) {
+      toast(err.message, "bad");
+    } finally {
+      e.target.disabled = false;
+    }
+  };
+}
+
+/** קול הבוט: the team picks the voice for every call; it is kept in Supabase and used from the next call. */
+async function voiceCard(el) {
+  const head = `<div class="card-head"><h2>קול הבוט</h2></div>`;
+  let r;
+  try {
+    r = await get("/api/admin/voice");
+  } catch (e) {
+    el.innerHTML = head + errorState(e.message, true);
+    return;
+  }
+  const opt = (v, cur) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(v)} – ${esc(r.labels?.[v] ?? "")}</option>`;
+  el.innerHTML = `${head}<div class="card-body stack">
+      <label class="field full">הקול בכל השיחות <select id="ovVoiceSel">
+        <option value=""${r.voice ? "" : " selected"}>ברירת המחדל של השרת (${esc(r.server_voice)})</option>
+        ${r.voices.map((v) => opt(v, r.voice)).join("")}
+      </select></label>
+      <div class="row"><button class="btn primary sm" id="ovVoiceSave">שמירה</button>
+        <span class="small muted">חל מהשיחה הבאה. לשמוע קול לפני שבוחרים: שיחת בדיקה במסך "בדיקות".</span></div>
+    </div>`;
+  el.querySelector("#ovVoiceSave").onclick = async (e) => {
+    const voice = el.querySelector("#ovVoiceSel").value || null;
+    e.target.disabled = true;
+    try {
+      await post("/api/admin/voice", { voice });
+      toast(`הקול נשמר: ${voice ?? "ברירת המחדל של השרת"}`, "ok");
+    } catch (err) {
+      toast(err.message, "bad");
+    } finally {
+      e.target.disabled = false;
+    }
+  };
+}
+
+/** מודל הבוט (Guy, 1.12): the Gemini Live model for every call - compared on test calls first, then picked here. */
+async function modelCard(el) {
+  const head = `<div class="card-head"><h2>מודל הבוט</h2></div>`;
+  let r;
+  try {
+    r = await get("/api/admin/model");
+  } catch (e) {
+    el.innerHTML = head + errorState(e.message, true);
+    return;
+  }
+  const opt = (m, cur) => `<option value="${esc(m)}"${m === cur ? " selected" : ""}>${esc(r.labels?.[m] ?? m)}</option>`;
+  el.innerHTML = `${head}<div class="card-body stack">
+      <label class="field full">המודל בכל השיחות <select id="ovModelSel">
+        <option value=""${r.model ? "" : " selected"}>ברירת המחדל של השרת (${esc(r.labels?.[r.server_model] ?? r.server_model)})</option>
+        ${r.models.map((m) => opt(m, r.model)).join("")}
+      </select></label>
+      <div class="row"><button class="btn primary sm" id="ovModelSave">שמירה</button>
+        <span class="small muted">חל מהשיחה הבאה. להשוות לפני שבוחרים: שיחת בדיקה עם מודל אחר במסך "בדיקות".</span></div>
+    </div>`;
+  el.querySelector("#ovModelSave").onclick = async (e) => {
+    const model = el.querySelector("#ovModelSel").value || null;
+    e.target.disabled = true;
+    try {
+      await post("/api/admin/model", { model });
+      toast(`המודל נשמר: ${model ? (r.labels?.[model] ?? model) : "ברירת המחדל של השרת"}`, "ok");
+    } catch (err) {
+      toast(err.message, "bad");
+    } finally {
+      e.target.disabled = false;
+    }
+  };
+}
+
+export default {
+  id: "settings",
+  title: "הגדרות",
+  icon: "settings",
+  async mount(root) {
+    root.innerHTML = `<div class="grid cols-2">
+        <div class="stack"><div class="card" id="stRep">${loadingState(3)}</div><div class="card" id="stOverlap"></div><div class="card" id="stAlerts"></div></div>
+        <div class="stack"><div class="card" id="stBalances"></div><div class="card" id="stLimit"></div><div class="card" id="stVoice"></div><div class="card" id="stModel"></div></div>
+      </div>`;
+    const $r = (id) => root.querySelector(`#${id}`);
+    limitCard($r("stLimit"));
+    voiceCard($r("stVoice"));
+    modelCard($r("stModel"));
+    let s;
+    try {
+      s = (await get("/api/admin/settings")).settings;
+    } catch (e) {
+      $r("stRep").innerHTML = errorState(e.message, true);
+      return;
+    }
+    let a = { alerts: [], balances: [] };
+    try {
+      a = await get("/api/admin/alerts");
+    } catch {}
+    repCard($r("stRep"), s);
+    overlapCard($r("stOverlap"), s);
+    alertsCard($r("stAlerts"), s, a.alerts);
+    balancesCard($r("stBalances"), a.balances);
+  },
+};

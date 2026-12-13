@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JS module
-import { ScribeStream, geminiOverlapJudge, createOverlap, checkOverlap } from "../src/overlap-judge.js";
+import { ScribeStream, geminiOverlapJudge, createOverlap, checkOverlap, overlapResting, resetOverlapRest, OVERLAP_REST_MS } from "../src/overlap-judge.js";
 
 /** A WebSocket stand-in: keeps what was sent, lets the test answer as Scribe would. */
 class FakeWs {
@@ -195,5 +195,54 @@ describe("the check when the line starts", () => {
     const logs: string[] = [];
     expect(await checkOverlap({ elevenLabsKey: "", googleKey: "g", log: (t: string) => logs.push(t) })).toBe(false);
     expect(logs[0]).toMatch(/by length \(no ELEVENLABS_API_KEY\)/);
+  });
+});
+
+describe("falling back to length by itself (as in 2.6), nobody touching anything (13.12)", () => {
+  const failing = (async () => ({ ok: false, status: 429 })) as unknown as typeof fetch;
+  const make = (t: { now: number }, extra: Record<string, unknown> = {}) => {
+    const logs: string[] = [];
+    const troubles: string[] = [];
+    const o = createOverlap({
+      elevenLabsKey: "e", googleKey: "g", WebSocketImpl: FakeWs, fetchImpl: failing, now: () => t.now,
+      log: (x: string) => logs.push(x), onTrouble: (x: string) => troubles.push(x), ...extra,
+    });
+    return { o, logs, troubles };
+  };
+
+  it("turned off in the admins' settings: by length", () => {
+    resetOverlapRest();
+    expect(createOverlap({ elevenLabsKey: "e", googleKey: "g", judgeByMeaning: false })).toBeNull();
+    expect(make({ now: 0 }, { longMs: 1500 }).o.longMs).toBe(1500);
+  });
+
+  it("the judge failing twice in a call: the rest of the call by length, the next calls too for 30 minutes, then again", async () => {
+    resetOverlapRest();
+    const t = { now: 1_000_000 };
+    const { o, logs, troubles } = make(t);
+    await expect(o.judge({ botSaid: "a", callerSaid: "b" })).rejects.toThrow();
+    expect(o.off).toBe(false); // once may be a blip
+    await expect(o.judge({ botSaid: "a", callerSaid: "b" })).rejects.toThrow();
+    expect(o.off).toBe(true);
+    expect(logs.at(-1)).toMatch(/rest of the call goes by length/);
+    expect(troubles).toHaveLength(1);
+    expect(overlapResting(t.now)).not.toBeNull();
+    const next = make(t);
+    expect(next.o).toBeNull();
+    expect(next.logs[0]).toMatch(/by length for this call/);
+    t.now += OVERLAP_REST_MS;
+    expect(make(t).o).not.toBeNull(); // half an hour later: tried again
+  });
+
+  it("ElevenLabs failing (no credits, a bad key): the next calls by length for 30 minutes", () => {
+    resetOverlapRest();
+    const t = { now: 5_000_000 };
+    const { o, troubles } = make(t);
+    o.stream.open();
+    FakeWs.last.reply({ message_type: "quota_exceeded", error: "no credits" });
+    expect(o.stream.broken).toBe(true);
+    expect(troubles[0]).toMatch(/ElevenLabs/);
+    expect(make(t).o).toBeNull();
+    resetOverlapRest();
   });
 });

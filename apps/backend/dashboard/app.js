@@ -13,6 +13,7 @@ import reps from "./views/reps.js";
 import studyDays from "./views/study-days.js";
 import results from "./views/results.js";
 import selfTest from "./views/self-test.js";
+import settings from "./views/settings.js";
 import testDialer from "./views/test-dialer.js";
 import testing from "./views/testing.js";
 import users from "./views/users.js";
@@ -20,10 +21,10 @@ import users from "./views/users.js";
 const VIEWS = [
   { group: "עבודה", items: [overview, contacts, calls, reps, studyDays] },
   { group: "בדיקות", items: [selfTest, testing, testDialer, results] },
-  { group: "מערכת", items: [users, logs, gold] },
+  { group: "מערכת", items: [settings, users, logs, gold] },
 ];
 // who sees a screen (default: everyone)
-const ONLY = { testing: "admin", "test-dialer": "admin", results: "admin", users: "admin", logs: "admin", gold: "admin", "self-test": "mishlav" };
+const ONLY = { settings: "admin", testing: "admin", "test-dialer": "admin", results: "admin", users: "admin", logs: "admin", gold: "admin", "self-test": "mishlav" };
 const allowed = (v) => !ONLY[v.id] || ONLY[v.id] === session.role;
 let ALL = VIEWS.flatMap((g) => g.items);
 // old bookmarks (#tab=phone) from the previous dashboard
@@ -154,6 +155,18 @@ async function refreshRepCount() {
   } catch { /* no Supabase: no badge */ }
 }
 
+// the system's alerts (13.12): a red bar for admins while one holds (credits running out, a service down)
+async function refreshAlerts() {
+  const bar = $("alertBar");
+  if (!isAdmin()) { bar.hidden = true; return; }
+  if (document.hidden) return;
+  try {
+    const { alerts } = await get("/api/admin/alerts");
+    bar.innerHTML = alerts.map((a) => `<div>🔴 ${esc(a.text)}</div>`).join("");
+    bar.hidden = !alerts.length;
+  } catch { /* the next time */ }
+}
+
 // ------------------------------------------------------------------ theme
 function effectiveTheme() {
   const t = document.documentElement.dataset.theme;
@@ -241,6 +254,8 @@ function boot() {
   setInterval(renderTop, 1000); // the live call's clock
   refreshRepCount();
   setInterval(refreshRepCount, 30_000);
+  refreshAlerts();
+  setInterval(refreshAlerts, 60_000);
   show(routeId());
 }
 

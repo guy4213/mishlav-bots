@@ -24,6 +24,7 @@ import { registerStudyDayRoutes } from "./routes/study-days";
 import { registerTestRoutes } from "./routes/test";
 import { registerToolRoutes } from "./routes/tools";
 import { type LogStore, pinoText, ServerLog, tapConsole } from "./serverlog";
+import { Alerts, startChecks } from "./alerts";
 import { SessionStore } from "./sessions";
 import { TestDialer, type TestDialerStore } from "./test-dialer";
 import { type WhatsAppSender, whatsappSenderFromEnv } from "./whatsapp";
@@ -73,6 +74,8 @@ export interface BuildOptions {
   users?: UserStore;
   /** main.ts only: the process's console output goes into the dashboard's log too */
   tapConsole?: boolean;
+  /** the hourly checks of the providers' credits (alerts.ts): the real server only */
+  alertChecks?: boolean;
 }
 
 /** Paths without a login: health check, the dashboard's static files (no data), logging in / out, and the Gold API
@@ -296,7 +299,26 @@ export async function buildServer(config: AppConfig, opts: BuildOptions = {}): P
       serverLog.push("whatsapp", `[whatsapp] ${text}`); // numbers are masked by the sender
       app.log.info(`[whatsapp] ${text}`);
     });
+  // the system's alerts (credits, a service down, a WhatsApp not sent): the admins' red bar, and their WhatsApp once
+  // the template is approved (settings whatsapp.alert_template + the phone in the admins' settings)
+  const alerts = new Alerts({
+    now,
+    log: (text) => serverLog.push("server", text),
+    send: async (text) => {
+      const template = config.settings.whatsapp.alert_template;
+      const phone = template ? (await opts.contacts?.adminSettings?.().catch(() => null))?.alert_phone : null;
+      if (!template || !phone) return false;
+      const r = await whatsapp.sendLink(phone, { template, body: [text.replace(/[\r\n\t]+/g, " ").replace(/ {2,}/g, " ").trim()] });
+      if (!r.ok) throw new Error(r.error);
+      return r.sent;
+    },
+  });
+  if (opts.alertChecks) {
+    const stop = startChecks(env, alerts, (text) => serverLog.push("server", text));
+    app.addHook("onClose", async () => stop());
+  }
   await registerToolRoutes(app, {
+    alerts,
     knowledge,
     settings: config.settings,
     now,
@@ -308,6 +330,9 @@ export async function buildServer(config: AppConfig, opts: BuildOptions = {}): P
     onToolCall: (callId, tool, ok, error) => serverLog.push(ok ? "tool" : "error", `🔧 ${tool} ${ok ? "✓" : `✗ ${error ?? ""}`}`, callId),
     // the automatic-dialing test can be run at any hour: its callbacks too
     anyHourCall: (callId) => testDialer?.isCurrentCall(callId) ?? false,
+    // a rep's callback: from the next business day, never two customers on the same minutes (admins' settings, 13.12).
+    // A rep task from up to an hour ago may still be on the phone.
+    ...(opts.contacts?.repRules && { repRules: () => opts.contacts!.repRules!(new Date(now().getTime() - 3600_000)) }),
   });
   await registerTestRoutes(app, {
     sessions,
@@ -322,9 +347,10 @@ export async function buildServer(config: AppConfig, opts: BuildOptions = {}): P
     settings: config.settings,
   });
   await registerDashboardRoutes(app, { config, sessions, now, env: opts.env, manualInputsPath: opts.manualInputsPath });
-  await registerPhoneRoutes(app, phone, { contacts, settings: config.settings, transcriptsDir, knowledge: () => knowledge, now });
+  await registerPhoneRoutes(app, phone, { alerts, contacts, settings: config.settings, transcriptsDir, knowledge: () => knowledge, now });
   await registerAuthRoutes(app, { users, now, log: (text) => serverLog.push("server", text), server: serverVersion(config.repoRoot, now(), opts.env ?? process.env) });
   await registerAdminRoutes(app, {
+    alerts,
     dialer,
     contacts: opts.contacts,
     admin: opts.admin,

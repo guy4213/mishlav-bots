@@ -1,9 +1,14 @@
 import {
   businessDaysLater,
+  ceilToMinutes,
   type ClosedReason,
   formatHebrew,
   formatLocalIso,
+  nextBusinessDayStart,
+  nextOpenSlot,
   parseRequestedTime,
+  repCallbackTime,
+  type RepRules,
   resolveCallback,
   type Settings,
   type ToolInputSchemas,
@@ -49,6 +54,11 @@ export interface ToolContext {
    * its phone in Supabase; a scenario call on the line -> the number dialed. null: unknown.
    */
   recipient?: string | null;
+  /**
+   * The rep-callback rules (the admins' settings) and the open rep tasks' times, from Supabase (13.12): a rep calls
+   * back from the next business day, never two customers on the same minutes. None / null: the time as asked.
+   */
+  repRules?: () => Promise<RepRules | null>;
 }
 
 export type ToolResponse = { ok: true; [k: string]: unknown } | { ok: false; error: string; message_he: string; [k: string]: unknown };
@@ -386,7 +396,7 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
 
   // The rep calls back the number on file, at the time the customer chose (none = as soon as possible).
   // Nothing else to ask (the bot once invented a "which department?" question). Part 4: a note on the lead.
-  request_human(input, ctx) {
+  async request_human(input, ctx) {
     // the study day the customer chose goes into the rep's note (bot_tool_event); an unknown id is just left out
     const chosen = input.day_id ? ctx.knowledge.days.get(input.day_id) : undefined;
     const dayNote = chosen ? { day_he: dayNoteHe(chosen) } : {};
@@ -399,7 +409,13 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
         message_he: "נרשם שנציג יחזור ללקוח עם תשובה לשאלה הזו. לומר לו את זה ולהמשיך בשיחה – השאלה לא סוגרת את השיחה.",
       };
     }
-    if (input.asap) return { ok: true, status: "handed_to_rep", ...dayNote, ...closing(SAY_HANDED_TO_REP) };
+    const rules = await ctx.repRules?.().catch(() => null) ?? null;
+    if (input.reason === "course_interest") return courseInterest(input, ctx, rules, dayNote);
+    if (input.asap) {
+      // the first free time (from the next business day when that rule is on); the sentence stays "בהקדם"
+      const at = rules ? repCallbackTime(asapBase(ctx, rules), ctx.now(), ctx.settings.business_hours, rules) : null;
+      return { ok: true, status: "handed_to_rep", ...dayNote, ...(at ? scheduledFields(at, ctx) : {}), ...closing(SAY_HANDED_TO_REP) };
+    }
     if (input.requested_time === undefined && input.in_minutes === undefined) {
       // no time yet: on a real call the bot asked "when?" and handed off in the same breath, then hung up
       return {
@@ -410,9 +426,23 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
           "אחרי שענה – לקרוא שוב עם המועד, או עם asap אם אמר שלא משנה לו.",
       };
     }
-    const t = resolveTime(input, ctx);
-    if (!t.ok) return t.response;
-    return { ok: true, status: "handed_to_rep", ...dayNote, ...t.fields, ...closing(sayHandedToRepAt(t.scheduled, ctx.now(), tz(ctx))) };
+    const r = resolveRequested(input, ctx);
+    if (r.kind === "response") return r.response;
+    const fields = (at: Date) => ({ requested_time: r.requestedIso, ...scheduledFields(at, ctx) });
+    if (!rules) {
+      if (r.kind === "alternative") return alternative(r.why, r.reason, fields(r.scheduled), r.scheduled, ctx);
+      return { ok: true, status: "handed_to_rep", ...dayNote, ...fields(r.scheduled), ...closing(sayHandedToRepAt(r.scheduled, ctx.now(), tz(ctx))) };
+    }
+    const at = repCallbackTime(r.scheduled, ctx.now(), ctx.settings.business_hours, rules);
+    // outside business hours etc.: the alternative already keeps the rep rules, so the next call isn't moved again
+    if (r.kind === "alternative") return alternative(r.why, r.reason, fields(at), at, ctx);
+    const dayMoved = rules.nextDayOnly && r.scheduled.getTime() < nextBusinessDayStart(ctx.now(), ctx.settings.business_hours).getTime();
+    const shift = at.getTime() - r.scheduled.getTime();
+    if (shift === 0 || (!dayMoved && shift <= REP_SHIFT_OK_MS)) {
+      // a few minutes later than asked (the rep before is still on the phone): just booked, the sentence says when
+      return { ok: true, status: "handed_to_rep", ...dayNote, ...fields(at), ...closing(sayHandedToRepAt(at, ctx.now(), tz(ctx))) };
+    }
+    return alternative(dayMoved ? REP_NEXT_DAY_WHY : REP_TAKEN_WHY, dayMoved ? "next_day_only" : "taken", fields(at), at, ctx);
   },
 
   // The model often calls the tools first and speaks after their results (ElevenLabs always does), so
@@ -425,14 +455,37 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
 
 const tz = (ctx: ToolContext) => ctx.settings.business_hours.timezone;
 
+/** A rep's callback moved by up to this much from the time asked for is just booked (the sentence says the real
+ * time); more is offered to the customer first. */
+const REP_SHIFT_OK_MS = 30 * 60_000;
+const REP_NEXT_DAY_WHY = "בתקופה הזו נציג חוזר רק מיום העסקים הבא.";
+const REP_TAKEN_WHY = "במועד הזה הנציגים כבר תפוסים.";
+
+/** "As soon as possible": the first business time after the minimum lead - the next business day's opening when
+ * the rule says so (not the same hour tomorrow). */
+function asapBase(ctx: ToolContext, rules: RepRules | null): Date {
+  const bh = ctx.settings.business_hours;
+  const soon = nextOpenSlot(ceilToMinutes(new Date(ctx.now().getTime() + ctx.settings.callback.min_lead_minutes * 60_000), 5), bh);
+  if (!rules?.nextDayOnly) return soon;
+  const first = nextBusinessDayStart(ctx.now(), bh);
+  return soon.getTime() < first.getTime() ? first : soon;
+}
+
+const scheduledFields = (at: Date, ctx: ToolContext) => ({
+  scheduled_time: formatLocalIso(at, tz(ctx)),
+  scheduled_time_he: formatHebrew(at, tz(ctx)),
+});
+
+type Resolved =
+  | { kind: "response"; response: ToolResponse }
+  | { kind: "accepted"; scheduled: Date; requestedIso: string }
+  | { kind: "alternative"; scheduled: Date; requestedIso: string; why: string; reason: string };
+
 /**
- * The customer's callback time (schedule_callback, request_human): accepted -> the booked time; otherwise the
- * whole tool answer (invalid, too far, or an alternative to propose - with the real reason).
+ * The customer's callback time (schedule_callback, request_human): accepted, an alternative to propose (with the real
+ * reason), or the whole tool answer (invalid, too far).
  */
-function resolveTime(
-  input: { requested_time?: string; in_minutes?: number },
-  ctx: ToolContext,
-): { ok: true; scheduled: Date; fields: Record<string, string> } | { ok: false; response: ToolResponse } {
+function resolveRequested(input: { requested_time?: string; in_minutes?: number }, ctx: ToolContext): Resolved {
   const { settings, now } = ctx;
   const zone = tz(ctx);
   const requested =
@@ -441,14 +494,14 @@ function resolveTime(
       : parseRequestedTime(input.requested_time ?? "", zone);
   if (!requested) {
     return {
-      ok: false,
+      kind: "response",
       response: { ok: false, error: "invalid_time", message_he: "המועד לא בפורמט תקין. לשלוח ISO, למשל 2026-11-17T10:00:00." },
     };
   }
   const r = resolveCallback(requested, now(), settings.business_hours, settings.callback);
   if (r.status === "error") {
     return {
-      ok: false,
+      kind: "response",
       response: {
         ok: false,
         error: r.error,
@@ -456,22 +509,59 @@ function resolveTime(
       },
     };
   }
-  const fields = {
-    requested_time: input.requested_time ?? formatLocalIso(requested, zone),
-    scheduled_time: formatLocalIso(r.scheduled, zone),
-    scheduled_time_he: formatHebrew(r.scheduled, zone),
-  };
-  if (r.status === "accepted") return { ok: true, scheduled: r.scheduled, fields };
+  const requestedIso = input.requested_time ?? formatLocalIso(requested, zone);
+  if (r.status === "accepted") return { kind: "accepted", scheduled: r.scheduled, requestedIso };
+  // the real reason: "in 10 minutes" at 12:13 was once refused as "outside business hours"
+  return { kind: "alternative", scheduled: r.scheduled, requestedIso, why: ALTERNATIVE_WHY[r.reason](hoursHe(settings.business_hours)), reason: r.reason };
+}
+
+/** A time to propose to the customer instead of the one asked for. */
+function alternative(why: string, reason: string, fields: Record<string, string>, at: Date, ctx: ToolContext): ToolResponse {
   return {
-    ok: false,
-    response: {
-      ok: true,
-      status: "alternative",
-      reason: r.reason,
-      ...fields,
-      // the real reason: "in 10 minutes" at 12:13 was once refused as "outside business hours"
-      message_he: `${ALTERNATIVE_WHY[r.reason](hoursHe(settings.business_hours))} המועד הקרוב האפשרי: ${whenHe(r.scheduled, now(), zone)}. להציע אותו ללקוח, ואם מסכים – לקרוא שוב עם המועד הזה.`,
-    },
+    ok: true,
+    status: "alternative",
+    reason,
+    ...fields,
+    message_he: `${why} המועד הקרוב האפשרי: ${whenHe(at, ctx.now(), tz(ctx))}. להציע אותו ללקוח, ואם מסכים – לקרוא שוב עם המועד הזה.`,
+  };
+}
+
+/** schedule_callback: the booked time, or the whole tool answer. */
+function resolveTime(
+  input: { requested_time?: string; in_minutes?: number },
+  ctx: ToolContext,
+): { ok: true; scheduled: Date; fields: Record<string, string> } | { ok: false; response: ToolResponse } {
+  const r = resolveRequested(input, ctx);
+  if (r.kind === "response") return { ok: false, response: r.response };
+  const fields = { requested_time: r.requestedIso, ...scheduledFields(r.scheduled, ctx) };
+  if (r.kind === "accepted") return { ok: true, scheduled: r.scheduled, fields };
+  return { ok: false, response: alternative(r.why, r.reason, fields, r.scheduled, ctx) };
+}
+
+/**
+ * Another course (Guy, 13.12): a rep calls back about it, and the call goes on - the customer may still register for
+ * a study day (the link or the company form). The time they gave is kept (by the rep rules, without asking again);
+ * no time: the first free one. Never "when should the rep call?" in the middle of a registration.
+ */
+function courseInterest(
+  input: { requested_time?: string; in_minutes?: number },
+  ctx: ToolContext,
+  rules: RepRules | null,
+  dayNote: { day_he?: string },
+): ToolResponse {
+  const r = input.requested_time !== undefined || input.in_minutes !== undefined ? resolveRequested(input, ctx) : null;
+  const asked = r && r.kind !== "response" ? r.scheduled : null;
+  const base = asked ?? asapBase(ctx, rules);
+  const at = rules ? repCallbackTime(base, ctx.now(), ctx.settings.business_hours, rules) : base;
+  const when = asked ? ` ${whenHe(at, ctx.now(), tz(ctx))}` : "";
+  return {
+    ok: true,
+    status: "handed_to_rep",
+    ...dayNote,
+    ...(asked || rules ? scheduledFields(at, ctx) : {}),
+    message_he:
+      `נרשם שנציג יחזור ללקוח${when} לגבי הקורס. אם עוד לא אמרת לו – לומר את זה במשפט אחד${when ? ", עם המועד" : ""}, ולהמשיך בשיחה: ` +
+      "אם הוא רוצה להירשם ליום עיון – להמשיך ברישום (פרטי – קישור, דרך החברה – טופס). לא לשאול מתי נוח שהנציג יחזור – זה לא סוגר את השיחה.",
   };
 }
 
