@@ -62,11 +62,14 @@ const BARGE_MS = 600; // 600 ms of continuous speech cuts the bot off (a lone "�
 const WORD_GAP_MS = 400; // a shorter pause is still the same sentence ("רגע... רגע" cuts in too)
 const ANSWER_MS = 1000; // speech in the last second before the bot finished is sent when it finishes
 // With the caller's own transcription (overlap-judge.js) the bot isn't cut by length: what the caller said over it is
-// transcribed once they pause (WORD_GAP_MS) and judged by its meaning - a "כן", "מושלם" or a cough lets it go on, a
+// transcribed once they pause (OVERLAP_GAP_MS) and judged by its meaning - a "כן", "מושלם" or a cough lets it go on, a
 // question stops it. Until the answer comes the caller's audio is kept (up to HELD_MAX_MS), so a stop sends all of it.
 const HELD_MAX_MS = 8000;
-// ...but someone talking on this long over the bot is taking the turn: it stops without waiting for the meaning
-const LONG_OVERLAP_MS = 2500;
+// ...but someone talking on this long over the bot is taking the turn: it stops without waiting for the meaning.
+// 13.12: 1 s (was 2.5 s) - judging takes ~1 s after the caller's pause (200 ms of it, ~0.3 s for the words, ~0.5 s for
+// the judge), felt as delay on "באיזה מלון אתם?"; a longer sentence now stops the bot while it's said. The cost: a long
+// "כן כן כן, אני אומר כן" stops it too.
+const LONG_OVERLAP_MS = 1000;
 const RAW_PREROLL_FRAMES = 10; // 200 ms before the voice, for the transcription
 const OVERLAP_GAP_MS = 200; // the caller's pause that ends their words over the bot (13.12: 400 ms was felt as delay)
 const FINAL_WAIT_MS = 250; // at that pause, how long the final transcript may take before the words-so-far are used
