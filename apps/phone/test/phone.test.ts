@@ -1638,10 +1638,10 @@ describe("call agent", () => {
         live.emit("audio", second());
         live.emit("turnComplete");
         await line(rtp, at(0), 300);
-        await line(rtp, at(0.05), 550); // "רגע, אני" from mid-sentence to near its end: cuts in (over 200 ms, 13.12)
+        await line(rtp, at(0.05), 550); // "רגע, אני" from mid-sentence to near its end, too short to cut in
         await line(rtp, at(0), 1000);
         expect(live.voiced / 8).toBeGreaterThan(400); // Gemini heard him
-        expect(lines.some((t) => /bot stopped/.test(t))).toBe(true);
+        expect(lines.some((t) => /talked over the bot's end/.test(t))).toBe(true);
         agent.end();
       });
 
@@ -1924,31 +1924,7 @@ describe("call agent", () => {
       expect(heardPart("אחת שתיים", 0, 100)).toBe("");
     });
 
-    it("after the opening, a short question cuts the bot and reaches Gemini; a bare 'כן' doesn't (13.12)", async () => {
-      const live = new FakeLive();
-      const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 0 });
-      const rtp = new FakeRtp();
-      agent.start(rtp);
-      const lines: string[] = [];
-      agent.on("line", (l: { text: string }) => lines.push(l.text));
-      live.emit("audio", Buffer.alloc(24000 * 1 * 2, 1)); // the opening, played to its end
-      live.emit("turnComplete");
-      while (rtp.nextFrame());
-      rtp.nextFrame();
-      await pause(rtp, 600);
-      live.emit("audio", longAnswer()); // the bot's next sentence
-      live.emit("turnComplete");
-      rtp.nextFrame();
-      await talk(rtp, 120); // "כן"
-      await pause(rtp, 500);
-      expect(agent.queued).toBeGreaterThan(0); // the bot goes on
-      await talk(rtp, 300); // "איזה מלון?"
-      expect(agent.queued).toBe(0); // cut: the bot answers it
-      expect(lines.some((t) => /bot stopped/.test(t))).toBe(true);
-      agent.end();
-    });
-
-    it("in the opening, a short word (\"הלו\") doesn't cut the bot; words with short pauses between them do", async () => {
+    it("a short word (\"כן\") doesn't cut the bot; words with short pauses between them do", async () => {
       const live = new FakeLive();
       const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 0 });
       const rtp = new FakeRtp();

@@ -56,15 +56,9 @@ const GENDER_HE = { male: 'גבר', female: 'אישה' };
 // bot's sentence is sent when the bot finishes: it is probably the answer. Length = continuous speech
 // (short gaps between words don't break it).
 const HOLD_MS = 2000; // the last 2 s the caller said are kept, and sent when they cut in
-// 200 ms of continuous speech cuts the bot off; a bare "כן" / "אהה" (100-200 ms) doesn't. It was 600 ms: a short
-// question over the bot ("ואיזה מלון?", "זה גם בזום, נכון?", "שנייה, מה הלו"ז?") came in pieces under it and was
-// dropped - the bot went on as if nothing was said (13.12, Eden asked which hotel again and again). Played to the
-// Live model with the call so far (13.12, 10 real moments), it answered 4 of 5 such questions right and went on
-// after 5 of 5 "כן כן" / "הבנתי" / "מושלם": the bot decides, not a word list.
-const BARGE_MS = 200;
-// The opening keeps 600 ms: a "הלו" over "היי גיא, כאן נועה…" must not cut the introduction (26.11, 17:34: cut
-// there, it started the opening over and over). Its echo level isn't known yet either.
-const OPENING_BARGE_MS = 600;
+const BARGE_MS = 600; // 600 ms of continuous speech cuts the bot off (a lone "מעולה" is ~0.5 s)
+// (v2.5 tried 200 ms after the opening: coughs and "כן" stopped the bot 5 times in a minute, 13.12 15:06. By length
+// alone a cough or "בסדר גמור" can't be told from "איזה מלון?".)
 const WORD_GAP_MS = 400; // a shorter pause is still the same sentence ("רגע... רגע" cuts in too)
 const ANSWER_MS = 1000; // speech in the last second before the bot finished is sent when it finishes
 // ...but only speech that STARTED near the bot's end. In a room with echo (speakerphone, 30.11) the bot's own voice
@@ -1225,7 +1219,7 @@ export class CallAgent extends EventEmitter {
     if (!voiced) return false;
     if (!s || now - s.last > WORD_GAP_MS) this.seg = { start: now, last: now, peak: level, noted: false };
     else Object.assign(s, { last: now, peak: Math.max(s.peak, level) });
-    return now - this.seg.start + 20 >= (this.botEndedAt ? BARGE_MS : OPENING_BARGE_MS); // the bot's first sentence: the opening
+    return now - this.seg.start + 20 >= BARGE_MS;
   }
 
   /** The caller's own level (the typical one of their speech while the bot is silent); null until 0.5 s of it. */
