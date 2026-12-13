@@ -114,6 +114,22 @@ describe("the meaning of the caller's words over the bot (Gemini text)", () => {
     expect(seen[0]).toContain("«איזה מלון?»");
   });
 
+  it("asks one model at a time: the second only when the first fails (a quota answer)", async () => {
+    const asked: string[] = [];
+    const fetchImpl = (async (url: string) => {
+      asked.push(url.match(/models\/([^:]+)/)![1]);
+      if (asked.length === 1) return { ok: false, status: 429, json: async () => ({}) };
+      return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: '{"decision":"continue"}' }] } }] }) };
+    }) as unknown as typeof fetch;
+    const judge = geminiOverlapJudge({ apiKey: "g", models: ["a", "b"], fetchImpl });
+    expect(await judge({ botSaid: "", callerSaid: "כן" })).toBe("continue");
+    expect(asked).toEqual(["a", "b"]);
+    const once: string[] = [];
+    const ok = geminiOverlapJudge({ apiKey: "g", models: ["a", "b"], fetchImpl: fake("stop", once) });
+    await ok({ botSaid: "", callerSaid: "מה?" });
+    expect(once).toHaveLength(1); // the first answered: the second isn't asked
+  });
+
   it("an answer that is neither: an error (the line goes by length)", async () => {
     const judge = geminiOverlapJudge({ apiKey: "g", fetchImpl: fake("maybe") });
     await expect(judge({ botSaid: "", callerSaid: "כן" })).rejects.toThrow(/no decision/);

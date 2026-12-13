@@ -14,7 +14,9 @@ const KEEPALIVE_MS = 10000; // Scribe wants a message now and then, not a ping
 const TEXT_TIMEOUT_MS = 2000;
 const JUDGE_TIMEOUT_MS = 2000;
 
-const MODELS = ['gemini-3.1-flash-lite', 'gemini-flash-lite-latest']; // as the line's summaries: the first answer wins
+// One after the other, not both at once: on the free tier (about 15 a minute) asking two models counts every moment
+// twice. The second is asked only if the first fails (a quota or overload answer comes back within ~0.3 s).
+const MODELS = ['gemini-flash-lite-latest', 'gemini-3.1-flash-lite'];
 const GEMINI_URL = (model) => `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 const ASK =
   'שיחת טלפון בעברית: נציגה (בוט) של מכללת מישלב מדברת עם לקוח, ובאמצע המשפט שלה הלקוח אמר משהו.\n' +
@@ -24,9 +26,9 @@ const ASK =
   'וגם אם מה שנשמע הוא בעצם מילים מהמשפט של הנציגה עצמה (ההד שלה על הקו).\n' +
   'stop – כל דבר שהנציגה צריכה לעצור ולהגיב עליו: שאלה, התנגדות, בקשה, תיקון, שהוא לא שומע, שתחכה רגע.';
 
-/** (args: { botSaid, callerSaid }) => Promise<'stop' | 'continue'>; throws on failure / timeout. */
+/** (args: { botSaid, callerSaid }) => Promise<'stop' | 'continue'>; throws on failure / timeout (for all the models together). */
 export function geminiOverlapJudge({ apiKey, models = MODELS, timeoutMs = JUDGE_TIMEOUT_MS, fetchImpl = fetch }) {
-  const ask = async (model, text) => {
+  const ask = async (model, text, ms) => {
     const res = await fetchImpl(GEMINI_URL(model), {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
@@ -39,7 +41,7 @@ export function geminiOverlapJudge({ apiKey, models = MODELS, timeoutMs = JUDGE_
           responseSchema: { type: 'OBJECT', properties: { decision: { type: 'STRING', enum: ['continue', 'stop'] } }, required: ['decision'] },
         },
       }),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(ms),
     });
     if (!res.ok) throw new Error(`Gemini answered HTTP ${res.status}`);
     const body = await res.json();
@@ -48,11 +50,20 @@ export function geminiOverlapJudge({ apiKey, models = MODELS, timeoutMs = JUDGE_
     if (decision !== 'stop' && decision !== 'continue') throw new Error(`no decision in the answer: ${part.slice(0, 80)}`);
     return decision;
   };
-  return ({ botSaid, callerSaid }) => {
+  return async ({ botSaid, callerSaid }) => {
     const text = ASK.replace('{bot}', botSaid || '(לא ידוע)').replace('{caller}', callerSaid);
-    return Promise.any(models.map((m) => ask(m, text))).catch((err) => {
-      throw new Error(err.errors?.map((e) => e.message).join(' / ') || err.message);
-    });
+    const deadline = Date.now() + timeoutMs;
+    const errors = [];
+    for (const m of models) {
+      const left = deadline - Date.now();
+      if (left < 100) break;
+      try {
+        return await ask(m, text, left);
+      } catch (err) {
+        errors.push(`${m}: ${err.message}`);
+      }
+    }
+    throw new Error(errors.join(' / ') || 'no time left to ask');
   };
 }
 
