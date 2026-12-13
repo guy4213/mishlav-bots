@@ -1943,6 +1943,135 @@ describe("call agent", () => {
     });
   });
 
+  describe("words over the bot judged by meaning (transcription + judge, 13.12)", () => {
+    const voice = new Int16Array(160).fill(3000);
+    const quiet = new Int16Array(160);
+    const frames = async (rtp: FakeRtp, f: Int16Array, ms: number) => {
+      const end = performance.now() + ms;
+      while (performance.now() < end) {
+        rtp.emit("audio", f);
+        await wait(20);
+      }
+    };
+    /** Live that counts the voiced samples Gemini got. */
+    class EarLive extends FakeLive {
+      voiced = 0;
+      sendAudio = (b: Buffer) => {
+        for (let i = 0; i + 1 < b.length; i += 2) if (b.readInt16LE(i) !== 0) this.voiced++;
+      };
+    }
+    /** A transcription that hears `text` (null: none in time), and a judge with a fixed decision. */
+    const overlapOf = (text: string | null, decision = "continue") => {
+      const judged: { botSaid: string; callerSaid: string }[] = [];
+      const stream = { ready: true, sent: 0, open() {}, close() {}, begin() {}, audio() { this.sent++; }, finish: async () => text };
+      return { judged, overlap: { stream, judge: async (a: { botSaid: string; callerSaid: string }) => (judged.push(a), decision) } };
+    };
+    /** The opening played to its end, then a long sentence of the bot that stays on the line. */
+    const setup = async (overlap: unknown) => {
+      const live = new EarLive();
+      const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 0, overlap });
+      const rtp = new FakeRtp();
+      agent.start(rtp);
+      const lines: string[] = [];
+      agent.on("line", (l: { text: string }) => lines.push(l.text));
+      live.emit("audio", Buffer.alloc(24000 * 1 * 2, 1));
+      live.emit("turnComplete");
+      while (rtp.nextFrame());
+      rtp.nextFrame();
+      await frames(rtp, quiet, 300);
+      live.emit("audio", Buffer.alloc(24000 * 6 * 2, 1));
+      live.emit("turnComplete");
+      rtp.nextFrame();
+      return { live, agent, rtp, lines };
+    };
+
+    it("a question, short as it is, stops the bot and all of it reaches Gemini", async () => {
+      const { judged, overlap } = overlapOf("איזה מלון?", "stop");
+      const { live, agent, rtp, lines } = await setup(overlap);
+      await frames(rtp, voice, 300);
+      await frames(rtp, quiet, 700);
+      expect(judged[0]!.callerSaid).toBe("איזה מלון?");
+      expect(agent.queued).toBe(0);
+      expect(live.voiced / 8).toBeGreaterThan(250); // the question itself, not only what came after
+      expect(lines.some((t) => /«איזה מלון\?».*bot stopped/.test(t))).toBe(true);
+      agent.end();
+    });
+
+    it("'כן כן, הבנתי' over the bot - longer than the old 600 ms - lets it go on", async () => {
+      const { overlap } = overlapOf("כן כן, הבנתי", "continue");
+      const { live, agent, rtp, lines } = await setup(overlap);
+      await frames(rtp, voice, 900);
+      await frames(rtp, quiet, 700);
+      expect(agent.queued).toBeGreaterThan(0);
+      expect(live.voiced).toBe(0);
+      expect(lines.some((t) => /«כן כן, הבנתי».*bot went on/.test(t))).toBe(true);
+      agent.end();
+    });
+
+    it("no words (a cough): the bot goes on, nothing is asked", async () => {
+      const { judged, overlap } = overlapOf("");
+      const { agent, rtp, lines } = await setup(overlap);
+      await frames(rtp, voice, 300);
+      await frames(rtp, quiet, 700);
+      expect(judged).toEqual([]);
+      expect(agent.queued).toBeGreaterThan(0);
+      expect(lines.some((t) => /without words/.test(t))).toBe(true);
+      agent.end();
+    });
+
+    it("no transcription in time: by length, as before (700 ms stops it)", async () => {
+      const { overlap } = overlapOf(null);
+      const { agent, rtp, lines } = await setup(overlap);
+      await frames(rtp, voice, 700);
+      await frames(rtp, quiet, 700);
+      expect(agent.queued).toBe(0);
+      expect(lines.some((t) => /no transcription in time.*\(by length\)/.test(t))).toBe(true);
+      agent.end();
+    });
+
+    it("talking on over the bot takes the turn without waiting for the meaning", async () => {
+      const { judged, overlap } = overlapOf("כן", "continue");
+      const { agent, rtp } = await setup(overlap);
+      await frames(rtp, voice, 2700);
+      expect(agent.queued).toBe(0);
+      expect(judged).toEqual([]);
+      agent.end();
+    });
+
+    it("the bot ends while the words are judged: they reach Gemini, not dropped", async () => {
+      let answer: (t: string) => void = () => {};
+      const stream = { ready: true, open() {}, close() {}, begin() {}, audio() {}, finish: () => new Promise<string>((r) => (answer = r)) };
+      const { live, agent, rtp, lines } = await setup({ stream, judge: async () => "stop" });
+      await frames(rtp, voice, 300);
+      await frames(rtp, quiet, 500); // judging now: no answer yet
+      while (rtp.nextFrame()); // the bot's sentence ends
+      rtp.nextFrame();
+      await frames(rtp, quiet, 600);
+      expect(live.voiced / 8).toBeGreaterThan(250);
+      expect(lines.some((t) => /ended while the caller's words over it were being checked/.test(t))).toBe(true);
+      answer("איזה מלון?"); // late: ignored
+      await wait(50);
+      expect(lines.filter((t) => /bot stopped/.test(t))).toEqual([]);
+      agent.end();
+    });
+
+    it("the opening is still cut by length: a 'הלו' over it doesn't stop it, the judge isn't asked", async () => {
+      const { judged, overlap } = overlapOf("הלו", "stop");
+      const live = new EarLive();
+      const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 0, overlap });
+      const rtp = new FakeRtp();
+      agent.start(rtp);
+      live.emit("audio", Buffer.alloc(24000 * 3 * 2, 1));
+      live.emit("turnComplete");
+      rtp.nextFrame();
+      await frames(rtp, voice, 300);
+      await frames(rtp, quiet, 700);
+      expect(agent.queued).toBeGreaterThan(0);
+      expect(judged).toEqual([]);
+      agent.end();
+    });
+  });
+
   describe("street noise (the noise filter, RNNoise)", () => {
     // a person talking (synthetic speech, 8 kHz) and car-like rumble (brown noise), as 20 ms frames
     const pcm = readFileSync(join(__dirname, "fixtures", "speech-8k.pcm"));

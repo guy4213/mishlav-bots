@@ -34,6 +34,7 @@ const GENDER_REMINDER = {
   unknown: 'לא ידוע אם הלקוח גבר או אישה – משפטים שלא פונים בזכר או בנקבה.',
 };
 import { RtpSession } from './rtp.js';
+import { checkOverlap, createOverlap } from './overlap-judge.js';
 import { buildSdp, pickCodec, SipUA } from './sip.js';
 
 const RECENT = 400; // log lines kept in memory for the dashboard
@@ -42,6 +43,8 @@ const RECENT = 400; // log lines kept in memory for the dashboard
 export function phoneEnv(env = process.env, root) {
   return {
     apiKey: env.GOOGLE_API_KEY || env.GEMINI_API_KEY,
+    // the caller's words over the bot, transcribed (ElevenLabs Scribe) and judged by meaning (overlap-judge.js); none: by length
+    elevenLabsKey: env.ELEVENLABS_API_KEY,
     model: env.PHONE_GEMINI_MODEL || DEFAULT_PHONE_MODEL,
     voice: env.PHONE_VOICE || env.GEMINI_VOICE || DEFAULT_VOICE,
     // every call is recorded (logs/recordings, then the tools server keeps it in Supabase); PHONE_RECORD=0: none
@@ -159,6 +162,7 @@ export class PhoneLine extends EventEmitter {
       this.ua = null;
       throw new Error(this.error);
     }
+    checkOverlap({ elevenLabsKey: e.elevenLabsKey, googleKey: e.apiKey, log: (text) => this.log(text, null) }); // logs whether it works, before the first call
     this.fixed.prepare(e.voice); // ready before the first call needs it
     if (this.answer && !byIp) {
       this.ua.on('incoming', (call) => this._incoming(call).catch((err) => this.log(`❌ ${err.message}`)));
@@ -384,9 +388,10 @@ export class PhoneLine extends EventEmitter {
       denoiser,
       manualVad: e.manualVad,
       linkSending: () => this.fixed.linkSending(callVoice),
+      overlap: createOverlap({ elevenLabsKey: e.elevenLabsKey, googleKey: e.apiKey, log: (text) => this.log(text, callId) }),
     });
     if (this.call?.id === callId) this.call.firstName = ctx.variables.first_name;
-    this.log(`call ${callId}: scenario ${ctx.scenario ?? '-'}, first_name ${ctx.variables.first_name} (${GENDER_HE[customerGender] ?? customerGender}), day ${ctx.variables.interested_day_id}, model ${callModel}, voice ${callVoice}, noise filter ${denoiser ? 'on' : 'off'}, turns by ${e.manualVad ? 'the line' : 'Gemini'}`, callId);
+    this.log(`call ${callId}: scenario ${ctx.scenario ?? '-'}, first_name ${ctx.variables.first_name} (${GENDER_HE[customerGender] ?? customerGender}), day ${ctx.variables.interested_day_id}, model ${callModel}, voice ${callVoice}, noise filter ${denoiser ? 'on' : 'off'}, turns by ${e.manualVad ? 'the line' : 'Gemini'}, words over the bot ${e.elevenLabsKey ? 'judged by meaning (ElevenLabs)' : 'by length'}`, callId);
     return { callId, tools, session, agent, scenario: ctx.scenario, model: callModel };
   }
 

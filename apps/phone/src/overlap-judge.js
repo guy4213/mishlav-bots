@@ -1,0 +1,249 @@
+// Words the caller says while the bot talks: stop for them, or go on? (13.12) By length alone a cough or a "בסדר גמור"
+// can't be told from "איזה מלון?" (200 ms cut the bot on coughs; 600 ms dropped short questions), and Gemini's own
+// transcript of the caller is too weak to tell (it gave "ג'ורג'ה מלון", "כן", "לוד"). So, as voice platforms do: a
+// dedicated streaming transcription of the caller (ElevenLabs Scribe v2 Realtime: on 10 real moments it wrote every
+// one right, word for word, and nothing for a cough), then the meaning of those words, judged by a small Gemini text
+// model with the bot's own sentence: listening / agreeing -> the bot goes on; anything it should answer -> it stops.
+// No word list: no words at all (a cough, noise) is the only rule here.
+
+const SCRIBE_URL = 'wss://api.elevenlabs.io/v1/speech-to-text/realtime';
+const SAMPLE_RATE = 8000;
+const CHUNK_SAMPLES = 800; // 100 ms per message
+const MIN_COMMIT_SAMPLES = 2400; // Scribe closes the session on a commit of under 0.3 s of audio: padded with silence
+const KEEPALIVE_MS = 10000; // Scribe wants a message now and then, not a ping
+const TEXT_TIMEOUT_MS = 2000;
+const JUDGE_TIMEOUT_MS = 2000;
+
+const MODELS = ['gemini-3.1-flash-lite', 'gemini-flash-lite-latest']; // as the line's summaries: the first answer wins
+const GEMINI_URL = (model) => `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+const ASK =
+  'שיחת טלפון בעברית: נציגה (בוט) של מכללת מישלב מדברת עם לקוח, ובאמצע המשפט שלה הלקוח אמר משהו.\n' +
+  'המשפט שהנציגה אומרת עכשיו: «{bot}»\n' +
+  'מה שהלקוח אמר תוך כדי: «{caller}»\n\n' +
+  'continue – הלקוח רק מראה שהוא מקשיב, מבין או מסכים, והנציגה צריכה להמשיך את המשפט שלה. ' +
+  'וגם אם מה שנשמע הוא בעצם מילים מהמשפט של הנציגה עצמה (ההד שלה על הקו).\n' +
+  'stop – כל דבר שהנציגה צריכה לעצור ולהגיב עליו: שאלה, התנגדות, בקשה, תיקון, שהוא לא שומע, שתחכה רגע.';
+
+/** (args: { botSaid, callerSaid }) => Promise<'stop' | 'continue'>; throws on failure / timeout. */
+export function geminiOverlapJudge({ apiKey, models = MODELS, timeoutMs = JUDGE_TIMEOUT_MS, fetchImpl = fetch }) {
+  const ask = async (model, text) => {
+    const res = await fetchImpl(GEMINI_URL(model), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text }] }],
+        generationConfig: {
+          temperature: 0,
+          thinkingConfig: { thinkingLevel: 'minimal' },
+          responseMimeType: 'application/json',
+          responseSchema: { type: 'OBJECT', properties: { decision: { type: 'STRING', enum: ['continue', 'stop'] } }, required: ['decision'] },
+        },
+      }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) throw new Error(`Gemini answered HTTP ${res.status}`);
+    const body = await res.json();
+    const part = (body.candidates?.[0]?.content?.parts ?? []).find((p) => p.text && !p.thought)?.text ?? '';
+    const decision = JSON.parse(part).decision;
+    if (decision !== 'stop' && decision !== 'continue') throw new Error(`no decision in the answer: ${part.slice(0, 80)}`);
+    return decision;
+  };
+  return ({ botSaid, callerSaid }) => {
+    const text = ASK.replace('{bot}', botSaid || '(לא ידוע)').replace('{caller}', callerSaid);
+    return Promise.any(models.map((m) => ask(m, text))).catch((err) => {
+      throw new Error(err.errors?.map((e) => e.message).join(' / ') || err.message);
+    });
+  };
+}
+
+/**
+ * One call's streaming transcription of the caller (Scribe v2 Realtime, manual commits). Audio goes only while the
+ * caller talks over the bot: begin(), audio(frame)..., then finish() resolves with what they said ('' for no words,
+ * null if it failed or took too long).
+ */
+export class ScribeStream {
+  #ws = null;
+  #pending = []; // finish() waiting for their committed transcript, in order
+  #chunk = [];
+  #chunkSamples = 0;
+  #uncommitted = 0;
+  #keepalive = null;
+
+  constructor({ apiKey, language = 'he', log = () => {}, WebSocketImpl = globalThis.WebSocket }) {
+    this.apiKey = apiKey;
+    this.language = language;
+    this.log = log;
+    this.WebSocketImpl = WebSocketImpl;
+    this.ready = false;
+    this.broken = false; // an error said it won't work in this call (a bad key, no quota): the line judges by length
+  }
+
+  open() {
+    if (this.#ws || this.broken) return;
+    const q = new URLSearchParams({ model_id: 'scribe_v2_realtime', audio_format: `pcm_${SAMPLE_RATE}`, commit_strategy: 'manual', language_code: this.language });
+    let ws;
+    try {
+      ws = new this.WebSocketImpl(`${SCRIBE_URL}?${q}`, { headers: { 'xi-api-key': this.apiKey } });
+    } catch (err) {
+      this.#fail(`could not connect: ${err.message}`);
+      return;
+    }
+    this.#ws = ws;
+    ws.addEventListener('message', (ev) => {
+      let msg;
+      try {
+        msg = JSON.parse(typeof ev.data === 'string' ? ev.data : Buffer.from(ev.data).toString());
+      } catch {
+        return;
+      }
+      const type = msg.message_type;
+      if (type === 'session_started') {
+        this.ready = true;
+        return;
+      }
+      if (type === 'committed_transcript') {
+        this.#pending.shift()?.(String(msg.text ?? '').trim());
+        return;
+      }
+      if (type && type !== 'partial_transcript' && type !== 'committed_transcript_with_timestamps' && /error|exceeded|invalid|unauthor/i.test(type)) {
+        this.#fail(`${type}: ${msg.error ?? msg.message ?? ''}`.trim());
+      }
+    });
+    ws.addEventListener('error', () => {}); // 'close' follows
+    ws.addEventListener('close', (ev) => {
+      const wasReady = this.ready;
+      this.ready = false;
+      this.#ws = null;
+      clearInterval(this.#keepalive);
+      for (const done of this.#pending.splice(0)) done(null);
+      if (!this.closed && !this.broken) {
+        if (!wasReady) this.#fail(`closed before it started (${ev.code}${ev.reason ? `: ${ev.reason}` : ''})`);
+        else this.open(); // dropped mid-call: once more
+      }
+    });
+    this.#keepalive = setInterval(() => this.#send({ message_type: 'input_audio_chunk', audio_base_64: '', commit: false, sample_rate: SAMPLE_RATE }), KEEPALIVE_MS);
+    this.#keepalive.unref?.();
+  }
+
+  /** A new stretch of the caller's speech starts (what came before it was committed). */
+  begin() {
+    this.#chunk = [];
+    this.#chunkSamples = 0;
+  }
+
+  /** 20 ms of the caller (8 kHz). */
+  audio(samples) {
+    if (!this.ready) return;
+    this.#chunk.push(samples);
+    this.#chunkSamples += samples.length;
+    if (this.#chunkSamples >= CHUNK_SAMPLES) this.#flushChunk(false);
+  }
+
+  /** The caller stopped: what did they say? '' = no words; null = no answer in time. */
+  finish(timeoutMs = TEXT_TIMEOUT_MS) {
+    if (!this.ready) return Promise.resolve(null);
+    if (this.#uncommitted + this.#chunkSamples < MIN_COMMIT_SAMPLES) {
+      const pad = MIN_COMMIT_SAMPLES - this.#uncommitted - this.#chunkSamples;
+      this.#chunk.push(new Int16Array(pad));
+      this.#chunkSamples += pad;
+    }
+    this.#flushChunk(true);
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (text) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(text);
+      };
+      const timer = setTimeout(() => {
+        const i = this.#pending.indexOf(done);
+        if (i >= 0) this.#pending[i] = () => {}; // its answer, if it still comes, belongs to it - not to the next one
+        done(null);
+      }, timeoutMs);
+      this.#pending.push(done);
+    });
+  }
+
+  close() {
+    this.closed = true;
+    clearInterval(this.#keepalive);
+    for (const done of this.#pending.splice(0)) done(null);
+    try {
+      this.#ws?.close();
+    } catch {}
+    this.#ws = null;
+    this.ready = false;
+  }
+
+  #flushChunk(commit) {
+    const out = new Int16Array(this.#chunkSamples);
+    let o = 0;
+    for (const c of this.#chunk) {
+      out.set(c, o);
+      o += c.length;
+    }
+    this.#chunk = [];
+    this.#chunkSamples = 0;
+    this.#uncommitted = commit ? 0 : this.#uncommitted + out.length;
+    this.#send({
+      message_type: 'input_audio_chunk',
+      audio_base_64: Buffer.from(out.buffer, out.byteOffset, out.byteLength).toString('base64'),
+      commit,
+      sample_rate: SAMPLE_RATE,
+    });
+  }
+
+  #send(obj) {
+    if (this.#ws?.readyState === 1) this.#ws.send(JSON.stringify(obj));
+  }
+
+  #fail(reason) {
+    if (this.broken) return;
+    this.broken = true;
+    this.ready = false;
+    this.log(`⚠ the caller's transcription over the bot (ElevenLabs) is off for this call: ${reason}. Cutting in by length, as before`);
+    for (const done of this.#pending.splice(0)) done(null);
+  }
+}
+
+/** The line's helper for one call, or null without an ElevenLabs key (then the bot is cut by length, as before). */
+export function createOverlap({ elevenLabsKey, googleKey, log }) {
+  if (!elevenLabsKey || !googleKey) return null;
+  return { stream: new ScribeStream({ apiKey: elevenLabsKey, log }), judge: geminiOverlapJudge({ apiKey: googleKey }) };
+}
+
+/**
+ * A check when the line starts, so it's seen working before the first call: the transcription opens and answers half a
+ * second of silence, and the judge stops the bot for a question. Logs one line; never throws.
+ */
+export async function checkOverlap({ elevenLabsKey, googleKey, log, WebSocketImpl, fetchImpl }) {
+  if (!elevenLabsKey || !googleKey) {
+    log('words over the bot: by length (no ELEVENLABS_API_KEY)');
+    return false;
+  }
+  const t0 = Date.now();
+  let problem = null;
+  const stream = new ScribeStream({ apiKey: elevenLabsKey, log: (text) => (problem = text), WebSocketImpl });
+  try {
+    stream.open();
+    while (!stream.ready && !stream.broken && Date.now() - t0 < 5000) await new Promise((r) => setTimeout(r, 50));
+    if (!stream.ready) throw new Error(problem ?? 'ElevenLabs did not answer in 5 s');
+    const opened = Date.now() - t0;
+    stream.begin();
+    for (let i = 0; i < 25; i++) stream.audio(new Int16Array(160));
+    const heard = await stream.finish(4000);
+    if (heard === null) throw new Error(problem ?? 'no transcript back from ElevenLabs');
+    const t1 = Date.now();
+    const judge = geminiOverlapJudge({ apiKey: googleKey, timeoutMs: 4000, ...(fetchImpl ? { fetchImpl } : {}) });
+    const decision = await judge({ botSaid: 'הסדנה מתקיימת במלון בתל אביב, ביום ראשון בבוקר', callerSaid: 'באיזה מלון?' });
+    if (decision !== 'stop') throw new Error(`the judge let "באיזה מלון?" go on (${decision})`);
+    log(`✓ words over the bot judged by meaning: ElevenLabs opened in ${opened}ms and answered, the judge answered in ${Date.now() - t1}ms`);
+    return true;
+  } catch (err) {
+    log(`⚠ words over the bot by length only: ${err.message.replace(/^⚠ /, '')}`);
+    return false;
+  } finally {
+    stream.close();
+  }
+}

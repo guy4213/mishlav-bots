@@ -61,6 +61,13 @@ const BARGE_MS = 600; // 600 ms of continuous speech cuts the bot off (a lone "�
 // alone a cough or "בסדר גמור" can't be told from "איזה מלון?".)
 const WORD_GAP_MS = 400; // a shorter pause is still the same sentence ("רגע... רגע" cuts in too)
 const ANSWER_MS = 1000; // speech in the last second before the bot finished is sent when it finishes
+// With the caller's own transcription (overlap-judge.js) the bot isn't cut by length: what the caller said over it is
+// transcribed once they pause (WORD_GAP_MS) and judged by its meaning - a "כן", "מושלם" or a cough lets it go on, a
+// question stops it. Until the answer comes the caller's audio is kept (up to HELD_MAX_MS), so a stop sends all of it.
+const HELD_MAX_MS = 8000;
+// ...but someone talking on this long over the bot is taking the turn: it stops without waiting for the meaning
+const LONG_OVERLAP_MS = 2500;
+const RAW_PREROLL_FRAMES = 10; // 200 ms before the voice, for the transcription
 // ...but only speech that STARTED near the bot's end. In a room with echo (speakerphone, 30.11) the bot's own voice
 // comes back on the line through its whole sentence: sent to Gemini when the bot finished, it was taken for the
 // caller's words and transcribed as another language ("No, para mí no", "C'est dégueulasse"). An answer starts
@@ -345,7 +352,7 @@ export class CallAgent extends EventEmitter {
    *           denoiser?: import('./denoise.js').Denoiser | null, linkSending?: () => Int16Array | null }} opts
    * linkSending: the fixed "אני שולחת עכשיו את הקישור…" in the bot's voice (fixed-lines.js), null while not ready
    */
-  constructor({ live, tools, openAfterSilenceMs = 4000, genderReminder = null, gender = 'unknown', genderRules = null, denoiser = null, manualVad = false, linkSending = () => null, wrapUpMs = WRAP_UP_MS, finalMs = FINAL_MS, memoryNoteTokens = MEMORY_NOTE_TOKENS, summarize = null }) {
+  constructor({ live, tools, openAfterSilenceMs = 4000, genderReminder = null, gender = 'unknown', genderRules = null, denoiser = null, manualVad = false, linkSending = () => null, wrapUpMs = WRAP_UP_MS, finalMs = FINAL_MS, memoryNoteTokens = MEMORY_NOTE_TOKENS, summarize = null, overlap = null }) {
     super();
     // the line marks the caller's turns (TURN_END_MS); off: Gemini's own detection
     this.manualVad = manualVad && typeof live.activityStart === 'function';
@@ -354,6 +361,11 @@ export class CallAgent extends EventEmitter {
     this.preroll = []; // the frames before a turn starts (TURN_PREROLL_FRAMES)
     this.linkSending = linkSending;
     this.denoiser = denoiser; // the caller's noise filter (null: by volume, as before)
+    // the caller's words over the bot, transcribed and judged by meaning (overlap-judge.js); null: cut by length
+    this.overlap = overlap;
+    this.ov = null; // the caller's current words over the bot being judged: { id, start, last, state }
+    this.ovId = 0;
+    this.rawRecent = []; // the caller's last raw frames (the transcription's preroll)
     // the answer playing now: its words and audio (8 kHz), for what the caller heard when they cut in
     this.playText = '';
     this.turnSamples = 0;
@@ -549,6 +561,7 @@ export class CallAgent extends EventEmitter {
     this.startedAt = this.quietSince = performance.now();
     this.openAt = this.startedAt + Math.max(0, this.openAfterSilenceMs);
     this._watchTimer = setInterval(() => this._watch(), 50);
+    this.overlap?.stream.open();
     if (this.openAfterSilenceMs <= 0 && !this._openingUsable()) this._open();
   }
 
@@ -557,6 +570,7 @@ export class CallAgent extends EventEmitter {
     this.ended = true;
     clearInterval(this._watchTimer);
     this.denoiser?.destroy();
+    this.overlap?.stream.close();
     this._logLead();
     this._logAgent(false);
     this.live.close();
@@ -1059,6 +1073,8 @@ export class CallAgent extends EventEmitter {
       }
     } else this.voicedRun = 0;
     this.rec?.lead.push(samples); // the recording keeps what the caller really sounded like
+    this.rawRecent.push(samples);
+    if (this.rawRecent.length > RAW_PREROLL_FRAMES) this.rawRecent.shift();
     // noise only (filtered to near silence) or a quiet line: Gemini gets clean silence, so it hears the end of speech
     const frame = (clean ? rms(heard) : level) < SILENCE_RMS ? new Int16Array(samples.length) : heard;
 
@@ -1092,7 +1108,7 @@ export class CallAgent extends EventEmitter {
     if (audible && !this.bargedIn) {
       if (!this.holding) Object.assign(this, { holding: true, held: [], seg: null, ans: null });
       this.held.push(frame);
-      if (this.held.length > HOLD_MS / 20) this.held.shift();
+      if (this.held.length > (this._judging() ? HELD_MAX_MS : HOLD_MS) / 20) this.held.shift();
       // A possible answer to the bot's last words: a voice louder than the echo is enough - the bar for cutting the
       // bot off (as loud as the caller, against voices around) dropped a soft "כן" said as the bot ended, silently
       // (30.11: "כן", no reaction, "אני אומר שכן, כן")
@@ -1102,7 +1118,14 @@ export class CallAgent extends EventEmitter {
         else a.last = now;
       }
       // only speech about as loud as the caller's own cuts in: quieter voices around them don't
-      if (this._leadTalking(now, voiced && level >= this._bargeLevel(), level)) {
+      const callerVoice = voiced && level >= this._bargeLevel();
+      const long = this._leadTalking(now, callerVoice, level);
+      if (this._judging()) {
+        if (this._overlapFrame(now, samples, callerVoice, voiced, level)) {
+          this._overlapStop(`caller talked ${Math.round(now - this.ov.start)}ms over the bot (${this._levels()}): bot stopped`);
+          return;
+        }
+      } else if (long) {
         this.bargedIn = true;
         this.emit('line', { who: 'note', text: `caller talked ${this._segMs()}ms over the bot (${this._levels()}): bot stopped` });
         this._cutIn();
@@ -1113,6 +1136,16 @@ export class CallAgent extends EventEmitter {
       this._toAgent(new Int16Array(samples.length));
       this._turnEndIfQuiet(now);
       return;
+    }
+    if (this.holding && this.ov) {
+      // The bot finished while the caller's words over it were still being judged: they reach the bot, which answers
+      // them (or goes on after a plain "כן") - never dropped
+      const o = this.ov;
+      this._overlapDone();
+      this.emit('line', { who: 'note', text: `the bot ended while the caller's words over it were being checked (${Math.round(o.last - o.start + 20)}ms): sent` });
+      this._releaseHeld(o.start);
+      this._replyHeard(o.start, o.last);
+      Object.assign(this, { holding: false, held: [], seg: null, ans: null });
     }
     if (this.holding) {
       // The bot finished: what the caller started saying around its last words is probably the answer
@@ -1209,12 +1242,95 @@ export class CallAgent extends EventEmitter {
     else this.agentTurnActive = false;
   }
 
+  /** The caller's words over the bot are judged by meaning (not length): a transcription works, the opening is over. */
+  _judging() {
+    return !!(this.overlap?.stream.ready && this.botEndedAt);
+  }
+
+  /**
+   * 20 ms of the caller while the bot is audible, in judging mode: their words go to the transcription; once they
+   * pause, what they said is judged (_overlapJudge). True: talking on this long, they take the turn - stop now.
+   */
+  _overlapFrame(now, samples, callerVoice, voiced, level) {
+    const { stream } = this.overlap;
+    let o = this.ov;
+    if (!o && callerVoice) {
+      // the bar it started at holds while they talk: their own voice over the bot is counted as the line's echo level
+      // (lineLevels), which would otherwise climb to it after 2 s and end their speech mid-sentence
+      o = this.ov = { id: ++this.ovId, start: now, last: now, state: 'listening', bar: this._bargeLevel() };
+      stream.begin();
+      for (const f of this.rawRecent.slice(0, -1)) stream.audio(f); // the moment before the voice
+    }
+    if (!o) return false;
+    if (o.state === 'listening') {
+      stream.audio(samples);
+      if (voiced && level >= o.bar) o.last = now;
+      if (o.last - o.start + 20 >= LONG_OVERLAP_MS) return true;
+      if (now - o.last >= WORD_GAP_MS) {
+        o.state = 'judging';
+        o.endAt = now;
+        this._overlapJudge(o);
+      }
+    }
+    return false;
+  }
+
+  /** What the caller said over the bot, and whether the bot stops for it. Ignored if things moved on meanwhile. */
+  async _overlapJudge(o) {
+    const ms = Math.round(o.last - o.start + 20);
+    const current = () => !this.ended && this.ov === o;
+    // no answer in time (or no transcription): by length, as before this judge
+    const byLength = (why) => {
+      if (!current()) return;
+      if (ms >= BARGE_MS) this._overlapStop(`caller talked ${ms}ms over the bot, ${why}: bot stopped (by length)`);
+      else this._overlapGo(`caller said something short (${ms}ms) over the bot, ${why}; bot went on (by length)`);
+    };
+    const text = await this.overlap.stream.finish();
+    if (!current()) return;
+    if (text === null) return byLength('no transcription in time');
+    if (!text) return this._overlapGo(`voice over the bot without words (${ms}ms: a cough / noise); bot went on`);
+    let decision;
+    try {
+      decision = await this.overlap.judge({ botSaid: this.playText, callerSaid: text });
+    } catch (err) {
+      return byLength(`«${text}» not judged (${err.message})`);
+    }
+    if (!current()) return;
+    const took = Math.round(performance.now() - o.endAt);
+    if (decision === 'stop') this._overlapStop(`caller said «${text}» over the bot (${ms}ms, judged ${took}ms after): bot stopped`);
+    else this._overlapGo(`caller said «${text}» over the bot (${ms}ms, judged ${took}ms after): listening, bot went on`);
+  }
+
+  /** The caller's words over the bot are a turn of theirs: the bot stops, and all they said reaches Gemini. */
+  _overlapStop(note) {
+    const o = this.ov;
+    this._overlapDone();
+    this.emit('line', { who: 'note', text: note });
+    if (!this.holding || this.bargedIn) return; // the bot ended meanwhile: sent there
+    this.bargedIn = true;
+    this._cutIn();
+    this._releaseHeld(o.start);
+    Object.assign(this, { holding: false, held: [], seg: null, ans: null });
+  }
+
+  _overlapGo(note) {
+    this._overlapDone();
+    this.emit('line', { who: 'note', text: note });
+  }
+
+  _overlapDone() {
+    const o = this.ov;
+    this.ov = null;
+    if (o?.state === 'listening') this.overlap.stream.finish().catch(() => {}); // what was sent is closed off
+  }
+
   /** Tracks the caller's speech while the bot is audible. True once it is long enough to cut in. */
   _leadTalking(now, voiced, level) {
     const s = this.seg;
     if (s && !s.noted && now - s.last >= ANSWER_MS) {
       s.noted = true;
-      this.emit('line', { who: 'note', text: `caller said something short (${this._segMs()}ms, ${this._levels()}) over the bot; bot went on` });
+      // judged by its words (_overlapFrame), with its own note
+      if (!this._judging()) this.emit('line', { who: 'note', text: `caller said something short (${this._segMs()}ms, ${this._levels()}) over the bot; bot went on` });
     }
     if (!voiced) return false;
     if (!s || now - s.last > WORD_GAP_MS) this.seg = { start: now, last: now, peak: level, noted: false };

@@ -1,0 +1,164 @@
+import { describe, expect, it } from "vitest";
+// @ts-expect-error plain JS module
+import { ScribeStream, geminiOverlapJudge, createOverlap, checkOverlap } from "../src/overlap-judge.js";
+
+/** A WebSocket stand-in: keeps what was sent, lets the test answer as Scribe would. */
+class FakeWs {
+  static last: FakeWs;
+  readyState = 1;
+  sent: Record<string, unknown>[] = [];
+  listeners: Record<string, ((ev: unknown) => void)[]> = {};
+  constructor(public url: string, public init: { headers: Record<string, string> }) {
+    FakeWs.last = this;
+  }
+  addEventListener(type: string, fn: (ev: unknown) => void) {
+    (this.listeners[type] ??= []).push(fn);
+  }
+  send(data: string) {
+    this.sent.push(JSON.parse(data));
+  }
+  close() {
+    this.readyState = 3;
+  }
+  emit(type: string, ev: unknown) {
+    for (const fn of this.listeners[type] ?? []) fn(ev);
+  }
+  reply(msg: Record<string, unknown>) {
+    this.emit("message", { data: JSON.stringify(msg) });
+  }
+}
+
+const opened = () => {
+  const logs: string[] = [];
+  const s = new ScribeStream({ apiKey: "k", log: (t: string) => logs.push(t), WebSocketImpl: FakeWs });
+  s.open();
+  FakeWs.last.reply({ message_type: "session_started" });
+  return { s, ws: FakeWs.last, logs };
+};
+
+describe("the caller's transcription over the bot (ElevenLabs Scribe v2 Realtime)", () => {
+  it("connects for Hebrew at 8 kHz with manual commits, the key in a header", () => {
+    const { s, ws } = opened();
+    expect(ws.url).toMatch(/^wss:\/\/api\.elevenlabs\.io\/v1\/speech-to-text\/realtime\?/);
+    const q = new URL(ws.url).searchParams;
+    expect(q.get("model_id")).toBe("scribe_v2_realtime");
+    expect(q.get("audio_format")).toBe("pcm_8000");
+    expect(q.get("commit_strategy")).toBe("manual");
+    expect(q.get("language_code")).toBe("he");
+    expect(ws.init.headers["xi-api-key"]).toBe("k");
+    expect(s.ready).toBe(true);
+    s.close();
+  });
+
+  it("sends the audio in 100 ms chunks, commits (padded to 0.3 s) and gets back what was said", async () => {
+    const { s, ws } = opened();
+    s.begin();
+    for (let i = 0; i < 6; i++) s.audio(new Int16Array(160).fill(100)); // 120 ms
+    expect(ws.sent).toHaveLength(1); // one 100 ms chunk so far
+    const text = s.finish();
+    const commit = ws.sent.at(-1)!;
+    expect(commit.commit).toBe(true);
+    const samples = ws.sent.reduce((n, m) => n + Buffer.from(String(m.audio_base_64), "base64").length / 2, 0);
+    expect(samples).toBe(2400); // 0.3 s: Scribe closes the session on less
+    ws.reply({ message_type: "partial_transcript", text: "איזה" });
+    ws.reply({ message_type: "committed_transcript", text: " איזה מלון? " });
+    expect(await text).toBe("איזה מלון?");
+    s.close();
+  });
+
+  it("no answer in time: null, and a late answer isn't taken for the next one", async () => {
+    const { s, ws } = opened();
+    s.begin();
+    s.audio(new Int16Array(160));
+    expect(await s.finish(30)).toBeNull();
+    s.begin();
+    s.audio(new Int16Array(160));
+    const next = s.finish(500);
+    ws.reply({ message_type: "committed_transcript", text: "ישן" }); // the first one's, late
+    ws.reply({ message_type: "committed_transcript", text: "חדש" });
+    expect(await next).toBe("חדש");
+    s.close();
+  });
+
+  it("an error (a bad key, no quota) turns it off for the call, logged once; the line goes by length", async () => {
+    const { s, ws, logs } = opened();
+    s.begin();
+    const text = s.finish();
+    ws.reply({ message_type: "auth_error", error: "invalid api key" });
+    expect(await text).toBeNull();
+    expect(s.broken).toBe(true);
+    expect(s.ready).toBe(false);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatch(/auth_error/);
+    s.close();
+  });
+
+  it("without an ElevenLabs key there is no judge: cut by length, as before", () => {
+    expect(createOverlap({ elevenLabsKey: undefined, googleKey: "g" })).toBeNull();
+    expect(createOverlap({ elevenLabsKey: "e", googleKey: "g" })).not.toBeNull();
+  });
+});
+
+describe("the meaning of the caller's words over the bot (Gemini text)", () => {
+  const fake = (decision: string, seen: string[] = []) =>
+    (async (_url: string, init: { body: string }) => {
+      seen.push(JSON.parse(init.body).contents[0].parts[0].text);
+      return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify({ decision }) }] } }] }) };
+    }) as unknown as typeof fetch;
+
+  it("asks with the bot's sentence and the caller's words, and returns the decision", async () => {
+    const seen: string[] = [];
+    const judge = geminiOverlapJudge({ apiKey: "g", fetchImpl: fake("stop", seen) });
+    expect(await judge({ botSaid: "יום העיון מתחיל בתשע", callerSaid: "איזה מלון?" })).toBe("stop");
+    expect(seen[0]).toContain("«יום העיון מתחיל בתשע»");
+    expect(seen[0]).toContain("«איזה מלון?»");
+  });
+
+  it("an answer that is neither: an error (the line goes by length)", async () => {
+    const judge = geminiOverlapJudge({ apiKey: "g", fetchImpl: fake("maybe") });
+    await expect(judge({ botSaid: "", callerSaid: "כן" })).rejects.toThrow(/no decision/);
+  });
+});
+
+describe("the check when the line starts", () => {
+  /** Answers as Scribe would: started, then an empty transcript for the silence. */
+  class AutoWs extends FakeWs {
+    constructor(url: string, init: { headers: Record<string, string> }) {
+      super(url, init);
+      setTimeout(() => this.reply({ message_type: "session_started" }), 5);
+    }
+    send(data: string) {
+      super.send(data);
+      if (JSON.parse(data).commit) setTimeout(() => this.reply({ message_type: "committed_transcript", text: "" }), 5);
+    }
+  }
+  class BadKeyWs extends FakeWs {
+    constructor(url: string, init: { headers: Record<string, string> }) {
+      super(url, init);
+      setTimeout(() => this.reply({ message_type: "auth_error", error: "invalid api key" }), 5);
+    }
+  }
+  const stop = (async () => ({ ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: '{"decision":"stop"}' }] } }] }) })) as unknown as typeof fetch;
+
+  it("logs ✓ when the transcription answers and the judge stops for a question", async () => {
+    const logs: string[] = [];
+    const ok = await checkOverlap({ elevenLabsKey: "k", googleKey: "g", log: (t: string) => logs.push(t), WebSocketImpl: AutoWs, fetchImpl: stop });
+    expect(ok).toBe(true);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatch(/^✓ words over the bot judged by meaning/);
+  });
+
+  it("a bad key: one ⚠ line with ElevenLabs' reason", async () => {
+    const logs: string[] = [];
+    const ok = await checkOverlap({ elevenLabsKey: "k", googleKey: "g", log: (t: string) => logs.push(t), WebSocketImpl: BadKeyWs, fetchImpl: stop });
+    expect(ok).toBe(false);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatch(/^⚠ words over the bot by length only: .*auth_error: invalid api key/);
+  });
+
+  it("no key: says it goes by length", async () => {
+    const logs: string[] = [];
+    expect(await checkOverlap({ elevenLabsKey: "", googleKey: "g", log: (t: string) => logs.push(t) })).toBe(false);
+    expect(logs[0]).toMatch(/by length \(no ELEVENLABS_API_KEY\)/);
+  });
+});

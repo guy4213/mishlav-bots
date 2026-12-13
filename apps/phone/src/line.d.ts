@@ -3,6 +3,7 @@ import type { EventEmitter } from "node:events";
 
 export interface PhoneEnv {
   apiKey?: string;
+  elevenLabsKey?: string;
   model: string;
   voice: string;
   temperature: number;
