@@ -20,13 +20,24 @@ const MODELS = ['gemini-flash-lite-latest', 'gemini-3.1-flash-lite'];
 const GEMINI_URL = (model) => `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 const ASK =
   'שיחת טלפון בעברית: נציגה (בוט) של מכללת מישלב מדברת עם לקוח, ובאמצע המשפט שלה הלקוח אמר משהו.\n' +
+  'מה שהלקוח אמר תומלל מקו הטלפון בזמן שהנציגה מדברת, ולכן התמלול לפעמים משובש.\n' +
   'המשפט שהנציגה אומרת עכשיו: «{bot}»\n' +
   'מה שהלקוח אמר תוך כדי: «{caller}»\n\n' +
-  'continue – הלקוח רק מראה שהוא מקשיב, מבין או מסכים, והנציגה צריכה להמשיך את המשפט שלה. ' +
-  'וגם אם מה שנשמע הוא בעצם מילים מהמשפט של הנציגה עצמה (ההד שלה על הקו).\n' +
-  'stop – כל דבר שהנציגה צריכה לעצור ולהגיב עליו: שאלה, התנגדות, בקשה, תיקון, שהוא לא שומע, שתחכה רגע.';
+  'מה הלקוח אמר?\n' +
+  'ack – מאשר שהוא מקשיב, מבין או מסכים (גם אם זה עונה על שאלה של הנציגה)\n' +
+  'unclear – לא ברור או לא הגיוני (תמלול משובש)\n' +
+  'echo – מילים מהמשפט של הנציגה עצמה (ההד שלה על הקו)\n' +
+  'question – שואל משהו\n' +
+  'objection – מתנגד, לא מעוניין\n' +
+  'request – מבקש משהו, מתקן אותה, אומר שהוא לא שומע או שתחכה רגע';
+// The judge names what it heard; what the bot does is decided here (13.12: asked "stop or continue" directly, it
+// stopped the bot for a "כן" answering the bot's question). Listening / agreeing and the bot's own echo: it goes on.
+// Unclear words (the phone line's transcript is sometimes garbled: a "כן" came back as «היי, פה אימ»): it goes on too,
+// and Gemini gets the caller's own voice once the bot finishes - it hears better than the transcript, and asks if it
+// didn't understand ('later'). A question, an objection, a request: it stops.
+const OUTCOME = { ack: 'continue', echo: 'continue', unclear: 'later', question: 'stop', objection: 'stop', request: 'stop' };
 
-/** (args: { botSaid, callerSaid }) => Promise<'stop' | 'continue'>; throws on failure / timeout (for all the models together). */
+/** (args: { botSaid, callerSaid }) => Promise<'stop' | 'continue' | 'later'>; throws on failure / timeout (for all the models together). */
 export function geminiOverlapJudge({ apiKey, models = MODELS, timeoutMs = JUDGE_TIMEOUT_MS, fetchImpl = fetch }) {
   const ask = async (model, text, ms) => {
     const res = await fetchImpl(GEMINI_URL(model), {
@@ -38,7 +49,7 @@ export function geminiOverlapJudge({ apiKey, models = MODELS, timeoutMs = JUDGE_
           temperature: 0,
           thinkingConfig: { thinkingLevel: 'minimal' },
           responseMimeType: 'application/json',
-          responseSchema: { type: 'OBJECT', properties: { decision: { type: 'STRING', enum: ['continue', 'stop'] } }, required: ['decision'] },
+          responseSchema: { type: 'OBJECT', properties: { kind: { type: 'STRING', enum: Object.keys(OUTCOME) } }, required: ['kind'] },
         },
       }),
       signal: AbortSignal.timeout(ms),
@@ -46,9 +57,9 @@ export function geminiOverlapJudge({ apiKey, models = MODELS, timeoutMs = JUDGE_
     if (!res.ok) throw new Error(`Gemini answered HTTP ${res.status}`);
     const body = await res.json();
     const part = (body.candidates?.[0]?.content?.parts ?? []).find((p) => p.text && !p.thought)?.text ?? '';
-    const decision = JSON.parse(part).decision;
-    if (decision !== 'stop' && decision !== 'continue') throw new Error(`no decision in the answer: ${part.slice(0, 80)}`);
-    return decision;
+    const kind = JSON.parse(part).kind;
+    if (!(kind in OUTCOME)) throw new Error(`no decision in the answer: ${part.slice(0, 80)}`);
+    return OUTCOME[kind];
   };
   return async ({ botSaid, callerSaid }) => {
     const text = ASK.replace('{bot}', botSaid || '(לא ידוע)').replace('{caller}', callerSaid);

@@ -2058,6 +2058,22 @@ describe("call agent", () => {
       agent.end();
     });
 
+    it("unclear words: the bot goes on, and Gemini gets the caller's voice once it finishes", async () => {
+      const { overlap } = overlapOf("היי, פה אימ", "later");
+      const { live, agent, rtp, lines } = await setup(overlap);
+      await frames(rtp, voice, 400);
+      await frames(rtp, quiet, 600);
+      expect(agent.queued).toBeGreaterThan(0); // not stopped
+      expect(live.voiced).toBe(0); // nothing to Gemini while the bot talks
+      expect(lines.some((t) => /«היי, פה אימ».*not clear - bot went on/.test(t))).toBe(true);
+      while (rtp.nextFrame()); // the bot's sentence ends
+      rtp.nextFrame();
+      await frames(rtp, quiet, 600); // the echo's tail passes
+      expect(live.voiced / 8).toBeGreaterThan(350); // their own voice, for Gemini to hear (and ask if it didn't understand)
+      expect(lines.some((t) => /unclear words over the bot \(«היי, פה אימ»\): sent to Gemini now that the bot finished/.test(t))).toBe(true);
+      agent.end();
+    });
+
     it("no words (a cough): the bot goes on, nothing is asked", async () => {
       const { judged, overlap } = overlapOf("");
       const { agent, rtp, lines } = await setup(overlap);

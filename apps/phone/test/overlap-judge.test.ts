@@ -111,15 +111,16 @@ describe("the caller's transcription over the bot (ElevenLabs Scribe v2 Realtime
 });
 
 describe("the meaning of the caller's words over the bot (Gemini text)", () => {
-  const fake = (decision: string, seen: string[] = []) =>
+  /** Gemini naming what it heard (a kind); the judge turns it into stop / continue. */
+  const fake = (kind: string, seen: string[] = []) =>
     (async (_url: string, init: { body: string }) => {
       seen.push(JSON.parse(init.body).contents[0].parts[0].text);
-      return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify({ decision }) }] } }] }) };
+      return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify({ kind }) }] } }] }) };
     }) as unknown as typeof fetch;
 
   it("asks with the bot's sentence and the caller's words, and returns the decision", async () => {
     const seen: string[] = [];
-    const judge = geminiOverlapJudge({ apiKey: "g", fetchImpl: fake("stop", seen) });
+    const judge = geminiOverlapJudge({ apiKey: "g", fetchImpl: fake("question", seen) });
     expect(await judge({ botSaid: "יום העיון מתחיל בתשע", callerSaid: "איזה מלון?" })).toBe("stop");
     expect(seen[0]).toContain("«יום העיון מתחיל בתשע»");
     expect(seen[0]).toContain("«איזה מלון?»");
@@ -130,15 +131,22 @@ describe("the meaning of the caller's words over the bot (Gemini text)", () => {
     const fetchImpl = (async (url: string) => {
       asked.push(url.match(/models\/([^:]+)/)![1]);
       if (asked.length === 1) return { ok: false, status: 429, json: async () => ({}) };
-      return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: '{"decision":"continue"}' }] } }] }) };
+      return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: '{"kind":"ack"}' }] } }] }) };
     }) as unknown as typeof fetch;
     const judge = geminiOverlapJudge({ apiKey: "g", models: ["a", "b"], fetchImpl });
     expect(await judge({ botSaid: "", callerSaid: "כן" })).toBe("continue");
     expect(asked).toEqual(["a", "b"]);
     const once: string[] = [];
-    const ok = geminiOverlapJudge({ apiKey: "g", models: ["a", "b"], fetchImpl: fake("stop", once) });
+    const ok = geminiOverlapJudge({ apiKey: "g", models: ["a", "b"], fetchImpl: fake("question", once) });
     await ok({ botSaid: "", callerSaid: "מה?" });
     expect(once).toHaveLength(1); // the first answered: the second isn't asked
+  });
+
+  it("listening and the bot's own echo go on; unclear words wait for the bot's end; a question, objection or request stops it", async () => {
+    const decide = async (kind: string) => geminiOverlapJudge({ apiKey: "g", fetchImpl: fake(kind) })({ botSaid: "", callerSaid: "x" });
+    for (const kind of ["ack", "echo"]) expect(await decide(kind)).toBe("continue");
+    expect(await decide("unclear")).toBe("later");
+    for (const kind of ["question", "objection", "request"]) expect(await decide(kind)).toBe("stop");
   });
 
   it("an answer that is neither: an error (the line goes by length)", async () => {
@@ -165,7 +173,7 @@ describe("the check when the line starts", () => {
       setTimeout(() => this.reply({ message_type: "auth_error", error: "invalid api key" }), 5);
     }
   }
-  const stop = (async () => ({ ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: '{"decision":"stop"}' }] } }] }) })) as unknown as typeof fetch;
+  const stop = (async () => ({ ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: '{"kind":"question"}' }] } }] }) })) as unknown as typeof fetch;
 
   it("logs ✓ when the transcription answers and the judge stops for a question", async () => {
     const logs: string[] = [];

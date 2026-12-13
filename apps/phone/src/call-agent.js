@@ -372,6 +372,7 @@ export class CallAgent extends EventEmitter {
     // the caller's words over the bot, transcribed and judged by meaning (overlap-judge.js); null: cut by length
     this.overlap = overlap;
     this.ov = null; // the caller's current words over the bot being judged: { id, start, last, state }
+    this.later = null; // their unclear words over the bot, for Gemini once it finishes: { frames, start, last, texts }
     this.ovId = 0;
     this.rawRecent = []; // the caller's last raw frames (the transcription's preroll)
     // the answer playing now: its words and audio (8 kHz), for what the caller heard when they cut in
@@ -1145,6 +1146,7 @@ export class CallAgent extends EventEmitter {
       this._turnEndIfQuiet(now);
       return;
     }
+    if (this.later && this.holding) this._sendLater('the bot finished');
     if (this.holding && this.ov) {
       // The bot finished while the caller's words over it were still being judged: they reach the bot, which answers
       // them (or goes on after a plain "כן") - never dropped
@@ -1309,7 +1311,7 @@ export class CallAgent extends EventEmitter {
           this._overlapStop(`caller said «${text}» over the bot (judged while they spoke, ${Math.round(performance.now() - o.start)}ms after they began; first words ${o.firstWords}ms after): bot stopped`);
           return;
         }
-        o.going = text;
+        if (decision === 'continue') o.going = text; // unclear words wait for the final transcript
         if (!same(o.partial, text)) this._overlapEarly(o, o.partial); // more came meanwhile
       })
       .catch((err) => {
@@ -1349,6 +1351,7 @@ export class CallAgent extends EventEmitter {
     const took = Math.round(performance.now() - o.endAt);
     const judged = `judged ${took}ms after their pause (+${OVERLAP_GAP_MS}ms of it)`;
     if (decision === 'stop') this._overlapStop(`caller said «${text}» over the bot (${how()}; ${judged}): bot stopped`);
+    else if (decision === 'later') this._overlapLater(o, text, `caller said «${text}» over the bot (${how()}; ${judged}): not clear - bot went on, Gemini gets it when the bot finishes`);
     else this._overlapGo(`caller said «${text}» over the bot (${how()}; ${judged}): listening, bot went on`);
   }
 
@@ -1360,8 +1363,37 @@ export class CallAgent extends EventEmitter {
     if (!this.holding || this.bargedIn) return; // the bot ended meanwhile: sent there
     this.bargedIn = true;
     this._cutIn();
+    this._sendLater('the bot stopped');
     this._releaseHeld(o.start);
     Object.assign(this, { holding: false, held: [], seg: null, ans: null });
+  }
+
+  /** Unclear words: the bot goes on, and their own voice is kept for Gemini, sent when the bot finishes (_sendLater). */
+  _overlapLater(o, text, note) {
+    const frames = this.held.slice(-Math.ceil((performance.now() - o.start + PREROLL_MS) / 20));
+    const l = (this.later ??= { frames: [], start: o.start, last: o.last, texts: [] });
+    l.frames.push(...frames);
+    if (l.frames.length > HELD_MAX_MS / 20) l.frames.splice(0, l.frames.length - HELD_MAX_MS / 20);
+    l.last = o.last;
+    l.texts.push(text);
+    this._overlapGo(note);
+  }
+
+  /** The kept unclear words reach Gemini, as the start of the caller's turn: it answers them or asks. */
+  _sendLater(why) {
+    const l = this.later;
+    this.later = null;
+    if (!l?.frames.length) return;
+    this.emit('line', { who: 'note', text: `the caller's unclear words over the bot (${l.texts.map((t) => `«${t}»`).join(', ')}): sent to Gemini now that ${why}` });
+    if (this.manualVad) {
+      this.preroll = [];
+      this.turnVoiceAt = performance.now();
+      this._turnStart();
+    }
+    this._flushToAgent();
+    this.inFrames.push(...l.frames);
+    this._flushToAgent();
+    this._replyHeard(l.start, l.last);
   }
 
   _overlapGo(note) {
