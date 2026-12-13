@@ -23,6 +23,20 @@ const note = () =>
         "(e.g. \"מוכן לשלם 590 במקום 790\", \"מעדיף יום במלון\"). Omit when there is nothing to add. Never a card number",
     );
 
+// What the bot understood the customer said, in its own words: the only text of its understanding there is. Gemini's
+// transcript of the caller is a separate, much weaker listener (13.12: "באופן פרטי" transcribed "No, I'm fine, thank
+// you" while the bot heard it right), so the log shows this next to each action.
+const customerSaid = () =>
+  z
+    .string()
+    .trim()
+    .max(300)
+    .optional()
+    .describe(
+      "Always fill: the customer's words this action is based on, in Hebrew, exactly as you understood them " +
+        "(e.g. \"באופן פרטי, תשלחי לי את יוני\"). Not a summary of the call",
+    );
+
 /** Strict zod input schemas for the 7 tools. Unknown fields are rejected. */
 export function buildToolInputSchemas(opts: ToolSchemaOptions) {
   const reason = RequestHumanReason.describe("Why a human rep is needed");
@@ -48,6 +62,7 @@ export function buildToolInputSchemas(opts: ToolSchemaOptions) {
     ? z.strictObject({
         reason,
         ...when,
+        customer_said: customerSaid(),
         name: z.string().trim().min(1).max(100).optional().describe("TEST ONLY: name the customer dictated"),
         phone: z
           .string()
@@ -57,7 +72,7 @@ export function buildToolInputSchemas(opts: ToolSchemaOptions) {
           .optional()
           .describe("TEST ONLY: phone number the customer dictated, digits exactly as heard"),
       })
-    : z.strictObject({ reason, ...when });
+    : z.strictObject({ reason, ...when, customer_said: customerSaid() });
 
   return {
     get_day_info: z.strictObject({ day_id: dayId() }),
@@ -79,6 +94,7 @@ export function buildToolInputSchemas(opts: ToolSchemaOptions) {
           "The customer's own answer to \"ההרשמה היא באופן פרטי או דרך החברה?\" (who pays: they or the company). " +
             "not_answered when they asked for the link without answering it - never guess private",
         ),
+      customer_said: customerSaid(),
     }),
     // relevant notes: they are brought up right after the list, not instead of offering it (Guy, 11.12)
     send_catalog: z.strictObject({
@@ -90,12 +106,14 @@ export function buildToolInputSchemas(opts: ToolSchemaOptions) {
             "a question they asked, who pays, a study day already chosen or registered for. Then the answer is only the first sentence, " +
             "and you offer from the notes in the same turn. Omit for notes that only say they didn't answer or when to call back",
         ),
+      customer_said: customerSaid(),
     }),
     send_company_form: z.strictObject({
       day_id: dayId().optional().describe("The study day the customer chose (from the catalogue). Omit when none yet"),
       // several days through the company: one call (9.12: called once per day, the second "already sent")
       more_day_ids: z.array(dayId()).max(7).optional().describe("The other study days the customer chose, in the same call. Omit for one day"),
       note: note(),
+      customer_said: customerSaid(),
     }),
     schedule_callback: z
       .strictObject({
@@ -107,6 +125,7 @@ export function buildToolInputSchemas(opts: ToolSchemaOptions) {
           "When the customer says \"in N minutes\": just N. The server computes the time. Use instead of requested_time",
         ),
         note: note(),
+        customer_said: customerSaid(),
       })
       .refine((v) => (v.requested_time === undefined) !== (v.in_minutes === undefined), {
         message: "pass exactly one of requested_time or in_minutes",
@@ -114,6 +133,7 @@ export function buildToolInputSchemas(opts: ToolSchemaOptions) {
     request_human: requestHuman.refine(atMostOne, { message: "pass at most one of requested_time, in_minutes or asap" }),
     end_call: z.strictObject({
       reason: EndCallReason.optional().describe("Why the call ends"),
+      customer_said: customerSaid(),
     }),
   } satisfies Record<ToolName, z.ZodType>;
 }
@@ -163,7 +183,9 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     "End the call. Its answer carries the closing sentence (say_he): say it word for word unless you already " +
     "said a closing sentence; never hang up in silence, except on voicemail. Pass the reason: completed, not_interested (the customer declined: " +
     "\"I'll get back to you\" / \"I'll think and call\" is not a refusal - ask when to call back instead, schedule_callback), do_not_call (asked to be removed), " +
-    "voicemail (reached an answering machine - say nothing), already_registered, wrong_number.",
+    "voicemail (reached an answering machine - say nothing), already_registered, wrong_number. " +
+    "not_interested, wrong_number and do_not_call: call it as soon as the customer says so, without confirming first - " +
+    "its first answer asks you to check it with them once.",
 };
 
 export interface ToolDefinition {

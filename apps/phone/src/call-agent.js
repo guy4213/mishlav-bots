@@ -163,7 +163,7 @@ export const CUES = {
   // its answer came out in another language and was cut (botNotHebrew): 5.12, on 3.8, "I'm still here whenever
   // you're ready…" after the customer said "חכי רגע"
   notHebrew: '(הודעת מערכת: התחלת לענות באנגלית, והלקוח לא שמע את זה. השיחה כולה בעברית. לומר עכשיו את אותו הדבר בעברית.)',
-  // what came through is much longer than the caller spoke (heardTooMuch): not what they said
+  // the caller spoke while looking at the list and got no answer
   lookReply: '(הודעת מערכת: הלקוח אמר משהו ועוד לא ענית לו. לענות עכשיו על מה שאמר.)',
   wrapUp:
     '(הודעת מערכת: השיחה ארוכה מאוד. לענות בקצרה על מה שהלקוח אמר עכשיו, ואז להציע שנציג יחזור אליו כדי להשלים את מה שנשאר, ולשאול מתי נוח. ' +
@@ -171,17 +171,9 @@ export const CUES = {
   finalWrap:
     '(הודעת מערכת: צריך לסיים את השיחה עכשיו. לומר ללקוח בקצרה שנציג יחזור אליו בהקדם להשלים את מה שנשאר – `request_human` עם `wants_human` ו-`asap`, ' +
     'ולומר את ה-`say_he` שלו. כבר נשלח קישור או טופס – רק להיפרד בנימוס.)',
-  unclear: '(הודעת מערכת: מה שהלקוח אמר עכשיו לא נקלט טוב, ומה ששמעת כנראה לא מה שאמר. לא להגיב לזה ולא להחליט כלום: לבקש בנימוס שיחזור על זה.)',
 };
 // at most this many answers cut for their language in one call: then it is let through (no endless loop)
 const MAX_LANGUAGE_CUTS = 3;
-// The caller's words came through much longer than they spoke: Gemini heard something else (5.12: about 1 s of voice
-// became "אני לא יודע. מה זה? אני אסתכל בגוגל עליו", and the bot asked when to call back). Over 18 test calls a turn
-// in Hebrew was at most ~21 letters per second of voice; every turn above 25 was misheard (Italian, German, made-up
-// sentences). Short words aren't judged: a "כן" may be counted short.
-const HEARD_MAX_LETTERS_PER_S = 25;
-const HEARD_MIN_LETTERS = 15;
-const MAX_UNCLEAR_CUTS = 2;
 
 /**
  * The bot told the customer the link is being sent / was sent ("שולחת לך קישור", "הקישור נשלח") - a statement, not
@@ -209,7 +201,7 @@ export const GENDER_TOOL = {
   parameters: { type: 'object', properties: { gender: { type: 'string', enum: ['male', 'female'] } }, required: ['gender'], additionalProperties: false },
 };
 
-/** Tools that act on what the caller said: never on words that came through unclear (notHebrew). */
+/** Tools that act on what the caller said: they wait until the caller is done talking (rule 1). */
 const ACTS_ON_CALLER = new Set(['send_purchase_link', 'send_catalog', 'send_company_form', 'schedule_callback', 'request_human', 'end_call']);
 // The tools that send a link on WhatsApp (~3 s for Texter): the line says the fixed "אני שולחת עכשיו את הקישור
 // בוואטסאפ" meanwhile. The study-day list is a link too (Canva), and so is the company form (9.12: silent until it went).
@@ -288,11 +280,18 @@ const daysFirst = (fc, unsaid) => ({
     `לשאול את הלקוח שאלה אחת: "רק לוודא – ${dayIds(fc).map(dayHe).filter(Boolean).join(' ו')}?" ולחכות לתשובה. ` +
     'אחרי התשובה – לשלוח רק את הימים שהוא אישר.',
 });
-const UNCLEAR_SPEECH = {
+
+// Ending the call on the customer's word alone (not interested, wrong number, remove me) is checked with them once
+// first: the bot may have heard wrong, and the call can't be taken back (30.11: "No, para mí no." became "wrong number"
+// and the bot hung up). The tool's description tells the bot not to confirm before, so it asks once.
+const CONFIRM_END = { not_interested: 'אין עניין כרגע', wrong_number: 'הגעתי למספר הלא נכון', do_not_call: 'להסיר אותך מרשימת הפניות שלנו' };
+const confirmEnd = (reason) => ({
   ok: false,
-  error: 'unclear_speech',
-  message_he: 'מה שהלקוח אמר לא נשמע ברור (הגיע משובש, לא בעברית). לא לבצע שום פעולה: לבקש ממנו לחזור על זה – "סליחה, לא שמעתי טוב, אפשר לחזור על זה?"',
-};
+  error: 'confirm_first',
+  message_he:
+    `עוד לא נותק: לפני שמסיימים – לוודא עם הלקוח בשאלה אחת קצרה: "רק לוודא – ${CONFIRM_END[reason]}?" ולחכות לתשובה. ` +
+    'אישר – end_call שוב עם אותה סיבה. לא אישר – להמשיך בשיחה כרגיל.',
+});
 
 /**
  * The caller's words came through as another language: the line was too bad to understand them (echo, several
@@ -304,14 +303,6 @@ export function notHebrew(text) {
   if (letters.length < 4) return false;
   const he = letters.filter((c) => /[\u05d0-\u05ea]/.test(c)).length;
   return he / letters.length < 0.5;
-}
-
-/**
- * The caller's words, as transcribed, are far longer than the voice they spoke (ms): Gemini didn't hear them right.
- */
-export function heardTooMuch(text, voicedMs) {
-  const letters = ((text ?? '').match(/\p{L}/gu) ?? []).length;
-  return letters >= HEARD_MIN_LETTERS && voicedMs > 0 && letters / (voicedMs / 1000) > HEARD_MAX_LETTERS_PER_S;
 }
 
 /**
@@ -393,7 +384,6 @@ export class CallAgent extends EventEmitter {
     // cut in while Gemini was still sending that answer: the rest of it is dropped until its turn ends
     this.droppingCutTurn = false;
     this.languageCuts = 0; // answers cut because they weren't in Hebrew (botNotHebrew)
-    this.unclearCuts = 0;
     // links that went out on this call (linkKeys): asked again, the server doesn't send them twice - and the line
     // doesn't say "אני שולחת עכשיו את הקישור" again (6.12: the list, a "כן" then an "אוקיי" - said twice)
     this.sentLinks = new Set(); // answers cut because the caller's words came through longer than they spoke
@@ -407,6 +397,7 @@ export class CallAgent extends EventEmitter {
     this.daysAgreed = ''; // from the bot's own "אז סיכמנו על …"
     this.askedPrivateOrCompany = false; // the bot said "פרטי או דרך החברה?"
     this.whoPaysHeld = false; // a link was held once for that question (WHO_PAYS_FIRST): never again in this call
+    this.endConfirmed = new Set(); // end_call reasons already checked with the caller (CONFIRM_END)
     this.daysChecked = new Set(); // days held once as never mentioned (daysFirst): not held again
     this.memoryNoteTokens = memoryNoteTokens;
     this.memoryArmed = true; // a reminder goes when the context nears the trim; again only after a trim
@@ -425,7 +416,6 @@ export class CallAgent extends EventEmitter {
     this.agentTurnActive = false;
     this.turnText = '';
     this.leadText = '';
-    this.lastLeadText = ''; // the caller's last words, as Gemini transcribed them
     this.waitingSince = 0; // a cue or tool result was sent and the bot hasn't started answering
     this.lastVoice = 0;
     this.lastAudioAt = 0; // last audio chunk from Gemini
@@ -606,19 +596,13 @@ export class CallAgent extends EventEmitter {
       const now = performance.now();
       if (this.ending) this.ending.replyAudio = true;
       this.turnHadAudio = true;
+      // The bot answers what it understood. Its answer is never cut for how the caller's words were transcribed: the
+      // transcript is a separate, much weaker listener (13.12: "באופן פרטי" came through as "No, I'm fine, thank you"
+      // while the bot itself heard "לא, באופן פרטי"), and cutting on it left the caller in silence, asked to repeat
+      // what the bot had understood (11:25: 8 s, "סליחה, לא שמעתי"). Unclear, the bot asks to repeat by itself.
       if (!this.agentTurnActive) {
-        // Not the answer to an action's result (the goodbye after a link, the list's sentence): the action already
-        // checked the caller's words before it ran, and the answer doesn't depend on them. Cut, the caller heard 10-14 s
-        // of silence after "רק רגע" and then half a goodbye (11.12, 16:30 and 16:34).
-        const afterTool = this.toolAnsweredAt > this.callerTalkAt;
-        const misheard = !afterTool && this.unclearCuts < MAX_UNCLEAR_CUTS && this._misheard();
         this._logLead(); // the bot starts answering: what the caller said so far goes to the transcript
         this.bargedIn = false; // a new answer: a short word doesn't cut it again
-        if (misheard) {
-          this.unclearCuts++;
-          this.geminiTurnOpen = true;
-          return this._dropAnswer(CUES.unclear, `the caller spoke ${misheard.ms}ms but «${misheard.text.slice(0, 60)}» came through: answer cut, asked to repeat`);
-        }
       }
       this._answerStarts();
       this.agentTurnActive = true;
@@ -751,19 +735,13 @@ export class CallAgent extends EventEmitter {
       this.toolsPending--;
       return;
     }
-    // The caller's last words came through as another language (a room with echo and several people: "No, para mí
-    // no." -> "wrong number", hung up; 30.11): no action is taken on them - the bot is told to ask again.
-    const heardLast = this.leadText.replace(/\s+/g, ' ').trim() || this.lastLeadText;
-    // or they came through far longer than spoken (heardTooMuch): "I'll look it up" made of a short word
-    const unclear = notHebrew(heardLast) || !!this._misheard();
-    // not voicemail (its greeting may well be in English), and not a removal request: honoured in any language
-    // ("Please remove me from your list", a real call)
-    const blocked = (fc) =>
-      unclear && ACTS_ON_CALLER.has(fc.name) && !(fc.name === 'end_call' && ['voicemail', 'do_not_call'].includes(fc.args?.reason));
+    // No action is held for how the caller's words were transcribed: the bot acts on what it understood (13.12: a
+    // private link it got right was held 5 times in 3 days as "«reparti»", "«Belfont, Bretagne»"). What guards a wrong
+    // action is what the bot itself said: the who-pays question, the day's month, the benefit (below).
     // The bot's last words since the caller spoke end in a question: the caller hasn't answered it, so no link goes
     // (8.12 20:14: "...גם ליוני וגם לנובמבר?" and the links went 2 s later, with a "private" nobody said)
     const awaitingAnswer = /\?\s*$/.test(this.saidSinceLead.replace(/\s+/g, ' ').trim());
-    const early = (fc) => awaitingAnswer && waitsForAnswer(fc) && !blocked(fc);
+    const early = (fc) => awaitingAnswer && waitsForAnswer(fc);
     // the purchase link goes only with the customer's "private", or when asked again without saying who pays (the server
     // asked once: who_pays_not_answered): no "sending" sentence for a call the tool will refuse
     const willSend = (fc) =>
@@ -773,11 +751,18 @@ export class CallAgent extends EventEmitter {
     const held = (fc) => (saidMore && acts(fc)) || this.cancelled.has(fc.id); // cancelled by Gemini meanwhile: never run
     const forBenefit = new Set(
       calls
-        .filter((fc) => NEEDS_BENEFIT.has(fc.name) && willSend(fc) && !this.benefitSaid && !this.benefitAsked && !blocked(fc) && !early(fc) && !held(fc))
+        .filter((fc) => NEEDS_BENEFIT.has(fc.name) && willSend(fc) && !this.benefitSaid && !this.benefitAsked && !early(fc) && !held(fc))
         .map((fc) => fc.id),
     );
     const noBenefit = (fc) => forBenefit.has(fc.id);
-    const runs = (fc) => willSend(fc) && !blocked(fc) && !early(fc) && !held(fc) && !noBenefit(fc);
+    // not when the bot already said its goodbye out loud ("…הוסר מהרשימה, להתראות"): the caller heard what it understood
+    const saidGoodbye = this.answeredSinceLead || this.saidSinceLead.includes(GOODBYE_WORD) || !!this.closing?.spoke;
+    const forConfirm = new Set(
+      calls
+        .filter((fc) => fc.name === 'end_call' && CONFIRM_END[fc.args?.reason] && !this.endConfirmed.has(fc.args.reason) && !saidGoodbye && !early(fc) && !held(fc))
+        .map((fc) => fc.id),
+    );
+    const runs = (fc) => willSend(fc) && !early(fc) && !held(fc) && !noBenefit(fc);
     const forWhoPays = new Set(calls.filter((fc) => runs(fc) && needsWhoPays(fc) && !this.askedPrivateOrCompany && !this.whoPaysHeld).map((fc) => fc.id));
     const saidByBot = this.talk.filter((t) => t.who === 'agent').map((t) => t.text).join(' ');
     const forDays = new Map();
@@ -787,25 +772,24 @@ export class CallAgent extends EventEmitter {
       if (unsaid.length) forDays.set(fc.id, unsaid);
     }
     if (calls.some((fc) => runs(fc) && !forWhoPays.has(fc.id) && !forDays.has(fc.id))) this._sayLinkSending();
-    // the tool's answer already says to ask again: the answer that follows isn't cut for it too
-    if (calls.some(blocked)) this.reply = null;
     const responses = [];
     let endCall = null;
     let closing = false;
     try {
       for (const fc of calls) {
         const args = fc.args ?? {};
-        if (blocked(fc)) this.emit('line', { who: 'note', text: `${fc.name} not run: the caller's words were unclear («${heardLast.slice(0, 60)}»)` });
+        // what the bot understood the caller said (its own words in the call): the transcript is a weaker listener
+        if (ACTS_ON_CALLER.has(fc.name)) this.emit('line', { who: 'note', text: args.customer_said ? `הבוט הבין: «${args.customer_said}»` : 'הבוט לא כתב מה הבין' });
         if (early(fc)) this.emit('line', { who: 'note', text: `${fc.name} not run: the bot asked a question and the caller hasn't answered yet` });
-        if (held(fc) && !blocked(fc) && !early(fc)) this.emit('line', { who: 'note', text: `${fc.name} not run: the caller went on talking meanwhile` });
+        if (held(fc) && !early(fc)) this.emit('line', { who: 'note', text: `${fc.name} not run: the caller went on talking meanwhile` });
         const body =
           fc.name === GENDER_TOOL.name ? this._setGender(args.gender)
-          : blocked(fc) ? UNCLEAR_SPEECH
           : early(fc) ? NOT_ANSWERED_YET
           : held(fc) ? SAID_MORE
           : noBenefit(fc) ? benefitFirst(fc)
           : forWhoPays.has(fc.id) ? WHO_PAYS_FIRST
           : forDays.has(fc.id) ? daysFirst(fc, forDays.get(fc.id))
+          : forConfirm.has(fc.id) ? confirmEnd(args.reason)
           : await this._runTool(fc, args);
         const result = body.status ?? (body.ok ? 'ok' : body.error);
         this.emit('line', { who: 'tool', text: `${fc.name}(${JSON.stringify(args)}) → ${result}` });
@@ -820,6 +804,10 @@ export class CallAgent extends EventEmitter {
         if (body.error === 'day_not_mentioned') {
           forDays.get(fc.id).forEach((d) => this.daysChecked.add(d));
           this.emit('line', { who: 'note', text: `${fc.name} not run: ${forDays.get(fc.id).join(', ')} never came up in the call - the bot checks with the caller` });
+        }
+        if (body.error === 'confirm_first') {
+          this.endConfirmed.add(args.reason);
+          this.emit('line', { who: 'note', text: `end_call (${args.reason}) not run yet: the bot checks it with the caller once` });
         }
         if (body.error === 'benefit_not_said') {
           this.benefitAsked = true;
@@ -1331,17 +1319,6 @@ export class CallAgent extends EventEmitter {
     this._dropAnswer(CUES.notHebrew, `answer not in Hebrew, cut and asked again in Hebrew: «${this.turnText.trim().slice(0, 80)}»`);
   }
 
-  /**
-   * The caller's words so far came through far longer than they spoke (heardTooMuch). Not when they talked over the
-   * bot: that voice isn't counted in reply.ms. Returns { ms, text } or null.
-   */
-  _misheard() {
-    const text = this.leadText.replace(/\s+/g, ' ').trim();
-    const ms = this.reply?.ms ?? 0;
-    if (this.bargedIn || !heardTooMuch(text, ms)) return null;
-    return { ms: Math.round(ms), text };
-  }
-
   /** Stops the answer now, drops the rest of it, and sends `cue` once Gemini ends that turn. Not in the transcript. */
   _dropAnswer(cue, note) {
     this.emit('line', { who: 'note', text: note });
@@ -1541,7 +1518,6 @@ export class CallAgent extends EventEmitter {
   _logLead() {
     const text = this.leadText.replace(/\s+/g, ' ').trim();
     this.leadText = '';
-    if (text) this.lastLeadText = text; // what the caller said last (the unclear-speech check of the tools)
     if (text) {
       this.talk.push({ who: 'lead', text });
       this.emit('line', { who: 'lead', text });

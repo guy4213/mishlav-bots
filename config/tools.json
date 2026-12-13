@@ -62,6 +62,11 @@
               "not_answered"
             ],
             "description": "The customer's own answer to \"ההרשמה היא באופן פרטי או דרך החברה?\" (who pays: they or the company). not_answered when they asked for the link without answering it - never guess private"
+          },
+          "customer_said": {
+            "description": "Always fill: the customer's words this action is based on, in Hebrew, exactly as you understood them (e.g. \"באופן פרטי, תשלחי לי את יוני\"). Not a summary of the call",
+            "type": "string",
+            "maxLength": 300
           }
         },
         "required": [
@@ -80,6 +85,11 @@
           "from_notes": {
             "description": "true when the notes in the call context say what the customer wants or what was agreed: Zoom or hotel, a topic, a month, a question they asked, who pays, a study day already chosen or registered for. Then the answer is only the first sentence, and you offer from the notes in the same turn. Omit for notes that only say they didn't answer or when to call back",
             "type": "boolean"
+          },
+          "customer_said": {
+            "description": "Always fill: the customer's words this action is based on, in Hebrew, exactly as you understood them (e.g. \"באופן פרטי, תשלחי לי את יוני\"). Not a summary of the call",
+            "type": "string",
+            "maxLength": 300
           }
         },
         "additionalProperties": false
@@ -112,6 +122,11 @@
             "description": "A short note in Hebrew of what the customer asked or said that the next caller should know, beyond the reason (e.g. \"מוכן לשלם 590 במקום 790\", \"מעדיף יום במלון\"). Omit when there is nothing to add. Never a card number",
             "type": "string",
             "maxLength": 200
+          },
+          "customer_said": {
+            "description": "Always fill: the customer's words this action is based on, in Hebrew, exactly as you understood them (e.g. \"באופן פרטי, תשלחי לי את יוני\"). Not a summary of the call",
+            "type": "string",
+            "maxLength": 300
           }
         },
         "additionalProperties": false
@@ -139,6 +154,11 @@
             "description": "A short note in Hebrew of what the customer asked or said that the next caller should know, beyond the reason (e.g. \"מוכן לשלם 590 במקום 790\", \"מעדיף יום במלון\"). Omit when there is nothing to add. Never a card number",
             "type": "string",
             "maxLength": 200
+          },
+          "customer_said": {
+            "description": "Always fill: the customer's words this action is based on, in Hebrew, exactly as you understood them (e.g. \"באופן פרטי, תשלחי לי את יוני\"). Not a summary of the call",
+            "type": "string",
+            "maxLength": 300
           }
         },
         "additionalProperties": false
@@ -189,6 +209,11 @@
             "description": "A short note in Hebrew of what the customer asked or said that the next caller should know, beyond the reason (e.g. \"מוכן לשלם 590 במקום 790\", \"מעדיף יום במלון\"). Omit when there is nothing to add. Never a card number",
             "type": "string",
             "maxLength": 200
+          },
+          "customer_said": {
+            "description": "Always fill: the customer's words this action is based on, in Hebrew, exactly as you understood them (e.g. \"באופן פרטי, תשלחי לי את יוני\"). Not a summary of the call",
+            "type": "string",
+            "maxLength": 300
           }
         },
         "required": [
@@ -199,7 +224,7 @@
     },
     {
       "name": "end_call",
-      "description": "Only on a clear statement of the customer (garbled speech, a lone word or talk in the background is not one: ask them to repeat). End the call. Its answer carries the closing sentence (say_he): say it word for word unless you already said a closing sentence; never hang up in silence, except on voicemail. Pass the reason: completed, not_interested (the customer declined: \"I'll get back to you\" / \"I'll think and call\" is not a refusal - ask when to call back instead, schedule_callback), do_not_call (asked to be removed), voicemail (reached an answering machine - say nothing), already_registered, wrong_number.",
+      "description": "Only on a clear statement of the customer (garbled speech, a lone word or talk in the background is not one: ask them to repeat). End the call. Its answer carries the closing sentence (say_he): say it word for word unless you already said a closing sentence; never hang up in silence, except on voicemail. Pass the reason: completed, not_interested (the customer declined: \"I'll get back to you\" / \"I'll think and call\" is not a refusal - ask when to call back instead, schedule_callback), do_not_call (asked to be removed), voicemail (reached an answering machine - say nothing), already_registered, wrong_number. not_interested, wrong_number and do_not_call: call it as soon as the customer says so, without confirming first - its first answer asks you to check it with them once.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -214,6 +239,11 @@
               "already_registered",
               "wrong_number"
             ]
+          },
+          "customer_said": {
+            "description": "Always fill: the customer's words this action is based on, in Hebrew, exactly as you understood them (e.g. \"באופן פרטי, תשלחי לי את יוני\"). Not a summary of the call",
+            "type": "string",
+            "maxLength": 300
           }
         },
         "additionalProperties": false

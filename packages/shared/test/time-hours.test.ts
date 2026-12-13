@@ -145,3 +145,16 @@ describe("tool schemas", () => {
     expect(defs[0]!.parameters.additionalProperties).toBe(false);
   });
 });
+
+describe("customer_said: what the bot understood, on every action (13.12)", () => {
+  const s = buildToolInputSchemas({ captureDictatedDetails: false });
+  it("is accepted on the actions and optional", () => {
+    expect(s.send_purchase_link.safeParse({ day_id: "d", registration: "private", customer_said: "באופן פרטי, תשלחי" }).success).toBe(true);
+    expect(s.send_purchase_link.safeParse({ day_id: "d", registration: "private" }).success).toBe(true);
+    expect(s.end_call.safeParse({ reason: "not_interested", customer_said: "לא מעוניין, תודה" }).success).toBe(true);
+    expect(s.schedule_callback.safeParse({ in_minutes: 10, customer_said: "תתקשרי בעוד עשר דקות" }).success).toBe(true);
+    expect(s.request_human.safeParse({ reason: "wants_human", asap: true, customer_said: "אני רוצה נציג" }).success).toBe(true);
+    expect(s.send_company_form.safeParse({ customer_said: "דרך החברה" }).success).toBe(true);
+    expect(s.send_catalog.safeParse({ customer_said: "כן, תשלחי את הרשימה" }).success).toBe(true);
+  });
+});
