@@ -5,6 +5,7 @@
 // Nothing here touches calls; without the job file it does nothing.
 import { GeminiLive, buildSetup } from './gemini-live.js';
 import { DEFAULT_PHONE_MODEL } from './models.js';
+import { pcmBuffer } from './audio.js';
 
 const WATCH_MS = 3 * 60 * 60 * 1000;
 const POLL_MS = 60 * 1000;
@@ -25,7 +26,7 @@ async function listen(apiKey, model, pcm) {
     const done = new Promise((resolve) => { live.on('turnComplete', resolve); live.on('close', resolve); setTimeout(resolve, ITEM_TIMEOUT_MS); });
     live.activityStart();
     for (let i = 0; i < pcm.length; i += 320) { // 40 ms per message, twice as fast as a call
-      live.sendAudio(pcm.subarray(i, i + 320), 8000);
+      live.sendAudio(pcmBuffer(pcm.subarray(i, i + 320)), 8000); // bytes, as the line sends
       await new Promise((r) => setTimeout(r, 20));
     }
     live.activityEnd();
@@ -60,7 +61,7 @@ export function startAbWatcher({ apiKey, supabaseUrl, serviceKey, model = DEFAUL
         while (i < job.items.length) {
           const { pcm, ...item } = job.items[i++];
           const b = Buffer.from(pcm, 'base64');
-          const heard = await listen(apiKey, model, new Int16Array(b.buffer, b.byteOffset, b.length / 2));
+          const heard = await listen(apiKey, model, new Int16Array(new Uint8Array(b).buffer)); // a copy: aligned
           results.push({ ...item, ...heard });
         }
       }));
