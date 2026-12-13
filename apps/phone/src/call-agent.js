@@ -47,7 +47,8 @@ export const FINAL_MS = 19 * 60 * 1000;
 export const MEMORY_NOTE_TOKENS = CONTEXT_TRIGGER_TOKENS - 9000;
 // Eden's fixed sentences say what was agreed: "אז סיכמנו על <day>, תרצה…" / "אז סיכמנו על <days>. ככה…"
 const AGREED = /סיכמנו על (.+?)(?:\.|, (?:תרצ|יש עניין))/;
-const ASKED_WHO_PAYS = /פרטי או דרך החברה/;
+// the bot asked who pays: Eden's question, or the server's explanation ("…מי משלם, אתה או החברה?")
+const ASKED_WHO_PAYS = /פרטי או דרך החברה|מי משלם/;
 const GENDER_HE = { male: 'גבר', female: 'אישה' };
 // Barge-in: while the bot is audible, the caller's audio is held aside (Gemini gets silence). On real calls
 // every short word ("כן", "מעולה") stopped the bot mid-sentence; now only real speech cuts in, and what was
@@ -245,13 +246,48 @@ const benefitFirst = (fc) => {
       (ids.length > 1
         ? 'לומר אותה עכשיו, עם הסיבה: "ורק לידיעה: שני ימי עיון משלימים את כל ההשתלמות השנתית שלשכת רואי החשבון דורשת, ומי שנרשם לשני ימי עיון ומעלה, בזום או במלון, מקבל הנחה של 500 ש"ח לקורס במישלב." '
         : 'בחר יום אחד: לומר עכשיו את המשפט "יום נוסף" מלשון הפנייה, ואחריו את הסיבה: יום עיון אחד הוא חצי מההשתלמות השנתית שלשכת רואי החשבון דורשת, ויום נוסף משלים את כולה. ') +
-      'אחרי התשובה שלו – לשלוח לפיה (מה שכבר ענה, כמו פרטי או חברה – לא לשאול שוב). ' +
+      'אחרי התשובה שלו – לשלוח לפיה (מה שכבר ענה – לא לשאול שוב). ' +
       `השליחה תהיה ל: ${ids.join(', ')} (zoom = בזום, hotel = במלון) – לוודא שזה התאריך והפורמט שהלקוח שמע ממך ובחר; אם לא – לתקן מולו לפני השליחה.`,
   };
 };
 /** What a link tool sends: the list, or one link per study day (the server sends each once per call). */
 const linkKeys = (fc) =>
   fc.name === 'send_catalog' ? ['catalog'] : fc.name === 'send_company_form' ? ['company'] : [fc.args?.day_id, ...(fc.args?.more_day_ids ?? [])].filter(Boolean).map((d) => `day:${d}`);
+// A link or the company form only once the bot asked "פרטי או דרך החברה?" out loud in this call: on a bad line
+// Gemini heard "דרך המעסיק, הוא משלם" in a customer's "כן, אני… משלם" and sent the company form to someone paying
+// himself - the question was never asked (13.12, 11:18). Asked directly, the answer comes clear. Held once a call.
+const needsWhoPays = (fc) => fc.name === 'send_company_form' || (fc.name === 'send_purchase_link' && fc.args?.registration === 'private');
+const WHO_PAYS_FIRST = {
+  ok: false,
+  error: 'who_pays_not_asked',
+  message_he:
+    'עוד לא נשלח כלום: בשיחה הזו עוד לא נשאלה השאלה אם ההרשמה פרטית או דרך החברה, ובטלפון קל לשמוע את זה לא נכון. ' +
+    'לשאול עכשיו, בלי להוסיף: "ההרשמה תתבצע באופן פרטי או דרך החברה?" ולחכות לתשובה. ' +
+    'פרטי – send_purchase_link עם registration: private. דרך החברה – send_company_form.',
+};
+// Only study days the bot itself said in this call (their month): "תשלחי לי את פברואר" was heard as "פברואר וגם מאי
+// במלון" and the company form went for May too, a day nobody mentioned (13.12, 11:18). Held once per day.
+const MONTHS_HE = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
+const DAY_ID = /^\d{4}-(\d{2})-\d{2}-(zoom|hotel)$/;
+const dayIds = (fc) => [fc.args?.day_id, ...(fc.args?.more_day_ids ?? [])].filter(Boolean);
+/** "2027-05-17-hotel" -> "מאי במלון" (null: not a catalog id) */
+const dayHe = (id) => {
+  const m = DAY_ID.exec(id);
+  return m && `${MONTHS_HE[Number(m[1]) - 1]} ${m[2] === 'zoom' ? 'בזום' : 'במלון'}`;
+};
+/** The day's month in the bot's words ("מאי", "במאי", "ובמאי"); an id that isn't a catalog id isn't checked. */
+const monthSaid = (id, said) => {
+  const m = DAY_ID.exec(id);
+  return !m || new RegExp(`(?:^|[^א-ת])[ובלה]{0,2}${MONTHS_HE[Number(m[1]) - 1]}(?![א-ת])`).test(said);
+};
+const daysFirst = (fc, unsaid) => ({
+  ok: false,
+  error: 'day_not_mentioned',
+  message_he:
+    `עוד לא נשלח כלום: ${unsaid.map(dayHe).join(' ו')} לא הוזכר בשיחה – ייתכן ששמעת לא נכון. ` +
+    `לשאול את הלקוח שאלה אחת: "רק לוודא – ${dayIds(fc).map(dayHe).filter(Boolean).join(' ו')}?" ולחכות לתשובה. ` +
+    'אחרי התשובה – לשלוח רק את הימים שהוא אישר.',
+});
 const UNCLEAR_SPEECH = {
   ok: false,
   error: 'unclear_speech',
@@ -370,6 +406,8 @@ export class CallAgent extends EventEmitter {
     // what the line knows happened, for the reminder before the context is trimmed (_memoryNote)
     this.daysAgreed = ''; // from the bot's own "אז סיכמנו על …"
     this.askedPrivateOrCompany = false; // the bot said "פרטי או דרך החברה?"
+    this.whoPaysHeld = false; // a link was held once for that question (WHO_PAYS_FIRST): never again in this call
+    this.daysChecked = new Set(); // days held once as never mentioned (daysFirst): not held again
     this.memoryNoteTokens = memoryNoteTokens;
     this.memoryArmed = true; // a reminder goes when the context nears the trim; again only after a trim
     this.wrapUpMs = wrapUpMs;
@@ -739,7 +777,16 @@ export class CallAgent extends EventEmitter {
         .map((fc) => fc.id),
     );
     const noBenefit = (fc) => forBenefit.has(fc.id);
-    if (calls.some((fc) => willSend(fc) && !blocked(fc) && !early(fc) && !held(fc) && !noBenefit(fc))) this._sayLinkSending();
+    const runs = (fc) => willSend(fc) && !blocked(fc) && !early(fc) && !held(fc) && !noBenefit(fc);
+    const forWhoPays = new Set(calls.filter((fc) => runs(fc) && needsWhoPays(fc) && !this.askedPrivateOrCompany && !this.whoPaysHeld).map((fc) => fc.id));
+    const saidByBot = this.talk.filter((t) => t.who === 'agent').map((t) => t.text).join(' ');
+    const forDays = new Map();
+    for (const fc of calls) {
+      if (!NEEDS_BENEFIT.has(fc.name) || !runs(fc) || forWhoPays.has(fc.id)) continue;
+      const unsaid = dayIds(fc).filter((d) => !this.daysChecked.has(d) && !monthSaid(d, saidByBot));
+      if (unsaid.length) forDays.set(fc.id, unsaid);
+    }
+    if (calls.some((fc) => runs(fc) && !forWhoPays.has(fc.id) && !forDays.has(fc.id))) this._sayLinkSending();
     // the tool's answer already says to ask again: the answer that follows isn't cut for it too
     if (calls.some(blocked)) this.reply = null;
     const responses = [];
@@ -757,6 +804,8 @@ export class CallAgent extends EventEmitter {
           : early(fc) ? NOT_ANSWERED_YET
           : held(fc) ? SAID_MORE
           : noBenefit(fc) ? benefitFirst(fc)
+          : forWhoPays.has(fc.id) ? WHO_PAYS_FIRST
+          : forDays.has(fc.id) ? daysFirst(fc, forDays.get(fc.id))
           : await this._runTool(fc, args);
         const result = body.status ?? (body.ok ? 'ok' : body.error);
         this.emit('line', { who: 'tool', text: `${fc.name}(${JSON.stringify(args)}) → ${result}` });
@@ -764,6 +813,14 @@ export class CallAgent extends EventEmitter {
         // its second call for the same link gets no "sending" sentence again (9.12 19:28: said twice)
         if (SENDS_LINK.has(fc.name) && body.ok && (['sent', 'already_sent'].includes(body.status) || body.form_sent)) linkKeys(fc).forEach((k) => this.sentLinks.add(k));
         if (body.error === 'who_pays_not_answered') this.askedWhoPays = true;
+        if (body.error === 'who_pays_not_asked') {
+          this.whoPaysHeld = true;
+          this.emit('line', { who: 'note', text: `${fc.name} not run: "פרטי או דרך החברה?" wasn't asked yet - the bot asks it first` });
+        }
+        if (body.error === 'day_not_mentioned') {
+          forDays.get(fc.id).forEach((d) => this.daysChecked.add(d));
+          this.emit('line', { who: 'note', text: `${fc.name} not run: ${forDays.get(fc.id).join(', ')} never came up in the call - the bot checks with the caller` });
+        }
         if (body.error === 'benefit_not_said') {
           this.benefitAsked = true;
           this.emit('line', { who: 'note', text: `${fc.name} not run: the caller hasn't heard the benefit yet - the bot says it first` });
@@ -1498,8 +1555,9 @@ export class CallAgent extends EventEmitter {
     if (text && !interrupted) {
       const agreed = AGREED.exec(text);
       if (agreed) this.daysAgreed = agreed[1].trim();
-      if (ASKED_WHO_PAYS.test(text)) this.askedPrivateOrCompany = true;
     }
+    // cut off: its text is what the caller heard of it (_cutIn) - the question counts if they heard it
+    if (ASKED_WHO_PAYS.test(text)) this.askedPrivateOrCompany = true;
     if (text) this.emit('line', { who: 'agent', text: interrupted ? `${text} — נקטע` : text });
   }
 }

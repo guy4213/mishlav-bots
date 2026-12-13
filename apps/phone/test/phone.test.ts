@@ -377,6 +377,7 @@ describe("call agent", () => {
     const calls: string[] = [];
     const agent = new CallAgent({ live, tools: { callTool: async (name: string) => (calls.push(name), { ok: true, status: "sent" }) }, openAfterSilenceMs: 0 });
     agent.benefitSaid = true; // the caller heard the benefit earlier in the call
+    agent.askedPrivateOrCompany = true; // and was asked "פרטי או דרך החברה?"
     const rtp = new FakeRtp();
     agent.start(rtp);
     const voice = new Int16Array(160).fill(3000);
@@ -408,6 +409,8 @@ describe("call agent", () => {
     const live = new FakeLive();
     const calls: string[] = [];
     const agent = new CallAgent({ live, tools: { callTool: async (name: string) => (calls.push(name), { ok: true, status: "sent" }) }, openAfterSilenceMs: 0 });
+    agent.askedPrivateOrCompany = true; // "פרטי או דרך החברה?" was asked
+    agent.talk.push({ who: "agent", text: "אז סיכמנו על יום העיון במלון בנובמבר." }); // the day came up
     agent.start(new FakeRtp());
     live.emit("inputTranscript", "פרטי, בואי נתקדם");
     live.emit("turnComplete");
@@ -433,6 +436,7 @@ describe("call agent", () => {
     const live = new FakeLive();
     const calls: string[] = [];
     const agent = new CallAgent({ live, tools: { callTool: async (name: string) => (calls.push(name), { ok: true, form_sent: true }) }, openAfterSilenceMs: 0 });
+    agent.askedPrivateOrCompany = true; // "פרטי או דרך החברה?" was asked
     agent.start(new FakeRtp());
     live.emit("inputTranscript", "דרך החברה");
     live.emit("turnComplete");
@@ -445,11 +449,98 @@ describe("call agent", () => {
     agent.end();
   });
 
+  it("the company form before 'פרטי או דרך החברה?' was asked: held once, the bot asks it (13.12 11:18: 'אני משלם' heard as 'המעסיק משלם')", async () => {
+    const live = new FakeLive();
+    const calls: string[] = [];
+    const agent = new CallAgent({ live, tools: { callTool: async (name: string) => (calls.push(name), { ok: true, form_sent: true }) }, openAfterSilenceMs: 0 });
+    agent.benefitSaid = true;
+    agent.talk.push({ who: "agent", text: "יש בפברואר יום עיון בזום. זה מתאים?" });
+    agent.start(new FakeRtp());
+    live.emit("inputTranscript", "לא, ניר, אני זה דרך המעסיק, הוא משלם.");
+    live.emit("turnComplete");
+    live.emit("toolCall", [{ id: "1", name: "send_company_form", args: { day_id: "2027-02-21-zoom" } }]);
+    await wait(10);
+    expect(calls).toEqual([]);
+    expect(JSON.stringify(live.toolResponses)).toContain("who_pays_not_asked");
+    // it asks, the caller answers, the right tool goes
+    live.emit("audio", Buffer.alloc(480, 1));
+    live.emit("outputTranscript", "ההרשמה תתבצע באופן פרטי או דרך החברה?");
+    live.emit("turnComplete");
+    live.emit("inputTranscript", "פרטי");
+    live.emit("turnComplete");
+    live.emit("toolCall", [{ id: "2", name: "send_purchase_link", args: { day_id: "2027-02-21-zoom", registration: "private" } }]);
+    await wait(10);
+    expect(calls).toEqual(["send_purchase_link"]);
+    agent.end();
+  });
+
+  it("'פרטי או דרך החברה?' is held for only once a call: asked in other words, the link still goes the second time", async () => {
+    const live = new FakeLive();
+    const calls: string[] = [];
+    const agent = new CallAgent({ live, tools: { callTool: async (name: string) => (calls.push(name), { ok: true, status: "sent" }) }, openAfterSilenceMs: 0 });
+    agent.benefitSaid = true;
+    agent.start(new FakeRtp());
+    const link = (id: string) => [{ id, name: "send_purchase_link", args: { day_id: "x", registration: "private" } }];
+    live.emit("toolCall", link("1"));
+    await wait(10);
+    expect(calls).toEqual([]);
+    live.emit("toolCall", link("2"));
+    await wait(10);
+    expect(calls).toEqual(["send_purchase_link"]);
+    agent.end();
+  });
+
+  it("a day the bot never mentioned: held once, the bot checks it with the caller (13.12 11:18: 'פברואר' heard as 'פברואר וגם מאי במלון')", async () => {
+    const live = new FakeLive();
+    const calls: string[] = [];
+    const agent = new CallAgent({ live, tools: { callTool: async (name: string) => (calls.push(name), { ok: true, form_sent: true }) }, openAfterSilenceMs: 0 });
+    agent.benefitSaid = true;
+    agent.askedPrivateOrCompany = true;
+    agent.talk.push({ who: "agent", text: "אז סיכמנו על יום העיון בזום בפברואר. יש עניין גם ביום עיון נוסף?" });
+    agent.start(new FakeRtp());
+    live.emit("inputTranscript", "אוקיי, אז תשלחי לי את פברואר, אני אירשם.");
+    live.emit("turnComplete");
+    const form = (id: string, more: string[]) => [{ id, name: "send_company_form", args: { day_id: "2027-02-21-zoom", more_day_ids: more } }];
+    live.emit("toolCall", form("1", ["2027-05-17-hotel"]));
+    await wait(10);
+    expect(calls).toEqual([]);
+    const held = JSON.stringify(live.toolResponses);
+    expect(held).toContain("day_not_mentioned");
+    expect(held).toContain("מאי במלון"); // what to check with the caller
+    // February alone was said: it goes at once
+    live.emit("toolCall", form("2", []));
+    await wait(10);
+    expect(calls).toEqual(["send_company_form"]);
+    agent.end();
+  });
+
+  it("days the bot said go at once, in any form ('ביוני וביולי'); a day held once goes the second time", async () => {
+    const live = new FakeLive();
+    const calls: string[] = [];
+    const agent = new CallAgent({ live, tools: { callTool: async (name: string) => (calls.push(name), { ok: true, status: "sent" }) }, openAfterSilenceMs: 0 });
+    agent.benefitSaid = true;
+    agent.askedPrivateOrCompany = true;
+    agent.talk.push({ who: "agent", text: "אז סיכמנו על ימי העיון ביוני וביולי. ככה משלימים את כל ההשתלמות השנתית." });
+    agent.start(new FakeRtp());
+    const link = (id: string, day: string, more: string[] = []) => [{ id, name: "send_purchase_link", args: { day_id: day, more_day_ids: more, registration: "private" } }];
+    live.emit("toolCall", link("1", "2027-06-21-zoom", ["2027-07-20-zoom"]));
+    await wait(10);
+    expect(calls).toEqual(["send_purchase_link"]);
+    live.emit("toolCall", link("2", "2027-09-21-zoom"));
+    await wait(10);
+    expect(calls).toHaveLength(1); // September never came up: held
+    live.emit("toolCall", link("3", "2027-09-21-zoom"));
+    await wait(10);
+    expect(calls).toHaveLength(2); // the second time it goes
+    agent.end();
+  });
+
   it("a link right after the bot's own question, before the caller answered: not sent, the bot is told to wait (8.12 20:14)", async () => {
     const live = new FakeLive();
     const calls: string[] = [];
     const agent = new CallAgent({ live, tools: { callTool: async (name: string) => (calls.push(name), { ok: true, status: "sent" }) }, openAfterSilenceMs: 0 });
     agent.benefitSaid = true; // the caller heard the benefit earlier in the call
+    agent.askedPrivateOrCompany = true; // and was asked "פרטי או דרך החברה?"
     agent.start(new FakeRtp());
     live.emit("inputTranscript", "בואי נלך גם על נובמבר");
     live.emit("turnComplete");
@@ -879,6 +970,7 @@ describe("call agent", () => {
       const tools = { callTool: async () => (await sending, { ok: true, status: "sent", closing: true, say_he: "הקישור נשלח בוואטסאפ. יום נעים, להתראות." }) };
       const agent = new CallAgent({ live, tools, openAfterSilenceMs: 60_000, linkSending: () => clip });
       agent.benefitSaid = true; // the caller heard the benefit earlier in the call
+      agent.askedPrivateOrCompany = true; // and was asked "פרטי או דרך החברה?"
       agent.start(new FakeRtp());
       const lines: { who: string; text: string }[] = [];
       agent.on("line", (l: { who: string; text: string }) => lines.push(l));
@@ -921,6 +1013,8 @@ describe("call agent", () => {
         linkSending: () => clip,
       });
       agent.benefitSaid = true; // the caller heard the benefit earlier in the call
+      agent.askedPrivateOrCompany = true; // and was asked "פרטי או דרך החברה?"
+      agent.talk.push({ who: "agent", text: "אז סיכמנו על יום העיון במלון במאי." }); // the day came up
       agent.start(new FakeRtp());
       const said: string[] = [];
       agent.on("line", (l: { who: string; text: string }) => l.who === "agent" && said.push(l.text));
@@ -965,6 +1059,8 @@ describe("call agent", () => {
       const live = new FakeLive();
       const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true, status: "sent" }) }, openAfterSilenceMs: 60_000, linkSending: () => clip });
       agent.benefitSaid = true; // the caller heard the benefit earlier in the call
+      agent.askedPrivateOrCompany = true; // and was asked "פרטי או דרך החברה?"
+      agent.talk.push({ who: "agent", text: "יש במאי יום במלון, ובפברואר יום בזום." }); // both days came up
       agent.start(new FakeRtp());
       const said: string[] = [];
       agent.on("line", (l: { who: string; text: string }) => l.who === "agent" && said.push(l.text));
@@ -983,6 +1079,7 @@ describe("call agent", () => {
       const answers = [{ ok: false, error: "who_pays_not_answered", message_he: "x" }, { ok: true, status: "sent" }];
       const agent = new CallAgent({ live, tools: { callTool: async () => answers.shift() }, openAfterSilenceMs: 60_000, linkSending: () => clip });
       agent.benefitSaid = true; // the caller heard the benefit earlier in the call
+      agent.askedPrivateOrCompany = true; // and was asked "פרטי או דרך החברה?"
       agent.start(new FakeRtp());
       const said: string[] = [];
       agent.on("line", (l: { who: string; text: string }) => l.who === "agent" && said.push(l.text));
@@ -1002,6 +1099,7 @@ describe("call agent", () => {
       const live = new FakeLive();
       const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true, status: "handed_to_rep", form_sent: true }) }, openAfterSilenceMs: 60_000, linkSending: () => clip });
       agent.benefitSaid = true; // the caller heard the benefit earlier in the call
+      agent.askedPrivateOrCompany = true; // and was asked "פרטי או דרך החברה?"
       agent.start(new FakeRtp());
       const said: string[] = [];
       agent.on("line", (l: { who: string; text: string }) => l.who === "agent" && said.push(l.text));
@@ -1034,6 +1132,7 @@ describe("call agent", () => {
       const live = new FakeLive();
       const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true, status: "sent" }) }, openAfterSilenceMs: 60_000, linkSending: () => clip });
       agent.benefitSaid = true; // the caller heard the benefit earlier in the call
+      agent.askedPrivateOrCompany = true; // and was asked "פרטי או דרך החברה?"
       agent.start(new FakeRtp());
       live.emit("outputTranscript", "מעולה.");
       live.emit("audio", Buffer.alloc(4800, 1));
@@ -1048,6 +1147,7 @@ describe("call agent", () => {
       const live = new FakeLive();
       const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true, status: "sent" }) }, openAfterSilenceMs: 60_000 });
       agent.benefitSaid = true; // the caller heard the benefit earlier in the call
+      agent.askedPrivateOrCompany = true; // and was asked "פרטי או דרך החברה?"
       agent.start(new FakeRtp());
       const lines: { who: string; text: string }[] = [];
       agent.on("line", (l: { who: string; text: string }) => lines.push(l));
@@ -1343,6 +1443,7 @@ describe("call agent", () => {
       const clip = new Int16Array(8000 * 2).fill(2000); // 2 s
       const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true, status: "sent" }) }, openAfterSilenceMs: 0, linkSending: () => clip });
       agent.benefitSaid = true;
+      agent.askedPrivateOrCompany = true;
       const rtp = new FakeRtp();
       agent.start(rtp);
       const said: string[] = [];
@@ -1635,6 +1736,7 @@ describe("call agent", () => {
           openAfterSilenceMs: 0,
         });
         agent.benefitSaid = true;
+        agent.askedPrivateOrCompany = true;
         const rtp = new FakeRtp();
         agent.start(rtp);
         live.emit("toolCall", [{ id: "1", name: "send_purchase_link", args: { day_id: "d", registration: "private" } }]);
