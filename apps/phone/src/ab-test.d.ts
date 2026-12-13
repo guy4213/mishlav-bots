@@ -1,0 +1,1 @@
+export function startAbWatcher(opts: { apiKey?: string; supabaseUrl?: string; serviceKey?: string; root?: string; toolsUrl?: string; toolsSecret?: string; model?: string; log?: (text: string) => void }): void;
