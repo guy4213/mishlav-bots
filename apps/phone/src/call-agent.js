@@ -234,6 +234,14 @@ const NOT_ANSWERED_YET = {
   message_he: 'שאלת את הלקוח שאלה והוא עוד לא ענה – לא בוצע כלום. לחכות לתשובה שלו ולהחליט לפיה.',
 };
 // the caller went on talking while the bot took an action (_untilCallerDone): nothing ran
+// The caller already answered the bot twice: a person, not a recorded greeting. The silence after the bot's own words
+// is the line's to judge (SILENCE_CHECK_MS from the end of playback: "are you there?", then goodbye) - Gemini hears
+// silence while its sentence still plays (14.12 23:22: "voicemail" mid-conversation, its last sentence cut)
+const NOT_VOICEMAIL = {
+  ok: false,
+  error: 'not_voicemail',
+  message_he: 'הלקוח ענה לך כבר בשיחה הזו – זה לא משיבון, לא בוצע כלום. לחכות לתשובה שלו.',
+};
 const SAID_MORE = {
   ok: false,
   error: 'caller_kept_talking',
@@ -780,6 +788,7 @@ export class CallAgent extends EventEmitter {
         .map((fc) => fc.id),
     );
     const noBenefit = (fc) => forBenefit.has(fc.id);
+    const notVoicemail = (fc) => fc.name === 'end_call' && fc.args?.reason === 'voicemail' && this._callerAnswered() >= 2;
     // not when the bot already said its goodbye out loud ("…הוסר מהרשימה, להתראות"): the caller heard what it understood
     const saidGoodbye = this.answeredSinceLead || this.saidSinceLead.includes(GOODBYE_WORD) || !!this.closing?.spoke;
     const forConfirm = new Set(
@@ -811,6 +820,7 @@ export class CallAgent extends EventEmitter {
           fc.name === GENDER_TOOL.name ? this._setGender(args.gender)
           : early(fc) ? NOT_ANSWERED_YET
           : held(fc) ? SAID_MORE
+          : notVoicemail(fc) ? NOT_VOICEMAIL
           : noBenefit(fc) ? benefitFirst(fc)
           : forWhoPays.has(fc.id) ? WHO_PAYS_FIRST
           : forDays.has(fc.id) ? daysFirst(fc, forDays.get(fc.id))
@@ -830,6 +840,7 @@ export class CallAgent extends EventEmitter {
           forDays.get(fc.id).forEach((d) => this.daysChecked.add(d));
           this.emit('line', { who: 'note', text: `${fc.name} not run: ${forDays.get(fc.id).join(', ')} never came up in the call - the bot checks with the caller` });
         }
+        if (body.error === 'not_voicemail') this.emit('line', { who: 'note', text: 'end_call (voicemail) not run: the caller already answered the bot - the line waits for them' });
         if (body.error === 'confirm_first') {
           this.endConfirmed.add(args.reason);
           this.emit('line', { who: 'note', text: `end_call (${args.reason}) not run yet: the bot checks it with the caller once` });
@@ -867,6 +878,14 @@ export class CallAgent extends EventEmitter {
       if (endCall.voicemail) this._flush();
       if (mute) this.emit('line', { who: 'note', text: 'end_call after a full answer: its reply is not played' });
     }
+  }
+
+  /** How many times the caller spoke after the bot did. */
+  _callerAnswered() {
+    let n = 0;
+    for (let i = 1; i < this.talk.length; i++) if (this.talk[i].who === 'lead' && this.talk[i - 1].who === 'agent') n++;
+    if (this.leadText.trim() && this.talk.at(-1)?.who === 'agent') n++; // not in the transcript yet
+    return n;
   }
 
   /**

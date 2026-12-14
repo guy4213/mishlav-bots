@@ -194,6 +194,7 @@ Gemini Live's voice decides how "לך / שלך / אותך / אליך" sound (lec
 - [x] v3.5: no Zadarma balance check/alert (Guy, 14.12). ElevenLabs' balance card always says why there is no balance (no key on this server, an HTTP error, no answer); each check in the server's log ("balances: ElevenLabs – ...").
 - [x] v3.6: בדיקות חיוג אוטומטי has a "ייצוא לאקסל" button: the test contacts the bot talked with, the same .xlsx for Gold as the contacts screen (`GET /api/admin/test-dialer/export`, admins only) - to see the file before the launch.
 - [x] v3.7: the bot's own callbacks (schedule_callback) never promise two customers the same minutes (Guy, 14.12): one line, one call at a time - a booked time moves to the next free slot (settings callback.slot_minutes, 5): 10 customers asking for 12:00 get 12:00, 12:05 ... 12:30 (each told the real time); more than half an hour later is offered first (`firstFreeSlot`, `botCallbacks` from bot_state). Supabase unreadable or no answer in 2 s (the customer is waiting): the time as asked.
+- [x] v3.8: no "voicemail" hang-up mid-conversation (Guy, 14.12 23:22: Gemini heard silence while its own long sentence still played and hung up as voicemail, cutting it). Once the caller answered the bot twice, end_call voicemail is refused (`not_voicemail`) and the bot waits; silence is the line's to judge (6 s from the end of playback, "are you there?", goodbye).
 - [ ] Phase 2 of the settings screen: business hours / holidays, retries, follow-up days, requested courses.
 
 ## Open with Mishlav (non-blocking)

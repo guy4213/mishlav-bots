@@ -2229,6 +2229,30 @@ describe("call agent", () => {
     expect(reasons).toEqual(["voicemail"]);
     agent.end();
   });
+  it("voicemail after the caller answered the bot twice: refused, the call goes on (14.12 23:22)", async () => {
+    const live = new FakeLive();
+    const tools: string[] = [];
+    const agent = new CallAgent({ live, tools: { callTool: async (n: string) => (tools.push(n), { ok: true, status: "ending" }) }, openAfterSilenceMs: 0 });
+    const reasons: string[] = [];
+    agent.on("hangup", (r: string) => reasons.push(r));
+    agent.start(new FakeRtp());
+    for (const [bot, caller] of [["שלום, מדברת שירה ממישלב.", "כן, הלו"], ["רצית לשמוע על ימי העיון?", "כן, ספרי לי"]]) {
+      live.emit("audio", Buffer.alloc(4800, 1)); // the bot's answer starts: what the caller said goes to the transcript
+      live.emit("outputTranscript", bot);
+      live.emit("turnComplete");
+      live.emit("inputTranscript", caller);
+    }
+    live.emit("audio", Buffer.alloc(4800, 1));
+    live.emit("outputTranscript", "יש לנו יום עיון ביוני.");
+    live.emit("toolCall", [{ id: "1", name: "end_call", args: { reason: "voicemail", customer_said: "(silence)" } }]);
+    await wait(50);
+    const sent = (live.toolResponses as { response: { output: string } }[]).map((r) => JSON.parse(r.response.output));
+    expect(sent).toEqual([expect.objectContaining({ ok: false, error: "not_voicemail" })]);
+    expect(tools).toEqual([]);
+    await wait(700);
+    expect(reasons).toEqual([]);
+    agent.end();
+  });
 });
 
 describe("phone line: ring timeout", () => {
