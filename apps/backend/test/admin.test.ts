@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import readXlsxFile from "read-excel-file/node";
 import { describe, expect, it } from "vitest";
 import type {
   AdminStore,
@@ -140,9 +141,21 @@ class FakeStore implements ContactStore, AdminStore {
         full_name: 'רועי "הגדול", כהן',
         status: "להסרה",
         notes: "נציג: חזר ממילואים\n[סיכום הבוט] 30.11.2026 10:00 – ✓ שיחה\n[הערת הבוט] 1.12.2026 09:00 – ביקש לא להתקשר",
-        bot_state: { ...CONTACT.bot_state!, attempts: 2 },
+        requested_course: "יום עיון חשבונאות",
+        bot_state: { ...CONTACT.bot_state!, attempts: 2, ever_answered: true },
         calls: [{ summary: "ביקש להסיר אותו מהרשימה.", started_at: "2026-12-01T07:00:00Z" }],
       },
+      // the bot talked with them, no lines of its own in the notes: the last call's summary
+      {
+        ...CONTACT,
+        gold_record_id: "b2",
+        full_name: "דנה לוי",
+        phone: "+972521112233",
+        bot_state: { ...CONTACT.bot_state!, ever_answered: true },
+        calls: [{ summary: "רוצה לחשוב, לחזור בעוד יומיים.", started_at: "2026-12-01T08:00:00Z" }],
+      },
+      // never answered: not in the file
+      { ...CONTACT, gold_record_id: "c3", full_name: "לא ענה" },
     ];
   }
   async contactsByPhone(phone: string) {
@@ -361,19 +374,19 @@ describe("management API (/api/admin)", () => {
     ]);
   });
 
-  it("the Excel export: the search and status, every row, a CSV Excel opens in Hebrew; open to Mishlav's users", async () => {
+  it("the export for Gold (Guy, 14.12): only those the bot talked with, Mishlav's five columns, an .xlsx; open to Mishlav's users", async () => {
     const { get, store } = await setup();
     const r = await get(`/api/admin/contacts-export?q=${encodeURIComponent("רועי")}&status=do_not_call`);
     expect(r.statusCode).toBe(200);
-    expect(r.headers["content-type"]).toContain("text/csv");
-    expect(r.headers["content-disposition"]).toBe('attachment; filename="contacts-do_not_call-2026-11-08.csv"');
-    expect(r.body.startsWith("﻿מזהה בגולד,שם מלא,טלפון")).toBe(true);
-    // a name with a quote and a comma stays one cell
-    expect(r.body).toContain(`${ID},"רועי ""הגדול"", כהן",053-4271418,,,,,,להסרה,,2,ביקש להסיר אותו מהרשימה.,`);
-    // the bot's lines in one cell (line breaks inside it); the reps' notes are in Gold already - left out
-    expect(r.body).toContain('"[סיכום הבוט] 30.11.2026 10:00 – ✓ שיחה\n[הערת הבוט] 1.12.2026 09:00 – ביקש לא להתקשר"');
-    expect(r.body).not.toContain("חזר ממילואים");
-    expect(r.body.split("\r\n")[0]).toContain("סיכום שיחה אחרונה,הערות הבוט");
+    expect(r.headers["content-type"]).toContain("spreadsheetml");
+    expect(r.headers["content-disposition"]).toBe('attachment; filename="contacts-do_not_call-2026-11-08.xlsx"');
+    const rows = ((await readXlsxFile(r.rawPayload)) as unknown as { data: unknown[][] }[])[0]?.data;
+    expect(rows).toEqual([
+      ["StudentName", "MobilePhone", "course", "source", "note"],
+      // the phone as text (its leading 0 kept); the bot's lines in the note, the reps' own left out (in Gold already)
+      ['רועי "הגדול", כהן', "0534271418", "יום עיון חשבונאות", "בוט", "[סיכום הבוט] 30.11.2026 10:00 – ✓ שיחה\n[הערת הבוט] 1.12.2026 09:00 – ביקש לא להתקשר"],
+      ["דנה לוי", "0521112233", null, "בוט", "רוצה לחשוב, לחזור בעוד יומיים."],
+    ]);
     expect(store.asked).toContainEqual(["export", { q: "רועי", status: "do_not_call" }]);
     expect(mayCall("mishlav", "GET", "/api/admin/contacts-export")).toBe(true);
   });

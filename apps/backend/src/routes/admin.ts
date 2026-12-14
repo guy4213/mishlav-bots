@@ -9,7 +9,7 @@
  *   GET  /api/admin/contacts?view=queue -> the next 50 the dialer will call, in its order (only its courses)
  *   GET  /api/admin/contacts?q=&status=&page= -> all contacts by name, searched in the database, 50 a page
  *   GET  /api/admin/stream              -> Server-Sent Events: "contacts" when a contact changed (re-read the screen)
- *   GET  /api/admin/contacts-export?q=&status= -> the same contacts, every page, as a CSV for Excel
+ *   GET  /api/admin/contacts-export?q=&status= -> those of them the bot talked with, every page, as an .xlsx for Gold
  *   POST /api/admin/contacts-import[?commit=1]  -> Gold's Excel (the file as the body): what is new, existing,
  *                                                  duplicate; with commit=1 the new leads are loaded (gold-import.ts)
  *   POST /api/admin/contacts            {full_name, phone, email?, company?, notes?, day_id?} -> a lead added by hand
@@ -30,7 +30,8 @@ import { z } from "zod";
 import type { ServerResponse } from "node:http";
 import type { Alerts } from "../alerts";
 import type { Changes } from "../changes";
-import { type AdminStore, type CallOrigin, type ContactRecord, type ContactStore, toE164 } from "../contacts";
+import { type AdminStore, type CallOrigin, type ContactRecord, type ContactStore, dialNumber, toE164 } from "../contacts";
+import writeXlsxFile from "write-excel-file/node";
 import type { Dialer } from "../dialer";
 import type { TestDialer } from "../test-dialer";
 import type { UserStore } from "../users";
@@ -100,13 +101,6 @@ const NewLead = z.strictObject({
   day_id: z.string().trim().max(100).optional(),
 });
 
-/** One CSV cell: quoted when it holds a comma, quote or line break; a leading = + - @ can't run as a formula. */
-const csvCell = (v: unknown) => {
-  let s = v === null || v === undefined ? "" : String(v);
-  if (/^[=+\-@]/.test(s)) s = `'${s}`;
-  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-};
-
 /**
  * The contacts as a CSV that Excel opens in Hebrew (a UTF-8 BOM first): what a person needs to find the lead in
  * Gold - its record id, name, phones - and where the bot is with it (Gold's status as the bot set it, its last call),
@@ -122,20 +116,25 @@ export function serverKind(env: NodeJS.ProcessEnv): { env: "production" | "local
   return { env: host ? "production" : "local", host };
 }
 
-export function contactsCsv(rows: ContactRecord[], tz: string): string {
-  const when = (iso: string | null | undefined) =>
-    iso ? new Intl.DateTimeFormat("he-IL", { timeZone: tz, dateStyle: "short", timeStyle: "short" }).format(new Date(iso)) : "";
-  const head = ["מזהה בגולד", "שם מלא", "טלפון", "טלפון 2", "טלפון 3", "אימייל", "חברה", "קורס מבוקש", "סטטוס", "שיחה אחרונה", "מספר שיחות", "סיכום שיחה אחרונה", "הערות הבוט"];
+/**
+ * The contacts the bot talked with, as Mishlav load them into Gold (Guy, 14.12): StudentName, MobilePhone (the number
+ * the bot called, 05...), course (the requested course's name), source "בוט", note (the bot's lines; else the last
+ * call's summary - the reps' own notes are in Gold already). An .xlsx: a CSV would lose the phone's leading 0 in Excel.
+ */
+export function contactsXlsx(rows: ContactRecord[]): Promise<Buffer> {
+  const local = (phone: string | null) => (phone ? phone.replace(/^\+972/, "0") : "");
   const botNotes = (notes: string | null) => {
     const n = splitNotes(notes);
     return [n.summary, ...n.botSince].filter(Boolean).join("\n");
   };
-  const lines = rows.map((c) =>
-    [c.gold_record_id, c.full_name, c.phone, c.phone2, c.phone3, c.email, c.company, c.requested_course, c.status, when(c.bot_state?.last_call_at), c.bot_state?.attempts ?? 0, c.calls?.[0]?.summary ?? "", botNotes(c.notes)]
-      .map(csvCell)
-      .join(","),
-  );
-  return `﻿${[head.join(","), ...lines].join("\r\n")}\r\n`;
+  const text = (value: string) => ({ value, type: String });
+  const head = ["StudentName", "MobilePhone", "course", "source", "note"].map((h) => ({ value: h, fontWeight: "bold" as const }));
+  const data = rows
+    .filter((c) => c.bot_state?.ever_answered)
+    .map((c) =>
+      [c.full_name ?? "", local(dialNumber(c) ?? toE164(c.phone)), c.requested_course ?? "", "בוט", botNotes(c.notes) || (c.calls?.[0]?.summary ?? "")].map(text),
+    );
+  return writeXlsxFile([head, ...data], { rightToLeft: true, columns: [{ width: 22 }, { width: 14 }, { width: 28 }, { width: 8 }, { width: 70 }] }).toBuffer();
 }
 
 /** Midnight today in the business time zone (Asia/Jerusalem). */
@@ -475,9 +474,9 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRoute
       const day = new Intl.DateTimeFormat("en-CA", { timeZone: deps.settings?.business_hours.timezone ?? "Asia/Jerusalem" }).format(now());
       const name = view ?? (status ? status.split(",")[0] : "all");
       return reply
-        .header("content-type", "text/csv; charset=utf-8")
-        .header("content-disposition", `attachment; filename="contacts-${name}-${day}.csv"`)
-        .send(contactsCsv(rows, deps.settings?.business_hours.timezone ?? "Asia/Jerusalem"));
+        .header("content-type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        .header("content-disposition", `attachment; filename="contacts-${name}-${day}.xlsx"`)
+        .send(await contactsXlsx(rows));
     } catch (err) {
       return supabaseError(reply, err);
     }

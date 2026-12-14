@@ -77,7 +77,7 @@ export default {
         <select id="cStatus"><option value="">כל הלקוחות</option>${STATUS_GROUPS.map((g) => `<option value="${g.key}">${g.sub ? "↳ " : ""}${esc(g.label)}</option>`).join("")}</select>
         <span class="muted small" id="cCount"></span>
         <span class="spacer"></span>
-        <button class="btn sm" id="cExport" title="הרשימה שמוצגת (בכל הלקוחות: כל הדפים לפי החיפוש והקטגוריה), בקובץ שנפתח באקסל">${icon("download")} ייצוא לאקסל</button>
+        <button class="btn sm" id="cExport" title="הלקוחות שהבוט דיבר איתם מתוך הרשימה שמוצגת (בכל הלקוחות: כל הדפים לפי החיפוש והקטגוריה), בקובץ אקסל לטעינה לגולד: שם, טלפון, קורס, מקור, הערות">${icon("download")} ייצוא לאקסל</button>
         <button class="btn sm" id="cImport" title="ייצוא הלקוחות מגולד: נטענים רק לקוחות חדשים">${icon("plus")} טעינת אקסל מגולד</button>
         <button class="btn primary sm" id="cAdd">${icon("plus")} הוספת לקוח</button>
       </div>
@@ -173,7 +173,7 @@ async function download(path) {
     const json = await res.json().catch(() => ({}));
     throw new Error(json.message_he || `HTTP ${res.status}`);
   }
-  const name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "contacts.csv";
+  const name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "contacts.xlsx";
   const url = URL.createObjectURL(await res.blob());
   const a = Object.assign(document.createElement("a"), { href: url, download: name });
   document.body.append(a);

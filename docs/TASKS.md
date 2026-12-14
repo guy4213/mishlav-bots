@@ -188,6 +188,8 @@ Gemini Live's voice decides how "לך / שלך / אותך / אליך" sound (lec
 - [x] יתרות card in הגדרות: ElevenLabs' credits left and Zadarma's balance as last checked (Google has no balance API).
 - [x] Alerts (`alerts.ts`): ElevenLabs credits under 10% (hourly), Zadarma's balance under 5 (hourly; needs ZADARMA_API_KEY + ZADARMA_API_SECRET from Zadarma's API settings), a WhatsApp link not sent, words over the bot fell back. A red bar for admins; a WhatsApp to the admins' number once the template is approved (settings `whatsapp.alert_template`, empty until then).
 - [ ] Guy: the Texter template `mishlav_alert` (utility, he): "שלום, יש התראה ממערכת הבוט של משלב: {{1}} כדאי להיכנס לדשבורד ולבדוק." (no button: the server's address will still change) -> its name in settings.yaml `alert_template`.
+- [x] v3.4: the contacts export is Mishlav's file for Gold (Guy, 14.12): only contacts the bot talked with, columns StudentName, MobilePhone (05..., as text), course (the name), source "בוט", note (the bot's lines, else the last call's summary); an .xlsx, right to left (a CSV lost the phone's leading 0).
+- [x] v3.4: ElevenLabs' balance check refused for a key without the account permission is no alert any more ("the key doesn't work" was wrong: it transcribed fine); the יתרות card says so.
 - [ ] Phase 2 of the settings screen: business hours / holidays, retries, follow-up days, requested courses.
 
 ## Open with Mishlav (non-blocking)

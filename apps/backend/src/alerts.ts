@@ -89,7 +89,15 @@ export class Alerts {
 export async function checkElevenLabs(key: string, alerts: Alerts, fetchImpl: typeof fetch = fetch) {
   try {
     const res = await fetchImpl("https://api.elevenlabs.io/v1/user/subscription", { headers: { "xi-api-key": key }, signal: AbortSignal.timeout(15000) });
-    if (res.status === 401) return alerts.raise("elevenlabs", "המפתח של ElevenLabs לא עובד (תמלול המילים על הבוט עבר לשיטה הישנה)", "state");
+    if (res.status === 401) {
+      // a key made for the transcription only may not read the account (13.12): it still transcribes - no alert
+      const body = (await res.json().catch(() => ({}))) as { detail?: { status?: string } };
+      if (body.detail?.status === "missing_permissions") {
+        alerts.clear("elevenlabs");
+        return alerts.balance("elevenlabs", "למפתח אין הרשאה לראות את היתרה (ב-ElevenLabs: הרשאת User → Read למפתח). התמלול עובד", false);
+      }
+      return alerts.raise("elevenlabs", "ElevenLabs דחו את המפתח בבדיקת היתרה – כדאי לבדוק שהמפתח בתוקף", "state");
+    }
     if (!res.ok) return; // a passing hiccup: the next check
     const b = (await res.json()) as { character_count?: number; character_limit?: number };
     if (!b.character_limit) return;

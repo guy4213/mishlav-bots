@@ -535,7 +535,7 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
       ? [`gold_record_id=in.(${encodeURIComponent(list!)})`]
       : [NOT_TEST, ...(status ? [statusFilter(status)] : []), ...(q ? [`or=${encodeURIComponent(searchFilter(q))}`] : [])];
     // its latest call that has a summary (the call drawer's), for the file's "סיכום שיחה אחרונה"
-    const select = `${EXPORT_GOLD},bot_state!inner(${LIST_STATE}),calls(summary,started_at)`;
+    const select = `${EXPORT_GOLD},bot_state!inner(${LIST_STATE},ever_answered),calls(summary,started_at)`;
     const lastSummary = "calls.summary=not.is.null&calls.order=started_at.desc&calls.limit=1";
     const out: ContactRecord[] = [];
     // PostgREST hands out up to 1,000 rows a request

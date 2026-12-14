@@ -42,6 +42,15 @@ describe("the system's alerts (13.12)", () => {
     expect(a.list()).toEqual([]);
   });
 
+  it("ElevenLabs: a key for the transcription only (no permission to read the account) is no alert", async () => {
+    const a = new Alerts();
+    await checkElevenLabs("k", a, json(401, { detail: { status: "missing_permissions", message: "missing user_read" } }));
+    expect(a.list()).toEqual([]);
+    expect(a.balances()[0]?.text).toContain("אין הרשאה");
+    await checkElevenLabs("k", a, json(401, { detail: { status: "invalid_api_key" } }));
+    expect(a.list()[0]?.key).toBe("elevenlabs");
+  });
+
   it("Zadarma: a low balance -> alert, signed as its API wants", async () => {
     const a = new Alerts();
     let auth = "";

@@ -15,6 +15,7 @@
     "livekit-client": "^2.23.0",
     "livekit-server-sdk": "^2.19.2",
     "read-excel-file": "9.3.14",
+    "write-excel-file": "4.1.1",
     "yaml": "^2.6.1",
     "zod": "^4.0.0"
   },
