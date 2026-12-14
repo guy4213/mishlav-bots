@@ -450,6 +450,16 @@ describe("Supabase contacts: which record, when", () => {
     expect(urls[0]).toContain("/bot_state?select=callback_at&bot_status=eq.callback&callback_at=gte.2026-12-14T09:55:00.000Z");
   });
 
+  it("the bot's callbacks: no answer in 2 s -> it gives up (the customer is waiting on the line)", async () => {
+    const hang = ((_url: string, init: { signal: AbortSignal }) =>
+      new Promise((_resolve, reject) => init.signal.addEventListener("abort", () => reject(init.signal.reason)))) as unknown as typeof fetch;
+    const s = new SupabaseContacts("https://x.supabase.co", "k", hang);
+    const t0 = Date.now();
+    await expect(s.botCallbacks(new Date())).rejects.toThrow();
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(1900);
+    expect(Date.now() - t0).toBeLessThan(3500);
+  });
+
   it("a category is a group of statuses (in.(...)); one status stays eq", () => {
     expect(statusFilter("do_not_call")).toBe("bot_state.bot_status=eq.do_not_call");
     expect(decodeURIComponent(statusFilter("hot_lead,company"))).toBe("bot_state.bot_status=in.(hot_lead,company)");

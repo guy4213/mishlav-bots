@@ -411,6 +411,8 @@ const FIELDS = `${GOLD_FIELDS},bot_state(*),rep_tasks(reason,callback_at,done,cr
  */
 const LIST_GOLD = "gold_record_id,full_name,phone,status,requested_course";
 /** The automatic-dialing test's contacts (TEST-..): kept out of every real list, queue and feed. */
+/** the bot's booked callbacks are read in the middle of a call: wait at most this long (Guy, 14.12) */
+export const BOT_CALLBACKS_TIMEOUT_MS = 2000;
 export const TEST_PREFIX = "TEST-";
 const NOT_TEST = `gold_record_id=not.like.${TEST_PREFIX}*`;
 const LIST_STATE = "bot_status,attempts,no_answer_streak,last_call_at,last_outcome,next_call_at,callback_at,phone_index";
@@ -468,7 +470,7 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
     this.base = `${url.replace(/\/+$/, "")}/rest/v1`;
   }
 
-  private async req<T>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
+  private async req<T>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}, timeoutMs = this.timeoutMs): Promise<T> {
     const res = await this.fetchImpl(this.base + path, {
       method,
       headers: {
@@ -479,7 +481,7 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
         ...headers,
       },
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(this.timeoutMs),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     const text = await res.text();
     if (!res.ok) {
@@ -895,10 +897,15 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
     };
   }
 
+  /** In the middle of a call, the customer waiting: ~0.1 s normally; no answer in BOT_CALLBACKS_TIMEOUT_MS -> the
+   * time as asked (at worst two customers on the same minutes, called one after the other) rather than silence. */
   async botCallbacks(since: Date) {
     const rows = await this.req<{ callback_at: string }[]>(
       "GET",
       `/bot_state?select=callback_at&bot_status=eq.callback&callback_at=gte.${encodeURIComponent(since.toISOString())}`,
+      undefined,
+      {},
+      BOT_CALLBACKS_TIMEOUT_MS,
     );
     return rows.map((r) => new Date(r.callback_at));
   }
