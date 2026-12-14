@@ -29,9 +29,9 @@ function addressRules(root, gender) {
 const GENDER_REMINDER = {
   // only the forms to use: the lists of words to avoid named the feminine forms in a man's call (Guy, Dec 2026); the
   // rules themselves are in the prompt, for this gender only (config/address)
-  male: 'הלקוח גבר – לשון זכר (אַתָּה, תִּרְצֶה, תּוּכַל).',
-  female: 'הלקוחה אישה – לשון נקבה (אַתְּ, תִּרְצִי, תּוּכְלִי).',
-  unknown: 'לא ידוע אם הלקוח גבר או אישה – משפטים שלא פונים בזכר או בנקבה.',
+  male: 'הלקוח גבר – לשון זכר (אַתָּה, תִּרְצֶה, תּוּכַל). בלי פועל בעבר אליו ובלי מילה אליו שנגמרת ב-ך: נכתבים כמו לאישה, והקול טועה בהם.',
+  female: 'הלקוחה אישה – לשון נקבה (אַתְּ, תִּרְצִי, תּוּכְלִי). בלי פועל בעבר אליה: נכתב כמו לגבר, והקול טועה בו.',
+  unknown: 'לא ידוע אם הלקוח גבר או אישה – משפטים שלא פונים בזכר או בנקבה, בלי פועל בעבר אליו ובלי מילה אליו שנגמרת ב-ך.',
 };
 import { RtpSession } from './rtp.js';
 import { checkOverlap, createOverlap } from './overlap-judge.js';
