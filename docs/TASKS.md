@@ -197,6 +197,7 @@ Gemini Live's voice decides how "לך / שלך / אותך / אליך" sound (lec
 - [x] v3.8: no "voicemail" hang-up mid-conversation (Guy, 14.12 23:22: Gemini heard silence while its own long sentence still played and hung up as voicemail, cutting it). Once the caller answered the bot twice, end_call voicemail is refused (`not_voicemail`) and the bot waits; silence is the line's to judge (6 s from the end of playback, "are you there?", goodbye).
 - [x] v3.9: words spelled alike for a man and a woman (Guy, 14.12: "ראיתי שכבר נרשמת" to a man): besides the endings in ך, a past verb to the customer ending in ת (ביקשת, נרשמת, שאלת) is ruled out in every gender's address rules - shown pointed in that gender only; the prompt's own "ראיתי שנרשמת ל…" (already registered) became "ראיתי שכבר יש הרשמה ל…".
 - [x] v3.10: the caller decides on this day before hearing of another (Guy, 15.12 00:09): "זום" / "מלון" without a date is no chosen day - the date is offered with "זה מתאים?" first (prompt step 5). A caller who heard the offer of another day (`MORE_DAY_OFFERED`) and was cut before the 500 isn't asked it again when a link is held for the benefit: only the benefit in one sentence, then the link.
+- [x] v3.11: after the benefit alone (the offer of another day already heard), the bot ends its turn and waits: the 500 may make the caller add a day (Guy, 15.12).
 - [ ] Phase 2 of the settings screen: business hours / holidays, retries, follow-up days, requested courses.
 
 ## Open with Mishlav (non-blocking)
