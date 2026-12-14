@@ -1,6 +1,7 @@
 import {
   businessDaysLater,
   ceilToMinutes,
+  firstFreeSlot,
   type ClosedReason,
   formatHebrew,
   formatLocalIso,
@@ -59,6 +60,11 @@ export interface ToolContext {
    * back from the next business day, never two customers on the same minutes. None / null: the time as asked.
    */
   repRules?: () => Promise<RepRules | null>;
+  /**
+   * The times of the bot's own callbacks already booked (Supabase, 14.12): one line, one call at a time - a time
+   * already booked moves to the next free slot (settings callback.slot_minutes). None / null: the time as asked.
+   */
+  botCallbacks?: () => Promise<Date[] | null>;
 }
 
 export type ToolResponse = { ok: true; [k: string]: unknown } | { ok: false; error: string; message_he: string; [k: string]: unknown };
@@ -388,10 +394,19 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
     };
   },
 
-  schedule_callback(input, ctx) {
-    const t = resolveTime(input, ctx);
-    if (!t.ok) return t.response;
-    return { ok: true, status: "accepted", ...t.fields, ...closing(sayCallback(t.scheduled, ctx.now(), tz(ctx))) };
+  // One line, one call at a time (Guy, 14.12): ten customers asking for 12:00 get 12:00, 12:05, 12:10... - a few
+  // minutes later is just booked (the sentence says the real time); more is offered to the customer first.
+  async schedule_callback(input, ctx) {
+    const r = resolveRequested(input, ctx);
+    if (r.kind === "response") return r.response;
+    const taken = (await ctx.botCallbacks?.().catch(() => null)) ?? null;
+    const bh = ctx.settings.business_hours;
+    const at = taken ? firstFreeSlot(r.scheduled, bh, ctx.settings.callback.slot_minutes, 1, taken) : r.scheduled;
+    const fields = { requested_time: r.requestedIso, ...scheduledFields(at, ctx) };
+    // outside business hours etc.: the alternative is already a free time, so it isn't moved again when agreed
+    if (r.kind === "alternative") return alternative(r.why, r.reason, fields, at, ctx);
+    if (at.getTime() - r.scheduled.getTime() > CALLBACK_SHIFT_OK_MS) return alternative(CALLBACK_TAKEN_WHY, "taken", fields, at, ctx);
+    return { ok: true, status: "accepted", ...fields, ...closing(sayCallback(at, ctx.now(), tz(ctx))) };
   },
 
   // The rep calls back the number on file, at the time the customer chose (none = as soon as possible).
@@ -454,6 +469,11 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
 };
 
 const tz = (ctx: ToolContext) => ctx.settings.business_hours.timezone;
+
+/** The bot's callback moved by up to this much from the time asked for (that time is booked) is just booked - the
+ * sentence says the real time; more is offered to the customer first. */
+const CALLBACK_SHIFT_OK_MS = 30 * 60_000;
+const CALLBACK_TAKEN_WHY = "בשעה הזו כבר קבועות שיחות אחרות.";
 
 /** A rep's callback moved by up to this much from the time asked for is just booked (the sentence says the real
  * time); more is offered to the customer first. */
@@ -524,18 +544,6 @@ function alternative(why: string, reason: string, fields: Record<string, string>
     ...fields,
     message_he: `${why} המועד הקרוב האפשרי: ${whenHe(at, ctx.now(), tz(ctx))}. להציע אותו ללקוח, ואם מסכים – לקרוא שוב עם המועד הזה.`,
   };
-}
-
-/** schedule_callback: the booked time, or the whole tool answer. */
-function resolveTime(
-  input: { requested_time?: string; in_minutes?: number },
-  ctx: ToolContext,
-): { ok: true; scheduled: Date; fields: Record<string, string> } | { ok: false; response: ToolResponse } {
-  const r = resolveRequested(input, ctx);
-  if (r.kind === "response") return { ok: false, response: r.response };
-  const fields = { requested_time: r.requestedIso, ...scheduledFields(r.scheduled, ctx) };
-  if (r.kind === "accepted") return { ok: true, scheduled: r.scheduled, fields };
-  return { ok: false, response: alternative(r.why, r.reason, fields, r.scheduled, ctx) };
 }
 
 /**

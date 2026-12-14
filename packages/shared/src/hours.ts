@@ -128,12 +128,20 @@ export function repCallbackTime(t: Date, now: Date, bh: BusinessHours, rules: Re
       at = same.getTime() < first.getTime() ? first : same;
     }
   }
-  const slot = Math.max(1, rules.slotMinutes) * 60000;
-  const parallel = Math.max(1, rules.parallel);
-  at = nextOpenSlot(at, bh);
+  return firstFreeSlot(at, bh, rules.slotMinutes, rules.parallel, rules.taken);
+}
+
+/**
+ * The first business time from `t` that has room: fewer than `parallel` of the `taken` times within `slotMinutes` of
+ * it. Ten customers asking for 12:00 get 12:00, 12:05, 12:10... (a rep's callback, and the bot's own - one line).
+ */
+export function firstFreeSlot(t: Date, bh: BusinessHours, slotMinutes: number, parallel: number, taken: readonly Date[]): Date {
+  const slot = Math.max(1, slotMinutes) * 60000;
+  const room = Math.max(1, parallel);
+  let at = nextOpenSlot(t, bh);
   for (let i = 0; i < 1000; i++) {
-    const busy = rules.taken.filter((x) => Math.abs(x.getTime() - at.getTime()) < slot);
-    if (busy.length < parallel) return at;
+    const busy = taken.filter((x) => Math.abs(x.getTime() - at.getTime()) < slot);
+    if (busy.length < room) return at;
     // the earliest of them ends first: try right after it
     at = nextOpenSlot(new Date(Math.min(...busy.map((x) => x.getTime() + slot))), bh);
   }

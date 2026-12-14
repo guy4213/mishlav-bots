@@ -193,6 +193,7 @@ Gemini Live's voice decides how "לך / שלך / אותך / אליך" sound (lec
 - [x] v3.5: every bot line in Gold's notes starts with the status's numbered category, for Mishlav's Excel filter (Guy, 14.12): 1 הסרות (do_not_call, not_interested), 2 קישור רכישה, 3 חברה, 4 הביעו עניין (callback), 5 נציג יחזור (hot_lead, human_followup), 6 כבר נרשם; other statuses none (`bot_note_category`, migration 20261214000000). The export's note: newest line first.
 - [x] v3.5: no Zadarma balance check/alert (Guy, 14.12). ElevenLabs' balance card always says why there is no balance (no key on this server, an HTTP error, no answer); each check in the server's log ("balances: ElevenLabs – ...").
 - [x] v3.6: בדיקות חיוג אוטומטי has a "ייצוא לאקסל" button: the test contacts the bot talked with, the same .xlsx for Gold as the contacts screen (`GET /api/admin/test-dialer/export`, admins only) - to see the file before the launch.
+- [x] v3.7: the bot's own callbacks (schedule_callback) never promise two customers the same minutes (Guy, 14.12): one line, one call at a time - a booked time moves to the next free slot (settings callback.slot_minutes, 5): 10 customers asking for 12:00 get 12:00, 12:05 ... 12:30 (each told the real time); more than half an hour later is offered first (`firstFreeSlot`, `botCallbacks` from bot_state). Supabase unreadable: the time as asked.
 - [ ] Phase 2 of the settings screen: business hours / holidays, retries, follow-up days, requested courses.
 
 ## Open with Mishlav (non-blocking)

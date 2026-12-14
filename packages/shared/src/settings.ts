@@ -40,6 +40,9 @@ export const Settings = z.object({
   callback: z.object({
     min_lead_minutes: z.number().int().nonnegative().default(5),
     max_days_ahead: z.number().int().positive().default(60),
+    /** the bot's own callbacks: one call at a time (one line), each this long - the next customer at the same time
+     * gets the next free slot */
+    slot_minutes: z.number().int().positive().default(5),
   }),
   dialing: z
     .object({

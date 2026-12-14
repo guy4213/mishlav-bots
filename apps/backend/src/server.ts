@@ -333,6 +333,11 @@ export async function buildServer(config: AppConfig, opts: BuildOptions = {}): P
     // a rep's callback: from the next business day, never two customers on the same minutes (admins' settings, 13.12).
     // A rep task from up to an hour ago may still be on the phone.
     ...(opts.contacts?.repRules && { repRules: () => opts.contacts!.repRules!(new Date(now().getTime() - 3600_000)) }),
+    // the bot's own callbacks: one line, one call at a time - a booked time moves to the next free slot (14.12).
+    // From one slot back: a callback that started then is still on the line.
+    ...(opts.contacts?.botCallbacks && {
+      botCallbacks: () => opts.contacts!.botCallbacks!(new Date(now().getTime() - config.settings.callback.slot_minutes * 60_000)),
+    }),
   });
   await registerTestRoutes(app, {
     sessions,

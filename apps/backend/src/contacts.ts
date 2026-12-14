@@ -203,6 +203,8 @@ export interface ContactStore {
   setAdminSettings?(patch: Partial<AdminSettings>): Promise<AdminSettings>;
   /** The rep-callback rules and the open rep tasks' callback times from `since` on (request_human, 13.12). */
   repRules?(since: Date): Promise<RepRules>;
+  /** the bot's own callbacks booked from `since` (schedule_callback: one line, one call at a time) */
+  botCallbacks?(since: Date): Promise<Date[]>;
 }
 
 /** One row of calls (the list leaves the transcript out). */
@@ -891,6 +893,14 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
       parallel: s.rep_parallel,
       taken: open.map((r) => new Date(r.callback_at)),
     };
+  }
+
+  async botCallbacks(since: Date) {
+    const rows = await this.req<{ callback_at: string }[]>(
+      "GET",
+      `/bot_state?select=callback_at&bot_status=eq.callback&callback_at=gte.${encodeURIComponent(since.toISOString())}`,
+    );
+    return rows.map((r) => new Date(r.callback_at));
   }
 
   // ---- the study days (study-days.ts): the dashboard edits them, the bot reads them every minute

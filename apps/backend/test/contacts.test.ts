@@ -439,6 +439,17 @@ describe("Supabase contacts: which record, when", () => {
     expect((await s.recentContacts(50)).map((c) => c.gold_record_id)).toEqual(["now", "dup", "old"]);
   });
 
+  it("the bot's callbacks booked: only callback contacts, from the given time (one line, one call at a time)", async () => {
+    const urls: string[] = [];
+    const fetchImpl = (async (url: string) => {
+      urls.push(decodeURIComponent(url));
+      return Response.json([{ callback_at: "2026-12-14T10:00:00+00:00" }]);
+    }) as unknown as typeof fetch;
+    const s = new SupabaseContacts("https://x.supabase.co", "k", fetchImpl);
+    expect(await s.botCallbacks(new Date("2026-12-14T09:55:00Z"))).toEqual([new Date("2026-12-14T10:00:00Z")]);
+    expect(urls[0]).toContain("/bot_state?select=callback_at&bot_status=eq.callback&callback_at=gte.2026-12-14T09:55:00.000Z");
+  });
+
   it("a category is a group of statuses (in.(...)); one status stays eq", () => {
     expect(statusFilter("do_not_call")).toBe("bot_state.bot_status=eq.do_not_call");
     expect(decodeURIComponent(statusFilter("hot_lead,company"))).toBe("bot_state.bot_status=in.(hot_lead,company)");

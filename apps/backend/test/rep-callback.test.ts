@@ -82,3 +82,54 @@ describe("another course: the rep calls back, the call goes on (16:06 call, 13.1
     expect(r).not.toHaveProperty("closing");
   });
 });
+
+// The bot's own callbacks (Guy, 14.12): one line, one call at a time - never two customers promised the same minutes.
+describe("the bot's callback time", () => {
+  const booked: Date[] = [];
+  const botCtx = (taken: Date[] | null | "fails"): ToolContext =>
+    ({
+      knowledge: { days: new Map(), general: "" },
+      settings,
+      now: () => NOW,
+      botCallbacks: async () => {
+        if (taken === "fails") throw new Error("Supabase down");
+        return taken;
+      },
+    }) as unknown as ToolContext;
+  const callback = async (input: R, c: ToolContext) => (await toolHandlers.schedule_callback(input as never, c)) as unknown as R;
+
+  it("ten customers ask for 12:00: 12:00, 12:05 ... each told the real time; past half an hour it is offered first", async () => {
+    booked.length = 0;
+    const times: string[] = [];
+    for (let i = 0; i < 7; i++) {
+      const r = await callback({ requested_time: "2026-12-14T12:00:00" }, botCtx(booked));
+      expect(r).toMatchObject({ status: "accepted", closing: true });
+      times.push(String(r.scheduled_time));
+      booked.push(new Date(String(r.scheduled_time))); // bot_tool_event books it (bot_state.callback_at)
+    }
+    expect(times).toEqual(["00", "05", "10", "15", "20", "25", "30"].map((m) => `2026-12-14T12:${m}:00+02:00`));
+    // the sentence says the time it was booked for, not the one asked for
+    const second = await callback({ requested_time: "2026-12-14T12:00:00" }, botCtx([local(12, 14, 12)]));
+    expect(second.say_he).toContain("שתים עשרה וחמש");
+    // the 8th: 12:35 is more than half an hour off - offered to the customer, nothing booked yet
+    const eighth = await callback({ requested_time: "2026-12-14T12:00:00" }, botCtx(booked));
+    expect(eighth).toMatchObject({ status: "alternative", reason: "taken", scheduled_time: "2026-12-14T12:35:00+02:00" });
+    expect(eighth.message_he).toContain("כבר קבועות שיחות אחרות");
+    expect(eighth).not.toHaveProperty("closing");
+    // they agree: the bot calls again with 12:35 - free, booked
+    const agreed = await callback({ requested_time: "2026-12-14T12:35:00" }, botCtx(booked));
+    expect(agreed).toMatchObject({ status: "accepted", scheduled_time: "2026-12-14T12:35:00+02:00" });
+  });
+
+  it("outside business hours: the alternative is already a free time", async () => {
+    const r = await callback({ requested_time: "2026-12-13T20:00:00" }, botCtx([local(12, 14, 9)]));
+    expect(r).toMatchObject({ status: "alternative", reason: "outside_business_hours", scheduled_time: "2026-12-14T09:05:00+02:00" });
+  });
+
+  it("the booked times can't be read: the time as asked (the call isn't stuck on it)", async () => {
+    for (const c of [botCtx("fails"), botCtx(null)]) {
+      const r = await callback({ requested_time: "2026-12-14T12:00:00" }, c);
+      expect(r).toMatchObject({ status: "accepted", scheduled_time: "2026-12-14T12:00:00+02:00" });
+    }
+  });
+});

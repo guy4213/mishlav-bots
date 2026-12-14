@@ -33,6 +33,7 @@ business_hours:
 callback:
   min_lead_minutes: 5      # a callback must be at least this far in the future ("in 10 minutes" is common)
   max_days_ahead: 60       # beyond this the tool refuses (too_far)
+  slot_minutes: 5          # the bot's callbacks: one at a time (one line) - a time already booked -> the next free slot
 
 # Retries (packages/shared/src/retry.ts) and the automatic dialer (apps/backend/src/dialer.ts).
 # The dialer's on/off switch is in the database (dialer_control), not here: the dashboard starts and stops it.
