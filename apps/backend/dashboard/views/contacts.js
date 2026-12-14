@@ -167,7 +167,7 @@ export default {
 };
 
 /** A file from the server (the Excel export), saved by the browser under the name the server gives. */
-async function download(path) {
+export async function download(path) {
   const res = await fetch(path, { credentials: "same-origin", headers: authHeaders() });
   if (!res.ok) {
     const json = await res.json().catch(() => ({}));

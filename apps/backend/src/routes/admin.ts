@@ -20,6 +20,7 @@
  *   GET  /api/admin/rep-tasks?open=1&page= -> rep tasks by callback time, with the contact's name and phone, 50 a page
  * Every paged list answers { total, page, page_size, pages } next to its rows.
  *   POST /api/admin/rep-tasks/:id/done  -> { ok, task }
+ *   GET  /api/admin/test-dialer/export  -> the test contacts the bot talked with, as the same .xlsx for Gold
  *   GET  /api/admin/logs?since=<seq>    -> this server's live log (the phone line + dialer / tools / errors / WhatsApp / server)
  *   GET  /api/admin/logs/history?call_id=&limit= -> the log of earlier server starts (Supabase server_logs, 14 days)
  * Without Supabase the data routes answer 409 no_supabase; a Supabase failure is 502 supabase_error.
@@ -291,6 +292,20 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRoute
       }
     });
   }
+  // the test contacts as Gold's file - the same export as the contacts screen (Guy, 14.12: to see it before the launch)
+  app.get("/api/admin/test-dialer/export", async (_req, reply) => {
+    if (!deps.testDialer || !deps.admin?.contactsExport) return reply.code(409).send(noTest);
+    try {
+      const ids = (await deps.testDialer.contacts()).map((c) => c.gold_record_id);
+      const day = new Intl.DateTimeFormat("en-CA", { timeZone: deps.settings?.business_hours.timezone ?? "Asia/Jerusalem" }).format(now());
+      return reply
+        .header("content-type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        .header("content-disposition", `attachment; filename="contacts-test-${day}.xlsx"`)
+        .send(await contactsXlsx(await deps.admin.contactsExport({ ids })));
+    } catch (err) {
+      return supabaseError(reply, err);
+    }
+  });
   app.post("/api/admin/test-dialer/stop", async (_req, reply) => {
     if (!deps.testDialer) return reply.code(409).send(noTest);
     return { ok: true, status: await deps.testDialer.stop() };

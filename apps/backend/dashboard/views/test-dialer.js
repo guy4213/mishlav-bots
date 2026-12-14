@@ -3,9 +3,10 @@
 // Server: apps/backend/src/test-dialer.ts (it dials only the phone of the admin who started it).
 import { get, post } from "../api.js";
 import { openCall } from "./calls.js";
+import { download } from "./contacts.js";
 import {
   chip, confirmDialog, DIALER_STATE_HE, emptyState, errorState, esc, every, fmtDateTime, fmtRel, loadingState, notesHtml,
-  REP_REASON_HE, statusChip, toast,
+  icon, REP_REASON_HE, statusChip, toast,
 } from "../ui.js";
 
 let stop = null;
@@ -87,7 +88,7 @@ export default {
   mount(root) {
     root.innerHTML = `<div class="stack">
         <div class="card" id="tdStatus">${loadingState(3)}</div>
-        <div class="card"><div class="card-head"><h2>10 לקוחות הדמה</h2><span class="sub">מתעדכן כל כמה שניות</span></div><div id="tdContacts">${loadingState(6)}</div></div>
+        <div class="card"><div class="card-head"><h2>10 לקוחות הדמה</h2><span class="sub">מתעדכן כל כמה שניות</span><span class="actions"><button class="btn sm" id="tdExport" title="לקוחות הדמה שהבוט דיבר איתם, באותו קובץ אקסל לגולד כמו במסך הלקוחות: שם, טלפון, קורס, מקור, הערות">${icon("download")} ייצוא לאקסל</button></span></div><div id="tdContacts">${loadingState(6)}</div></div>
       </div>`;
     const $r = (id) => root.querySelector(`#${id}`);
     let enabled = false;
@@ -111,6 +112,12 @@ export default {
           toast(enabled ? "הבדיקה נעצרה" : "הבדיקה התחילה – הטלפון שלך יצלצל", "ok");
         } catch (err) { toast(err.message, "bad"); }
         await load();
+        return;
+      }
+      const exp = e.target.closest("#tdExport");
+      if (exp) {
+        exp.disabled = true;
+        try { await download("/api/admin/test-dialer/export"); } catch (err) { toast(err.message, "bad"); } finally { exp.disabled = false; }
         return;
       }
       if (e.target.closest("#tdReset")) {

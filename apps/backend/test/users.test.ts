@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import readXlsxFile from "read-excel-file/node";
 import { mayCall, viewAs } from "../src/access";
 import { SupabaseContacts } from "../src/contacts";
 import { buildServer } from "../src/server";
@@ -347,6 +348,11 @@ describe("the automatic-dialing test shows whose phone it is (28.11: Yair's rese
       nextDue: async () => null,
       nextScheduled: async () => null,
       callsSince: async () => 0,
+      exported: [] as unknown[],
+      async contactsExport(q: unknown) {
+        this.exported.push(q);
+        return [{ ...testContacts[1], requested_course: null, notes: "[הערת הבוט] 1.12.2026 09:00 – 2 קישור רכישה – נשלח קישור", bot_state: { bot_status: "link_sent", ever_answered: true } }];
+      },
     };
     const app = await buildServer(testConfig(), {
       now: () => FIXED_NOW,
@@ -354,6 +360,7 @@ describe("the automatic-dialing test shows whose phone it is (28.11: Yair's rese
       whatsapp: new LogOnlyWhatsApp(() => {}),
       users,
       contacts: fake as never,
+      admin: fake as never,
       testDialer: { store: fake as never },
     });
     const { cookie } = await (async () => {
@@ -365,6 +372,13 @@ describe("the automatic-dialing test shows whose phone it is (28.11: Yair's rese
     expect(r.me).toEqual({ phone: "+972547777777", name: "גיא" }); // "start" would dial Guy, who is looking
     expect(r.dialing).toBeNull(); // off: it dials nobody now
     expect(r.last_call).toMatchObject({ phone: "+972521111111", name: "דנה לוי", contact: "דנה לוי", started_at: "2026-11-28T17:00:00.000Z" });
+    // the test contacts as Gold's file, the same export as the contacts screen; admins only
+    const file = await app.inject({ method: "GET", url: "/api/admin/test-dialer/export", headers: { cookie } });
+    expect(file.headers["content-disposition"]).toBe('attachment; filename="contacts-test-2026-11-08.xlsx"');
+    expect(fake.exported).toEqual([{ ids: ["TEST-01", "TEST-02"] }]);
+    const rows = ((await readXlsxFile(file.rawPayload)) as unknown as { data: unknown[][] }[])[0]?.data;
+    expect(rows?.[1]).toEqual(["דנה לוי", "0521111111", null, "בוט", "[הערת הבוט] 1.12.2026 09:00 – 2 קישור רכישה – נשלח קישור"]);
+    expect(mayCall("mishlav", "GET", "/api/admin/test-dialer/export")).toBe(false);
     // start dials the phone the contacts are on - only an admin's: Dana is no admin, so it is refused
     const start = () => app.inject({ method: "POST", url: "/api/admin/test-dialer/start", headers: { cookie }, payload: {} });
     const refused = await start();
