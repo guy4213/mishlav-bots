@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Alerts, checkElevenLabs, checkZadarma, EVENT_TTL_MS, REPEAT_MS } from "../src/alerts";
+import { Alerts, checkElevenLabs, startChecks, EVENT_TTL_MS, REPEAT_MS } from "../src/alerts";
 
 const clock = () => {
   const t = { now: new Date("2026-12-13T10:00:00Z").getTime() };
@@ -51,18 +51,17 @@ describe("the system's alerts (13.12)", () => {
     expect(a.list()[0]?.key).toBe("elevenlabs");
   });
 
-  it("Zadarma: a low balance -> alert, signed as its API wants", async () => {
+  it("ElevenLabs: no balance says why in the card (an error, no answer, no key)", async () => {
     const a = new Alerts();
-    let auth = "";
-    const f = (async (_u: string, init: { headers: Record<string, string> }) => {
-      auth = init.headers.Authorization ?? "";
-      return { ok: true, status: 200, json: async () => ({ status: "success", balance: "3.20", currency: "USD" }) };
+    expect(await checkElevenLabs("k", a, json(500, {}))).toContain("HTTP 500");
+    expect(a.balances()[0]?.text).toContain("HTTP 500");
+    const down = (async () => {
+      throw new Error("timeout");
     }) as unknown as typeof fetch;
-    await checkZadarma("key", "secret", a, f);
-    expect(auth).toMatch(/^key:[A-Za-z0-9+/=]+$/);
-    expect(a.list()[0]?.text).toContain("3.20 USD");
-    expect(a.balances()[0]).toMatchObject({ key: "zadarma", text: "3.20 USD", low: true });
-    await checkZadarma("key", "secret", a, json(200, { status: "success", balance: 40, currency: "USD" }));
+    expect(await checkElevenLabs("k", a, down)).toContain("אין תשובה");
     expect(a.list()).toEqual([]);
+    const b = new Alerts();
+    startChecks({}, b)();
+    expect(b.balances()[0]?.text).toContain("אין מפתח ElevenLabs");
   });
 });

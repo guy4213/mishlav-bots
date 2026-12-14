@@ -118,14 +118,14 @@ export function serverKind(env: NodeJS.ProcessEnv): { env: "production" | "local
 
 /**
  * The contacts the bot talked with, as Mishlav load them into Gold (Guy, 14.12): StudentName, MobilePhone (the number
- * the bot called, 05...), course (the requested course's name), source "בוט", note (the bot's lines; else the last
- * call's summary - the reps' own notes are in Gold already). An .xlsx: a CSV would lose the phone's leading 0 in Excel.
+ * the bot called, 05...), course (the requested course's name), source "בוט", note (the bot's lines, newest first -
+ * each starts with the status's numbered category, Mishlav filter by it; else the last call's summary - the reps' own notes are in Gold already). An .xlsx: a CSV would lose the phone's leading 0 in Excel.
  */
 export function contactsXlsx(rows: ContactRecord[]): Promise<Buffer> {
   const local = (phone: string | null) => (phone ? phone.replace(/^\+972/, "0") : "");
   const botNotes = (notes: string | null) => {
     const n = splitNotes(notes);
-    return [n.summary, ...n.botSince].filter(Boolean).join("\n");
+    return [...n.botSince].reverse().concat(n.summary ?? []).join("\n"); // newest first: its category is the current status
   };
   const text = (value: string) => ({ value, type: String });
   const head = ["StudentName", "MobilePhone", "course", "source", "note"].map((h) => ({ value: h, fontWeight: "bold" as const }));

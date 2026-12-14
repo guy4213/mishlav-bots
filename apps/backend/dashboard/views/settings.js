@@ -72,7 +72,6 @@ function balancesCard(el, balances) {
   el.innerHTML = `<div class="card-head"><h2>יתרות</h2></div><div class="card-body stack">
       <dl class="kv">
         ${row("ElevenLabs", by.elevenlabs, "עוד לא נבדק (בדיקה דקה אחרי שהשרת עולה, ואז כל שעה)")}
-        ${row("זדרמה", by.zadarma, "לא נבדק – חסר מפתח API של זדרמה ב-Render")}
         <dt>Google (Gemini)</dt><dd><span class="muted">אין לגוגל בדיקת יתרה – מקבלים התראה כשיש חריגה</span></dd>
       </dl>
     </div>`;

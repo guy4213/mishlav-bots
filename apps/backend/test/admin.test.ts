@@ -140,7 +140,8 @@ class FakeStore implements ContactStore, AdminStore {
         ...CONTACT,
         full_name: 'רועי "הגדול", כהן',
         status: "להסרה",
-        notes: "נציג: חזר ממילואים\n[סיכום הבוט] 30.11.2026 10:00 – ✓ שיחה\n[הערת הבוט] 1.12.2026 09:00 – ביקש לא להתקשר",
+        notes:
+          "נציג: חזר ממילואים\n[סיכום הבוט] 30.11.2026 10:00 – 4 הביעו עניין – ✓ שיחה\n[הערת הבוט] 1.12.2026 09:00 – 4 הביעו עניין – ביקש שנחזור\n[הערת הבוט] 2.12.2026 09:00 – 1 הסרות – ביקש לא להתקשר",
         requested_course: "יום עיון חשבונאות",
         bot_state: { ...CONTACT.bot_state!, attempts: 2, ever_answered: true },
         calls: [{ summary: "ביקש להסיר אותו מהרשימה.", started_at: "2026-12-01T07:00:00Z" }],
@@ -383,8 +384,15 @@ describe("management API (/api/admin)", () => {
     const rows = ((await readXlsxFile(r.rawPayload)) as unknown as { data: unknown[][] }[])[0]?.data;
     expect(rows).toEqual([
       ["StudentName", "MobilePhone", "course", "source", "note"],
-      // the phone as text (its leading 0 kept); the bot's lines in the note, the reps' own left out (in Gold already)
-      ['רועי "הגדול", כהן', "0534271418", "יום עיון חשבונאות", "בוט", "[סיכום הבוט] 30.11.2026 10:00 – ✓ שיחה\n[הערת הבוט] 1.12.2026 09:00 – ביקש לא להתקשר"],
+      // the phone as text (its leading 0 kept); the bot's lines in the note, newest first (its category = the current
+      // status, for Excel's filter); the reps' own left out (in Gold already)
+      [
+        'רועי "הגדול", כהן',
+        "0534271418",
+        "יום עיון חשבונאות",
+        "בוט",
+        "[הערת הבוט] 2.12.2026 09:00 – 1 הסרות – ביקש לא להתקשר\n[הערת הבוט] 1.12.2026 09:00 – 4 הביעו עניין – ביקש שנחזור\n[סיכום הבוט] 30.11.2026 10:00 – 4 הביעו עניין – ✓ שיחה",
+      ],
       ["דנה לוי", "0521112233", null, "בוט", "רוצה לחשוב, לחזור בעוד יומיים."],
     ]);
     expect(store.asked).toContainEqual(["export", { q: "רועי", status: "do_not_call" }]);
