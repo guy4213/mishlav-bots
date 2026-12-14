@@ -84,8 +84,12 @@ describe("customer gender before the call", () => {
     // ("אני רוצה להציע" is the bot about itself - Eden's opening, 10.12 - not a word to the customer)
     const own = (rules: string) => rules.replaceAll("אני רוצה", "");
     for (const w of ["אַתְּ", "תִּרְצִי", "תּוּכְלִי", "לָךְ", "רוצה", "התעניינת"]) expect(own(male)).not.toContain(w);
-    // but the ban on the ambiguous words ending in ך: leaving it out didn't stop "לשלוח לך קישור?" (8.12)
-    expect(male).toContain("אסור להוסיף מילה שפונה ללקוח ונגמרת ב-ך");
+    // but the ban on the words spelled alike for both: leaving it out didn't stop "לשלוח לך קישור?" (8.12), nor
+    // "ראיתי שכבר נרשמת" (14.12); a man's past forms are shown pointed as a man's
+    expect(male).toContain("נכתבת אותו דבר לגבר ולאישה");
+    expect(male).toContain("מילה שנגמרת ב-ך");
+    expect(male).toContain("נִרְשַׁמְתָּ");
+    expect(female).toContain("נִרְשַׁמְתְּ");
     expect(own(female)).not.toContain("רוצה");
     expect(addressRulesHe(undefined, "male")).toBe("");
     expect(addressRulesHe("/no/such/dir", "male")).toBe("");
