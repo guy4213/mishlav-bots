@@ -1509,6 +1509,28 @@ describe("call agent", () => {
       agent.end();
     });
 
+    it("cut after the offer of another day, before the 500: not asked again - only the benefit, then the link (14.12 00:11)", async () => {
+      const live = new FakeLive();
+      const calls: string[] = [];
+      const agent = new CallAgent({ live, tools: { callTool: async (name: string) => (calls.push(name), { ok: true, status: "sent" }) }, openAfterSilenceMs: 0 });
+      const rtp = new FakeRtp();
+      agent.start(rtp);
+      live.emit("outputTranscript", "אז סיכמנו על יום העיון בזום בדצמבר, תרצה להירשם ליום עיון נוסף? ורק לידיעה: מי שנרשם לשני ימי עיון ומעלה, בזום או במלון, מקבל הנחה של 500 ש\"ח לקורס במישלב.");
+      live.emit("audio", Buffer.alloc(24000 * 10 * 2, 1)); // 10 s
+      live.emit("turnComplete");
+      for (let i = 0; i < 300; i++) rtp.nextFrame(); // 6 s of it played: the offer, not the 500
+      await talk(rtp, 700);
+      live.emit("inputTranscript", "תפסיקי לשאול על יום נוסף, פרטי");
+      live.emit("turnComplete");
+      live.emit("toolCall", [{ id: "1", name: "send_purchase_link", args: { day_id: "2027-12-20-zoom", registration: "private" } }]);
+      await wait(1500);
+      expect(calls).toEqual([]);
+      const held = JSON.stringify(live.toolResponses);
+      expect(held).toContain("benefit_not_said");
+      expect(held).toContain("לא לשאול עליה שוב");
+      agent.end();
+    });
+
     it("a cut-in sends Gemini nothing (it read the note out loud, 26.11); the log shows what the caller heard", async () => {
       const live = new FakeLive();
       const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 0 });

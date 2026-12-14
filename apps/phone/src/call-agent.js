@@ -253,7 +253,10 @@ const SAID_MORE = {
 // discount; no study day costs 500) and the caller didn't cut in before it.
 const NEEDS_BENEFIT = new Set(['send_purchase_link', 'send_company_form']);
 const BENEFIT_SAID = /500|חמש מאות/;
-const benefitFirst = (fc) => {
+// the offer of another day ("יום נוסף"): heard once, it isn't asked again for the benefit (14.12 00:11: cut twice
+// before the 500, the caller said "תפסיקי לשאול אותי על יום עיון נוסף" and the link was held for the whole offer again)
+const MORE_DAY_OFFERED = /יום עיון נוסף/;
+const benefitFirst = (fc, moreDayHeard) => {
   const ids = [fc.args?.day_id, ...(fc.args?.more_day_ids ?? [])].filter(Boolean);
   return {
     ok: false,
@@ -262,8 +265,10 @@ const benefitFirst = (fc) => {
       'עוד לא נשלח כלום: הלקוח עוד לא שמע את ההטבה. ' +
       (ids.length > 1
         ? 'לומר אותה עכשיו, עם הסיבה: "ורק לידיעה: שני ימי עיון משלימים את כל ההשתלמות השנתית שלשכת רואי החשבון דורשת, ומי שנרשם לשני ימי עיון ומעלה, בזום או במלון, מקבל הנחה של 500 ש"ח לקורס במישלב." '
-        : 'בחר יום אחד: לומר עכשיו את המשפט "יום נוסף" מלשון הפנייה, ואחריו את הסיבה: יום עיון אחד הוא חצי מההשתלמות השנתית שלשכת רואי החשבון דורשת, ויום נוסף משלים את כולה. ') +
-      'אחרי התשובה שלו – לשלוח לפיה (מה שכבר ענה – לא לשאול שוב). ' +
+        : moreDayHeard
+          ? 'הלקוח כבר שמע את ההצעה ליום עיון נוסף – לא לשאול עליה שוב. לומר רק את ההטבה, במשפט אחד: "ורק לידיעה: מי שנרשם לשני ימי עיון ומעלה, בזום או במלון, מקבל הנחה של 500 ש"ח לקורס במישלב." – ומיד אחריו, באותו תור, לקרוא שוב לכלי, בלי לשאול כלום. '
+          : 'בחר יום אחד: לומר עכשיו את המשפט "יום נוסף" מלשון הפנייה, ואחריו את הסיבה: יום עיון אחד הוא חצי מההשתלמות השנתית שלשכת רואי החשבון דורשת, ויום נוסף משלים את כולה. ') +
+      (ids.length > 1 || !moreDayHeard ? 'אחרי התשובה שלו – לשלוח לפיה (מה שכבר ענה – לא לשאול שוב). ' : '') +
       `השליחה תהיה ל: ${ids.join(', ')} (zoom = בזום, hotel = במלון) – לוודא שזה התאריך והפורמט שהלקוח שמע ממך ובחר; אם לא – לתקן מולו לפני השליחה.`,
   };
 };
@@ -420,6 +425,8 @@ export class CallAgent extends EventEmitter {
     this.sentLinks = new Set(); // answers cut because the caller's words came through longer than they spoke
     this.benefitSaid = false; // the caller heard the benefit (BENEFIT_SAID): a link may go
     this.benefitInPlay = false; // benefitSaid came from the answer playing now: cut before it, it wasn't heard
+    this.moreDayHeard = false; // the caller heard the offer of another day (MORE_DAY_OFFERED)
+    this.moreDayInPlay = false; // as benefitInPlay
     // link tool calls by link (linkKeys) -> { body, delivered }: Gemini cancelled the first (the caller spoke) and asked
     // again - the server said "already sent, don't repeat the sentence" and the bot made up its own (10.12 15:54, "לך")
     this.linkCalls = new Map();
@@ -661,6 +668,7 @@ export class CallAgent extends EventEmitter {
       this.turnText += text;
       this.saidSinceLead += text;
       if (!this.benefitSaid && BENEFIT_SAID.test(this.turnText)) this.benefitSaid = this.benefitInPlay = true;
+      if (!this.moreDayHeard && MORE_DAY_OFFERED.test(this.turnText)) this.moreDayHeard = this.moreDayInPlay = true;
       this.playText += text; // kept after turnComplete: the answer may still be playing when the caller cuts in
       if (this.languageCuts < MAX_LANGUAGE_CUTS && botNotHebrew(this.turnText)) this._cutForLanguage();
     });
@@ -821,7 +829,7 @@ export class CallAgent extends EventEmitter {
           : early(fc) ? NOT_ANSWERED_YET
           : held(fc) ? SAID_MORE
           : notVoicemail(fc) ? NOT_VOICEMAIL
-          : noBenefit(fc) ? benefitFirst(fc)
+          : noBenefit(fc) ? benefitFirst(fc, this.moreDayHeard)
           : forWhoPays.has(fc.id) ? WHO_PAYS_FIRST
           : forDays.has(fc.id) ? daysFirst(fc, forDays.get(fc.id))
           : forConfirm.has(fc.id) ? confirmEnd(args.reason)
@@ -1259,6 +1267,7 @@ export class CallAgent extends EventEmitter {
       this.benefitSaid = this.benefitInPlay = false;
       this.emit('line', { who: 'note', text: 'the caller cut in before the benefit: not heard yet' });
     }
+    if (this.moreDayInPlay && !MORE_DAY_OFFERED.test(heard)) this.moreDayHeard = this.moreDayInPlay = false;
     if (heard) {
       if (this.turnText) this.turnText = heard; // still coming: its line is only what was heard
       else this.emit('line', { who: 'note', text: `the caller heard only: «${heard}»` }); // its line is already written
@@ -1522,6 +1531,7 @@ export class CallAgent extends EventEmitter {
     this.playText = '';
     this.turnSamples = 0;
     this.benefitInPlay = false;
+    this.moreDayInPlay = false;
   }
 
   _play(samples) {
@@ -1547,6 +1557,7 @@ export class CallAgent extends EventEmitter {
     this.turnText = '';
     this.playText = '';
     if (this.benefitInPlay) this.benefitSaid = this.benefitInPlay = false; // the answer is dropped and made again
+    if (this.moreDayInPlay) this.moreDayHeard = this.moreDayInPlay = false;
     this.turnHadAudio = false;
     this.answerDone = true;
     // its words can come after Gemini ended the turn: nothing left to drop, it is told at once
