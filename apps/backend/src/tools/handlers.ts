@@ -50,6 +50,8 @@ export interface ToolContext {
   sentDays?: Set<string>;
   /** the WhatsApp failed: a rep task opens, so a person sends the link */
   onLinkFailed?: (error: string, dayHe: string) => void;
+  /** the study-day list, sent in the background (sendDocLater), failed: the bot is told on the line */
+  onDocFailed?: (error: string) => void;
   /**
    * Who is on this call (+972...), resolved by the server from x-call-id - never from the bot: a contact's call ->
    * its phone in Supabase; a scenario call on the line -> the number dialed. null: unknown.
@@ -100,6 +102,22 @@ async function sendDoc(doc: WhatsAppDoc, ctx: ToolContext): Promise<{ sent: true
     .catch((err: Error) => ({ ok: false as const, provider: whatsapp.provider, error: err.message }));
   if (!r.ok) return { sent: false, error: r.error };
   if (!r.sent) return { sent: false, error: "whatsapp_not_configured" }; // log only: a real customer got nothing
+  return { sent: true };
+}
+
+/**
+ * The same, without waiting for Texter (~1 s, 4.9 s at worst): 15.12 20:06, the caller spoke while it sent, Gemini
+ * dropped the call and the list sentence came 25 s after the "כן". Answers "sent" now; a failure later undoes it
+ * and tells the bot (onDocFailed). Only a real send - a missing template still answers at once.
+ */
+function sendDocLater(doc: WhatsAppDoc, ctx: ToolContext, undo: () => void): { sent: true } | { sent: false; error: string } {
+  if (!ctx.recipient || !ctx.whatsapp.live) return { sent: false, error: "not_live" };
+  if (!docTemplateValues(doc, ctx.recipientName)) return { sent: false, error: "not_configured" };
+  void sendDoc(doc, ctx).then((r) => {
+    if (r.sent) return;
+    undo();
+    ctx.onDocFailed?.(r.error);
+  });
   return { sent: true };
 }
 
@@ -349,7 +367,8 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
     if (sentDays?.has(CATALOG_SENT)) {
       return { ok: true, status: "already_sent", callback_if_undecided: callback, message_he: `הרשימה כבר נשלחה בשיחה הזו – לא לשלוח שוב ולא לחזור על המשפט. ${next}` };
     }
-    const r = await sendDoc(settings.whatsapp.catalog, ctx);
+    const later = sendDocLater(settings.whatsapp.catalog, ctx, () => sentDays?.delete(CATALOG_SENT));
+    const r = later.sent || later.error !== "not_live" ? later : await sendDoc(settings.whatsapp.catalog, ctx);
     if (!r.sent) {
       return {
         ok: false,

@@ -94,6 +94,7 @@ export function buildSetup({
  *  'toolCall' (functionCalls[])      the model calls tools: answer with sendToolResponse
  *  'toolCancel' (ids[])              the model cancelled tool calls (the caller cut in)
  *  'turnComplete'
+ *  'turnHeld'                        the turn end held after a tool call (not a turnComplete)
  *  'voiceActivity' (obj)
  *  'goAway' (timeLeft)
  *  'close' ({ code, reason })        the connection closed (only after it was ready)
@@ -209,8 +210,10 @@ export class GeminiLive extends EventEmitter {
       if (sc.interrupted) this.emit('interrupted');
       if (sc.turnComplete) {
         // Some models close the turn right after a tool call; the real turn ends after the answer.
-        if (this.#holdTurnComplete) this.#holdTurnComplete = false;
-        else this.emit('turnComplete');
+        if (this.#holdTurnComplete) {
+          this.#holdTurnComplete = false;
+          this.emit('turnHeld'); // logged only (call-agent.js)
+        } else this.emit('turnComplete');
       }
     }
     if (msg.voiceActivity) this.emit('voiceActivity', msg.voiceActivity);

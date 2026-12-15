@@ -229,11 +229,28 @@ describe("send_catalog and send_company_form", () => {
     expect(r.callback_if_undecided).toBeDefined(); // undecided: still a callback in two days
   });
 
-  it("the list not set up, or Texter down: not 'sent' - the bot goes on with Zoom or hotel", async () => {
-    expect(await toolHandlers.send_catalog({}, ctx(new FakeWa(), false))).toMatchObject({ ok: false, error: "not_configured" });
+  it("the list not set up: not 'sent' - the bot goes on with Zoom or hotel", async () => {
+    expect(await toolHandlers.send_catalog({}, ctx(new FakeWa(), false))).toMatchObject({ ok: false, error: "not_configured", message_he: expect.stringContaining("זום") });
+  });
+
+  it("the list doesn't wait for Texter (15.12 20:06: 4.9 s); Texter down -> the bot is told later, and it may send again", async () => {
     const wa = new FakeWa();
+    let release!: () => void;
+    const slow = new Promise<void>((r) => (release = r));
+    const send = wa.sendLink.bind(wa);
+    wa.sendLink = async (to, v) => {
+      await slow;
+      return send(to, v);
+    };
     wa.fail = true;
-    expect(await toolHandlers.send_catalog({}, ctx(wa))).toMatchObject({ ok: false, error: "down", message_he: expect.stringContaining("זום") });
+    const failed: string[] = [];
+    const c = ctx(wa, true, { onDocFailed: (e) => failed.push(e) });
+    expect(await toolHandlers.send_catalog({}, c)).toMatchObject({ ok: true, status: "sent" }); // before Texter answered
+    expect(failed).toEqual([]);
+    release();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(failed).toEqual(["down"]);
+    expect(c.sentDays?.has(CATALOG_SENT)).toBe(false); // not sent: a second try sends
   });
 
   it("the company form: sent + handed to a rep, with the day; not set up: still handed to a rep, who brings the form", async () => {

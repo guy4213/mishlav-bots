@@ -654,6 +654,80 @@ describe("call agent", () => {
     agent.end();
   });
 
+  describe("Gemini ends its turn without a word after a tool's answer (15.12 20:08: 5 s until the caller's \"הלו\")", () => {
+    const call = (body: Record<string, unknown>) => {
+      const live = new FakeLive();
+      const agent = new CallAgent({ live, tools: { callTool: async () => body }, openAfterSilenceMs: 60_000 });
+      const notes: string[] = [];
+      agent.on("line", (l: { who: string; text: string }) => l.who === "note" && notes.push(l.text));
+      agent.start(new FakeRtp());
+      return { live, agent, notes };
+    };
+    const confirm = { ok: true, status: "confirm_time", say_he: "רק לוודא – נציג יחזור מחר בשתים עשרה, נכון?", message_he: "עוד לא נרשם." };
+    const ask = (live: FakeLive) => live.emit("toolCall", [{ id: "1", name: "request_human", args: { reason: "pay_via_rep", requested_time: "2026-12-16T12:00:00" } }]);
+
+    it("its turn ends silent: told once to answer the caller", async () => {
+      const { live, agent, notes } = call(confirm);
+      ask(live);
+      await wait(10);
+      live.emit("turnHeld"); // the tool call's own turn end: only logged
+      await wait(5);
+      expect(live.sent).toEqual([]);
+      live.emit("turnComplete"); // its answer: no word
+      await wait(5);
+      expect(live.sent).toEqual([CUES.answerTool]);
+      live.emit("turnComplete"); // silent again: no second cue
+      await wait(5);
+      expect(live.sent).toEqual([CUES.answerTool]);
+      expect(notes.some((n) => n.includes("told to answer the caller"))).toBe(true);
+      agent.end();
+    });
+
+    it("it answered: no cue", async () => {
+      const { live, agent } = call(confirm);
+      ask(live);
+      await wait(10);
+      live.emit("audio", Buffer.alloc(4800, 1));
+      live.emit("outputTranscript", confirm.say_he);
+      live.emit("turnComplete");
+      await wait(5);
+      expect(live.sent).toEqual([]);
+      agent.end();
+    });
+
+    it("a tool's answer that says to wait for the caller (waiting_for_time): no cue", async () => {
+      const { live, agent } = call({ ok: true, status: "waiting_for_time", message_he: "עוד לא נרשם." });
+      live.emit("toolCall", [{ id: "1", name: "request_human", args: { reason: "pay_via_rep" } }]);
+      await wait(10);
+      live.emit("turnComplete");
+      await wait(5);
+      expect(live.sent).toEqual([]);
+      agent.end();
+    });
+
+    it("the caller is talking: no cue (Gemini answers them)", async () => {
+      const { live, agent, notes } = call(confirm);
+      ask(live);
+      await wait(10);
+      agent.inTurn = true;
+      live.emit("turnComplete");
+      await wait(5);
+      expect(live.sent).toEqual([]);
+      expect(notes.some((n) => n.includes("the caller is talking: no cue"))).toBe(true);
+      agent.end();
+    });
+
+    it("end_call: no cue (the line hangs up)", async () => {
+      const { live, agent } = call({ ok: true, status: "ended" });
+      live.emit("toolCall", [{ id: "1", name: "end_call", args: { reason: "completed" } }]);
+      await wait(10);
+      live.emit("turnComplete");
+      await wait(5);
+      expect(live.sent).not.toContain(CUES.answerTool);
+      agent.end();
+    });
+  });
+
   it("instructionProse / readsInstructions: its instructions read out; not a quoted line it was told to say", () => {
     const prose = [
       instructionProse("הלקוח המשיך לדבר אחרי שהתחלת את הפעולה – לא בוצע כלום. להקשיב לכל מה שאמר ולהחליט מחדש לפיו."),
@@ -1925,11 +1999,11 @@ describe("call agent", () => {
         agent.end();
       });
 
-      it("a sentence while the customer looks at the list, no answer: the bot is reminded after 2.5 s - once (11.12)", async () => {
+      it("a sentence while the customer looks at the list, no answer: the bot is reminded after 1 s - once (11.12, 15.12)", async () => {
         const { live, agent, rtp } = await asked();
         agent.lookingUntil = performance.now() + 90_000; // send_catalog's wait_s
         await line(rtp, at(0.06), 1400); // "יש לכם בנובמבר?"
-        await line(rtp, at(0), 2000);
+        await line(rtp, at(0), 600);
         expect(live.sent).toEqual([]); // Gemini may still answer by itself
         await line(rtp, at(0), 800);
         expect(live.sent).toEqual([CUES.lookReply]);

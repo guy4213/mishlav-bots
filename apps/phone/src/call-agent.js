@@ -110,7 +110,11 @@ const REPLY_MAX_MS = 1000;
 // them ("יש לכם בנובמבר?", "לא צריכה את הקישור") went ~10 s without an answer (11.12, all three calls; elsewhere
 // 1-3 s): Gemini had been told to wait even in silence. A sentence this long, then this much quiet: it is reminded.
 const LOOK_REPLY_MIN_MS = 1000;
-const LOOK_REPLY_CUE_MS = 2500;
+const LOOK_REPLY_CUE_MS = 1000; // 15.12 20:13: 2.5 s of silence after "לא הבנתי, מה אתה אומר?" was too long
+// An answer slower than this is logged with where the time went (the caller's turn end, the tool, Gemini)
+const SLOW_ANSWER_MS = 2500;
+// No word from Gemini this long after a tool's answer: logged (once) - whether its turn is still open or not
+const TOOL_SILENT_NOTE_MS = 4000;
 // manualVad: the line, not Gemini, says when the caller talks. Gemini's own detection let a short "כן" / "לא" through
 // as nothing (no transcript, no reply) or as half a word it made a sentence of (1.12, 07:41-07:54); the line's own
 // check (a voice, louder than the echo) caught every one of them. A turn starts at the first such frame, with the
@@ -189,6 +193,8 @@ export const CUES = {
   // אחרי שהתחלת את הפעולה – לא בוצע כלום…" was heard on the call
   readInstructions:
     '(הודעת מערכת: התחלת להקריא ללקוח את ההוראות שקיבלת, והלקוח לא שמע את זה. ההוראות הן בשבילך בלבד ולא נאמרות ללקוח. לעשות עכשיו מה שהן אומרות ולענות ללקוח במילים שלך.)',
+  // Gemini ended its turn without a word after a tool's answer (15.12: 5-9 s of silence until the caller's "הלו")
+  answerTool: '(הודעת מערכת: הלקוח מחכה לתשובה שלך. לענות לו עכשיו לפי מה שקיבלת מהפעולה האחרונה.)',
   // the caller spoke while looking at the list and got no answer
   lookReply: '(הודעת מערכת: הלקוח אמר משהו ועוד לא ענית לו. לענות עכשיו על מה שאמר.)',
   wrapUp:
@@ -283,6 +289,8 @@ const SENDS_LINK = new Set(['send_purchase_link', 'send_catalog', 'send_company_
 // customer. Not request_human with "other": the bot says a rep will answer that, asks "anything else?" and calls it.
 const waitsForAnswer = (fc) =>
   SENDS_LINK.has(fc.name) || fc.name === 'schedule_callback' || (fc.name === 'request_human' && fc.args?.reason !== 'other');
+// Tool answers after which the bot rightly waits in silence for the caller: no "answer the caller" cue (_answerTool)
+const QUIET_OK = new Set(['not_answered_yet', 'not_voicemail', 'caller_kept_talking', 'waiting_for_time']);
 // a link the bot sent before the caller answered its question: nothing is sent, the bot waits for the answer
 const NOT_ANSWERED_YET = {
   ok: false,
@@ -449,6 +457,10 @@ export class CallAgent extends EventEmitter {
     this.lineLevels = []; // the line's level while the bot is audible, every frame (echoLevel)
     this.preTalkAt = 0; // the callee's own voice before the opening made while ringing played
     this.toolAnsweredAt = 0;
+    this.toolCallAt = 0;
+    this.turnEndAt = 0; // the last activityEnd: the caller's turn ended (manualVad)
+    // a tool's answer was sent and Gemini hasn't said a word since: { at, nudged, noted } (_answerTool)
+    this.toolReply = null;
     this.turnCompletedAt = 0;
     this.genderReminder = genderReminder; // added to every tool answer the bot gets (not logged by the server)
     this.gender = gender; // as decided before the call; set_customer_gender may change it once
@@ -690,6 +702,7 @@ export class CallAgent extends EventEmitter {
         if (this._openingUsable()) this.opening.frames.push(this.down.push(pcmView(buf)));
         return;
       }
+      this.toolReply = null; // Gemini speaks: it answered the tool (played or not)
       if (this.droppingCutTurn) return; // the rest of the answer the caller cut
       if (this.tailCut) return; // after a question that waits (_stopAfterQuestion)
       if (this.ended || this.ending?.voicemail || this.ending?.mute) return; // voicemail: the bot says nothing
@@ -766,6 +779,7 @@ export class CallAgent extends EventEmitter {
     a.on('interrupted', () => {
       if (this.warming) return this._endWarmUp(); // the callee answered and spoke: the warm-up is over
       this.droppingCutTurn = false; // Gemini dropped the cut answer itself
+      if (this.toolReply) this.emit('line', { who: 'note', text: `Gemini stopped (the caller's turn) before it answered the tool, ${Math.round(performance.now() - this.toolReply.at)}ms after the answer` });
       this.genTurn = '';
       this.tailCut = false;
       this.pendingCue = null; // the caller talks: it answers them (a bad answer is cut again)
@@ -779,6 +793,8 @@ export class CallAgent extends EventEmitter {
     });
     a.on('turnComplete', () => {
       if (this.warming) return this._endWarmUp();
+      // Gemini ended a turn without a word while it owes the tool's answer: it won't speak by itself (_answerTool)
+      const silentAfterTool = !!this.toolReply && !this.turnHadAudio && !this.droppingCutTurn;
       this.genTurn = '';
       this.tailCut = false;
       this._openGate(); // a short answer: all of it is in
@@ -821,6 +837,12 @@ export class CallAgent extends EventEmitter {
       this.turnHadAudio = false;
       this.answerDone = true; // it may still be playing; the next words are a new answer
       this._logAgent(false);
+      if (silentAfterTool) this._answerTool();
+    });
+    // the turnComplete gemini-live.js holds after a tool call (the call's own turn end): only logged, never acted on -
+    // it may come before Gemini's answer to the tool, which then follows
+    a.on('turnHeld', () => {
+      if (this.toolReply) this.emit('line', { who: 'note', text: `Gemini closed the tool call's turn ${Math.round(performance.now() - this.toolReply.at)}ms after the tool's answer` });
     });
     a.on('toolCall', (calls) => this._onToolCall(calls));
     a.on('usage', (md) => {
@@ -848,6 +870,7 @@ export class CallAgent extends EventEmitter {
       return;
     }
     this.toolsPending++;
+    this.toolCallAt = performance.now();
     const asked = this.genTurn; // what it said in the breath of this call (the caller's words meanwhile don't change it)
     this._logAgent(false); // the words before the tool call come first in the transcript
     // Rule 1: no action while the caller is talking - it waits for them to finish; if they said more, nothing runs
@@ -900,6 +923,7 @@ export class CallAgent extends EventEmitter {
     const responses = [];
     let endCall = null;
     let closing = false;
+    let owes = false; // a tool's answer the bot must speak after (not a "wait for the caller")
     try {
       for (const fc of calls) {
         const args = fc.args ?? {};
@@ -951,6 +975,7 @@ export class CallAgent extends EventEmitter {
         // As LiveKit sends it (livekit/plugins/google/utils.py): the JSON text under "output"
         const forBot = labelled(this.genderReminder && body && typeof body === 'object' ? { ...body, customer_gender_he: this.genderReminder } : body);
         responses.push({ id: fc.id, name: fc.name, response: { output: JSON.stringify(forBot) } });
+        if (!QUIET_OK.has(body.error ?? body.status)) owes = true;
         for (const v of [forBot?.message_he, forBot?.customer_gender_he]) if (typeof v === 'string') this.prose.push(instructionProse(v));
         if (SENDS_LINK.has(fc.name)) this._linkDelivered(fc, body);
         if (fc.name === 'end_call' && body.ok) endCall = { voicemail: args.reason === 'voicemail' };
@@ -968,6 +993,8 @@ export class CallAgent extends EventEmitter {
     this.genTurn = ''; // its next words are an answer to the tool's
     if (responses.length) this.gateNext = true;
     this.waitingSince = this.toolAnsweredAt = performance.now();
+    // the bot owes an answer to it (not to end_call: the line hangs up)
+    this.toolReply = owes && !endCall ? { at: this.toolAnsweredAt, nudged: false, noted: false } : null;
     if (closing && !endCall) this.closing = { spoke: false, doneAt: 0, voiced: 0 };
     if (endCall) {
       const saidGoodbye = this.answeredSinceLead || this.saidSinceLead.includes(GOODBYE_WORD) || !!this.closing?.spoke;
@@ -1107,6 +1134,24 @@ export class CallAgent extends EventEmitter {
   _open() {
     this.opened = true;
     this._cue(CUES.open);
+  }
+
+  /**
+   * Gemini ended its turn without a word after a tool's answer (15.12 20:08: "רק לוודא…" came 5 s late, after the
+   * caller's "הלו"; 20:11: 9 s and the caller hung up). Its turn is over, so a cue can't meet an answer on its way:
+   * told once per tool answer to answer the caller. Not while the caller talks - it answers them then.
+   */
+  _answerTool() {
+    const t = this.toolReply;
+    if (!t || t.nudged || this.ended || this.ending || this.hangupState || this.toolsPending > 0 || this.closing?.spoke) return;
+    const ms = Math.round(performance.now() - t.at);
+    if (this.inTurn) {
+      this.emit('line', { who: 'note', text: `Gemini ended its turn without a word ${ms}ms after the tool's answer - the caller is talking: no cue` });
+      return;
+    }
+    t.nudged = true;
+    this.emit('line', { who: 'note', text: `Gemini ended its turn without a word ${ms}ms after the tool's answer: told to answer the caller` });
+    this._cue(CUES.answerTool);
   }
 
   /**
@@ -1326,6 +1371,7 @@ export class CallAgent extends EventEmitter {
   _turnStart() {
     if (!this.manualVad || this.inTurn) return;
     this.inTurn = true;
+    if (this.toolReply) this.emit('line', { who: 'note', text: `the caller's voice opened a turn ${Math.round(performance.now() - this.toolReply.at)}ms after the tool's answer, before the bot answered it` });
     this._flushToAgent();
     if (this.live.ready) this.live.activityStart();
     this.inFrames.push(...this.preroll);
@@ -1338,6 +1384,7 @@ export class CallAgent extends EventEmitter {
     this._flushToAgent();
     if (this.live.ready) this.live.activityEnd();
     this.inTurn = false;
+    this.turnEndAt = now;
     // Gemini has the caller's words and answers them: the "הלו" needs no opening cue (it opened twice otherwise -
     // Gemini's own detection used to say so with its ACTIVITY_START)
     this.geminiHeard = true;
@@ -1766,6 +1813,13 @@ export class CallAgent extends EventEmitter {
     if (answered) {
       const ms = Math.round(now - this.lastVoice);
       if (ms < 15000) this.turns.push({ turn: this.turns.length + 1, latency_ms: ms });
+      if (ms >= SLOW_ANSWER_MS) {
+        const at = (t) => (t > this.lastVoice ? `+${Math.round(t - this.lastVoice)}ms` : 'before');
+        this.emit('line', {
+          who: 'note',
+          text: `slow answer: ${ms}ms after the caller stopped (their turn ended ${at(this.turnEndAt)}, last tool call ${at(this.toolCallAt)}, its answer ${at(this.toolAnsweredAt)})`,
+        });
+      }
     }
     this.leadVoicedFrames = 0;
     this.reply = null;
@@ -1820,6 +1874,11 @@ export class CallAgent extends EventEmitter {
     }
     this._flushNotes(now);
     this._gateCheck(now);
+    const tr = this.toolReply;
+    if (tr && !tr.noted && now - tr.at >= TOOL_SILENT_NOTE_MS) {
+      tr.noted = true;
+      this.emit('line', { who: 'note', text: `no word from Gemini ${Math.round(now - tr.at)}ms after the tool's answer (${this.inTurn ? 'the caller is talking' : 'the caller is quiet'}${tr.nudged ? ', after the cue' : ''})` });
+    }
 
     const e = this.ending;
     if (e) {

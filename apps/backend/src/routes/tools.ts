@@ -11,7 +11,7 @@ import type { SessionStore } from "../sessions";
 import { CATALOG_SENT, toolHandlers, type ToolContext, type ToolResponse } from "../tools/handlers";
 import type { PhoneHolder } from "./phone";
 
-export interface ToolRouteDeps extends Omit<ToolContext, "recipient" | "recipientName" | "sentDays" | "onLinkFailed"> {
+export interface ToolRouteDeps extends Omit<ToolContext, "recipient" | "recipientName" | "sentDays" | "onLinkFailed" | "onDocFailed"> {
   toolLog: JsonlFile;
   sessions: SessionStore;
   /** Supabase contacts: every tool of a contact's call updates that contact (by call_id) */
@@ -61,6 +61,12 @@ export async function registerToolRoutes(app: FastifyInstance, deps: ToolRouteDe
     );
   };
 
+  // the study-day list sent in the background failed: the bot hears it on the line and says so (an alert too)
+  const docFailed = (callId: string | null) => (error: string) => {
+    deps.alerts?.raise("whatsapp", `רשימת ימי העיון בוואטסאפ לא נשלחה ללקוח (${error})`);
+    if (callId) deps.phone?.line?.notify(callId, CATALOG_FAILED_CUE);
+  };
+
   // the test's calls: every hour of every day is "business hours" (only for the callback / rep time)
   const bh = deps.settings.business_hours;
   const anyHour = {
@@ -101,6 +107,7 @@ export async function registerToolRoutes(app: FastifyInstance, deps: ToolRouteDe
             recipientName,
             sentDays: sentDaysFor(callId),
             onLinkFailed: linkFailed(callId),
+            onDocFailed: docFailed(callId),
           });
         } catch (err) {
           req.log.error({ err, tool }, "tool handler failed");
@@ -120,6 +127,10 @@ export async function registerToolRoutes(app: FastifyInstance, deps: ToolRouteDe
     });
   }
 }
+
+/** Told to the bot when the list it said was sent didn't go (sendDocLater). */
+export const CATALOG_FAILED_CUE =
+  "(הודעת מערכת: רשימת ימי העיון בוואטסאפ לא נשלחה בגלל תקלה. לומר ללקוח במשפט אחד שההודעה לא הגיעה, ולהמשיך: לשאול מה נוח לו יותר – זום או יום במלון – ולהציע את המועד הקרוב.)";
 
 /** The tools that send a WhatsApp: the recipient and the greeting's name come from the call, never from the bot. */
 const WHATSAPP_TOOLS = new Set<ToolName>(["send_purchase_link", "send_catalog", "send_company_form"]);
