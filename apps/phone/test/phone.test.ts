@@ -664,6 +664,31 @@ describe("call agent", () => {
     agent.end();
   });
 
+  it("known from the name: one word in the other gender doesn't change it; the caller saying it again in a later turn does (15.12, ענת)", async () => {
+    const live = new FakeLive();
+    const rules = { male: { reminder: "זכר", rules: "כללי זכר" }, female: { reminder: "נקבה", rules: "כללי נקבה" } };
+    const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 60_000, genderReminder: "נקבה", gender: "female", genderRules: rules });
+    agent.start(new FakeRtp());
+    const last = () => JSON.parse((live.toolResponses.at(-1) as { response: { output: string } }).response.output);
+    live.emit("inputTranscript", "אני לא מצטרף, אני אקח אחד בזום");
+    live.emit("toolCall", [{ id: "1", name: GENDER_TOOL.name, args: { gender: "male" } }]);
+    await wait(10);
+    expect(last()).toMatchObject({ ok: false, error: "gender_not_sure", customer_gender_he: "נקבה" });
+    // the same turn again: still not
+    live.emit("toolCall", [{ id: "2", name: GENDER_TOOL.name, args: { gender: "male" } }]);
+    await wait(10);
+    expect(last()).toMatchObject({ error: "gender_not_sure" });
+    // the bot answers, the caller speaks of himself as a man again: changed
+    live.emit("audio", Buffer.alloc(4800, 1));
+    live.emit("outputTranscript", "בשמחה, איזה חודש?");
+    live.emit("turnComplete");
+    live.emit("inputTranscript", "אני מעדיף בפברואר");
+    live.emit("toolCall", [{ id: "3", name: GENDER_TOOL.name, args: { gender: "male" } }]);
+    await wait(10);
+    expect(last()).toMatchObject({ ok: true, status: "set", customer_gender_he: "זכר" });
+    agent.end();
+  });
+
   // 11.12 (מיכל, 19:10): 2:40 into the call the context reached the trim and the whole conversation was dropped -
   // the bot said its opening again. Near the trim the line reminds it what happened, from what it knows itself.
   it("the context nears the trim: one reminder of what happened, from the line's own facts; again only after a trim", async () => {

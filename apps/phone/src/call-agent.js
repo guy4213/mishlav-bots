@@ -888,6 +888,11 @@ export class CallAgent extends EventEmitter {
     }
   }
 
+  /** The caller's turns so far (one still being said counts). */
+  _callerTurns() {
+    return this.talk.filter((t) => t.who === 'lead').length + (this.leadText.trim() ? 1 : 0);
+  }
+
   /** How many times the caller spoke after the bot did. */
   _callerAnswered() {
     let n = 0;
@@ -926,6 +931,20 @@ export class CallAgent extends EventEmitter {
     const r = this.genderRules?.[g];
     if (!r) return { ok: false, error: 'unknown_gender', message_he: 'רק male או female.' };
     if (this.genderSet || g === this.gender) return { ok: true, status: 'already_set', message_he: 'המגדר כבר נקבע בשיחה הזו – להמשיך לפנות לפיו.' };
+    // known from the name: one word heard in the other gender isn't enough - a word in noise can be misheard (15.12
+    // 09:36: "ענת" got the male rules on a garbled "אני לא מצטרף"). The caller saying it again, in a later turn, is.
+    const turn = this._callerTurns();
+    if (GENDER_HE[this.gender] && !(this.genderDoubt?.g === g && turn > this.genderDoubt.turn)) {
+      if (!this.genderDoubt || this.genderDoubt.g !== g) this.genderDoubt = { g, turn };
+      this.emit('line', { who: 'note', text: `the caller seemed to speak of themselves as ${g}, unlike the name: not changed yet` });
+      return {
+        ok: false,
+        error: 'gender_not_sure',
+        message_he:
+          `לא הוחלף: הלקוח רשום כ${GENDER_HE[this.gender]} לפי השם, ומילה אחת ברעש יכולה להישמע לא נכון. להמשיך לפנות כמו קודם. ` +
+          `רק אם בתור אחר הלקוח שוב מדבר על עצמו כ${GENDER_HE[g]} – לקרוא שוב.`,
+      };
+    }
     this.gender = g;
     this.genderSet = true;
     this.genderReminder = r.reminder;

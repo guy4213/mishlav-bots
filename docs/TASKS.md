@@ -200,6 +200,7 @@ Gemini Live's voice decides how "לך / שלך / אותך / אליך" sound (lec
 - [x] v3.11: after the benefit alone (the offer of another day already heard), the bot ends its turn and waits: the 500 may make the caller add a day (Guy, 15.12).
 - [x] v3.12: past verbs to the customer kept out where the bot words them (Guy, 15.12: "ביקשת" / "התעניינת" still said): the notes (written about the customer: "ביקש", "התעניינה") are told as what exists - "ראיתי שיש עניין / בקשה / שאלה…" (prompt step 0, send_catalog's from_notes answer), and the gender reminder on every tool answer says it too.
 - [x] v3.13: no same-day retry after a no-answer (Guy, 15.12): the next business day, again the next, then two business days - each in the other half of the day. A customer who called the office back may have signed up there; Gold's Excel brings only new leads, so we would not know.
+- [x] v3.14: a gender known from the name isn't changed on one word (Anat, 15.12 09:36: a garbled "אני לא מצטרף" gave her the male rules mid-call). `set_customer_gender` against the name is refused once (`gender_not_sure`); the caller speaking of themselves that way again, in a later turn, changes it. Unknown gender: at once, as before.
 - [ ] Phase 2 of the settings screen: business hours / holidays, retries, follow-up days, requested courses.
 
 ## Open with Mishlav (non-blocking)
