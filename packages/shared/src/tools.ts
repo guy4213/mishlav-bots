@@ -46,6 +46,7 @@ export function buildToolInputSchemas(opts: ToolSchemaOptions) {
     day_id: dayId()
       .optional()
       .describe("The study day the customer chose or talked about, if any (from the catalogue). Omit when none"),
+    more_day_ids: z.array(dayId()).max(7).optional().describe("The other study days the customer chose, in the same call. Omit for one day"),
     requested_time: requestedTime().describe(
       "When the customer wants the rep to call back: ISO 8601 date-time (Asia/Jerusalem local time), exactly the hour and minutes they said - never rounded",
     ),

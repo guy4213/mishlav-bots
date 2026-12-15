@@ -412,9 +412,10 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
   // The rep calls back the number on file, at the time the customer chose (none = as soon as possible).
   // Nothing else to ask (the bot once invented a "which department?" question). Part 4: a note on the lead.
   async request_human(input, ctx) {
-    // the study day the customer chose goes into the rep's note (bot_tool_event); an unknown id is just left out
-    const chosen = input.day_id ? ctx.knowledge.days.get(input.day_id) : undefined;
-    const dayNote = chosen ? { day_he: dayNoteHe(chosen) } : {};
+    // every study day the customer chose goes into the rep's note (bot_tool_event); an unknown id is just left out
+    // (a private customer who wants a rep to take the payment, Eden 15.12: the rep sees which days)
+    const chosen = [input.day_id, ...(input.more_day_ids ?? [])].flatMap((id) => (id ? [ctx.knowledge.days.get(id)].filter((d) => !!d) : []));
+    const dayNote = chosen.length ? { day_he: [...new Set(chosen.map((d) => dayNoteHe(d!)))].join(" + ") } : {};
     if (input.reason === "other") {
       // an open question: the rep answers it later, the call itself goes on (flow step 4)
       return {

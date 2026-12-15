@@ -188,6 +188,17 @@
             "minLength": 1,
             "maxLength": 100
           },
+          "more_day_ids": {
+            "description": "The other study days the customer chose, in the same call. Omit for one day",
+            "maxItems": 7,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100,
+              "description": "Study day id from the closed catalogue in the prompt"
+            }
+          },
           "requested_time": {
             "description": "When the customer wants the rep to call back: ISO 8601 date-time (Asia/Jerusalem local time), exactly the hour and minutes they said - never rounded",
             "type": "string",

@@ -56,4 +56,10 @@ describe("the chosen study day", () => {
     const none = await toolHandlers.request_human({ reason: "pay_via_rep", asap: true, day_id: "nope" }, ctx);
     expect(none).not.toHaveProperty("day_he");
   });
+
+  it("a private customer who pays through a rep: every chosen day in the rep's note (Eden, 15.12)", async () => {
+    const two = { ...ctx as object, knowledge: kb(zoom, day("h1", "hotel", "2027-05-17")) } as never;
+    const r = await toolHandlers.request_human({ reason: "pay_via_rep", asap: true, day_id: "z1", more_day_ids: ["h1"] }, two);
+    expect(r).toMatchObject({ ok: true, status: "handed_to_rep", day_he: "יום עיון דצמבר – 21–22.2.2027 · בזום + h1 – 17.5.2027 · פרונטלי" });
+  });
 });
