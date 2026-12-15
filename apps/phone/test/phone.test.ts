@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JS module (apps/phone is not type-checked)
 import { decodeG711, Downsampler, encodeG711, FRAME_SAMPLES } from "../src/audio.js";
 // @ts-expect-error plain JS module
-import { asksToSendLink, botNotHebrew, CallAgent, CUES, GENDER_TOOL, MEMORY_NOTE_TOKENS, heardPart, isHebrewOpening, notHebrew, saysLinkSent } from "../src/call-agent.js";
+import { asksToSendLink, botNotHebrew, CallAgent, CUES, GENDER_TOOL, MEMORY_NOTE_TOKENS, heardPart, instructionProse, isHebrewOpening, labelled, notHebrew, readsInstructions, saysLabel, saysLinkSent } from "../src/call-agent.js";
 // @ts-expect-error plain JS module
 import { createDenoiser } from "../src/denoise.js";
 // @ts-expect-error plain JS module
@@ -285,7 +285,7 @@ describe("call agent", () => {
     live.emit("toolCall", [{ id: "1", name: "end_call", args: { reason: "completed" } }]);
     await wait(10);
     expect(calls).toEqual(["end_call"]);
-    expect(live.toolResponses).toEqual([{ id: "1", name: "end_call", response: { output: JSON.stringify({ ok: true, status: "ending", message_he: "..." }) } }]);
+    expect(live.toolResponses).toEqual([{ id: "1", name: "end_call", response: { output: JSON.stringify({ ok: true, status: "ending", message_he: "הוראה פנימית: ..." }) } }]);
     // the goodbye after the result: 0.3 s of audio at 24 kHz, played out frame by frame
     live.emit("audio", Buffer.alloc(24000 * 0.3 * 2, 1));
     live.emit("turnComplete");
@@ -330,6 +330,7 @@ describe("call agent", () => {
     await wait(10);
     const before = agent.queued;
     live.emit("audio", Buffer.alloc(4800, 1)); // the goodbye
+    live.emit("outputTranscript", "יום נעים, להתראות."); // its first word: not a label - it plays
     expect(agent.queued).toBeGreaterThan(before);
     agent.end();
   });
@@ -376,6 +377,7 @@ describe("call agent", () => {
     const live = new FakeLive();
     const calls: string[] = [];
     const agent = new CallAgent({ live, tools: { callTool: async (name: string) => (calls.push(name), { ok: true, status: "sent" }) }, openAfterSilenceMs: 0 });
+    agent.askedLinkOrRep = true; // "קישור או נציג?" was asked
     agent.benefitSaid = true; // the caller heard the benefit earlier in the call
     agent.askedPrivateOrCompany = true; // and was asked "פרטי או דרך החברה?"
     const rtp = new FakeRtp();
@@ -409,6 +411,7 @@ describe("call agent", () => {
     const live = new FakeLive();
     const calls: string[] = [];
     const agent = new CallAgent({ live, tools: { callTool: async (name: string) => (calls.push(name), { ok: true, status: "sent" }) }, openAfterSilenceMs: 0 });
+    agent.askedLinkOrRep = true; // "קישור או נציג?" was asked
     agent.askedPrivateOrCompany = true; // "פרטי או דרך החברה?" was asked
     agent.talk.push({ who: "agent", text: "אז סיכמנו על יום העיון במלון בנובמבר." }); // the day came up
     agent.start(new FakeRtp());
@@ -453,6 +456,7 @@ describe("call agent", () => {
     const live = new FakeLive();
     const calls: string[] = [];
     const agent = new CallAgent({ live, tools: { callTool: async (name: string) => (calls.push(name), { ok: true, form_sent: true }) }, openAfterSilenceMs: 0 });
+    agent.askedLinkOrRep = true; // "קישור או נציג?" was asked
     agent.benefitSaid = true;
     agent.talk.push({ who: "agent", text: "יש בפברואר יום עיון בזום. זה מתאים?" });
     agent.start(new FakeRtp());
@@ -478,6 +482,7 @@ describe("call agent", () => {
     const live = new FakeLive();
     const calls: string[] = [];
     const agent = new CallAgent({ live, tools: { callTool: async (name: string) => (calls.push(name), { ok: true, status: "sent" }) }, openAfterSilenceMs: 0 });
+    agent.askedLinkOrRep = true; // "קישור או נציג?" was asked
     agent.benefitSaid = true;
     agent.start(new FakeRtp());
     const link = (id: string) => [{ id, name: "send_purchase_link", args: { day_id: "x", registration: "private" } }];
@@ -518,6 +523,7 @@ describe("call agent", () => {
     const live = new FakeLive();
     const calls: string[] = [];
     const agent = new CallAgent({ live, tools: { callTool: async (name: string) => (calls.push(name), { ok: true, status: "sent" }) }, openAfterSilenceMs: 0 });
+    agent.askedLinkOrRep = true; // "קישור או נציג?" was asked
     agent.benefitSaid = true;
     agent.askedPrivateOrCompany = true;
     agent.talk.push({ who: "agent", text: "אז סיכמנו על ימי העיון ביוני וביולי. ככה משלימים את כל ההשתלמות השנתית." });
@@ -539,6 +545,7 @@ describe("call agent", () => {
     const live = new FakeLive();
     const calls: string[] = [];
     const agent = new CallAgent({ live, tools: { callTool: async (name: string) => (calls.push(name), { ok: true, status: "sent" }) }, openAfterSilenceMs: 0 });
+    agent.askedLinkOrRep = true; // "קישור או נציג?" was asked
     agent.benefitSaid = true; // the caller heard the benefit earlier in the call
     agent.askedPrivateOrCompany = true; // and was asked "פרטי או דרך החברה?"
     agent.start(new FakeRtp());
@@ -557,6 +564,154 @@ describe("call agent", () => {
     live.emit("toolCall", [{ id: "2", name: "send_purchase_link", args: { day_id: "x", registration: "private" } }]);
     await wait(10);
     expect(calls).toEqual(["send_purchase_link"]);
+    agent.end();
+  });
+
+  it("its question cut short by the caller's 'מה?' and the link in the same breath: not sent (15.12 12:19)", async () => {
+    const live = new FakeLive();
+    const calls: string[] = [];
+    const agent = new CallAgent({ live, tools: { callTool: async (name: string) => (calls.push(name), { ok: true, status: "sent" }) }, openAfterSilenceMs: 0 });
+    agent.benefitSaid = true;
+    agent.askedPrivateOrCompany = true;
+    agent.start(new FakeRtp());
+    live.emit("inputTranscript", "פרטי");
+    live.emit("turnComplete");
+    live.emit("audio", Buffer.alloc(480, 1));
+    live.emit("outputTranscript", "אפשר לשלוח קישור לרכישה בוואטסאפ, או שנציג יחזור להשלמת ההרשמה והתשלום. מה נוח יותר?");
+    live.emit("inputTranscript", "מה?"); // over the question: not an answer to it
+    live.emit("toolCall", [{ id: "1", name: "send_purchase_link", args: { day_id: "x", registration: "private" } }]);
+    await wait(10);
+    expect(calls).toEqual([]);
+    expect(JSON.stringify(live.toolResponses)).toContain("not_answered_yet");
+    agent.end();
+  });
+
+  it("a private link before 'קישור או נציג?' was asked (15.12 12:24): held once, the bot asks it; after the answer it goes", async () => {
+    const live = new FakeLive();
+    const calls: string[] = [];
+    const agent = new CallAgent({ live, tools: { callTool: async (name: string) => (calls.push(name), { ok: true, status: "sent" }) }, openAfterSilenceMs: 0 });
+    agent.benefitSaid = true;
+    agent.askedPrivateOrCompany = true;
+    agent.talk.push({ who: "agent", text: "אז סיכמנו על יום העיון במלון במאי." });
+    agent.start(new FakeRtp());
+    const link = (id: string) => [{ id, name: "send_purchase_link", args: { day_id: "2027-05-17-hotel", registration: "private" } }];
+    live.emit("inputTranscript", "אמרתי פרטי, אני לא רוצה עוד יום");
+    live.emit("toolCall", link("1"));
+    await wait(10);
+    expect(calls).toEqual([]);
+    expect(JSON.stringify(live.toolResponses)).toContain("link_or_rep_not_asked");
+    live.emit("audio", Buffer.alloc(480, 1));
+    live.emit("outputTranscript", "אפשר לשלוח קישור לרכישה בוואטסאפ, או שנציג יחזור להשלמת ההרשמה והתשלום. מה נוח יותר?");
+    live.emit("turnComplete");
+    live.emit("inputTranscript", "קישור");
+    await wait(10);
+    live.emit("toolCall", link("2"));
+    await wait(10);
+    expect(calls).toEqual(["send_purchase_link"]);
+    agent.end();
+  });
+
+  it("'קישור או נציג?' started in the breath of the link, cut by the line before the '?' (15.12 12:23): not sent", async () => {
+    const live = new FakeLive();
+    const calls: string[] = [];
+    const agent = new CallAgent({ live, tools: { callTool: async (name: string) => (calls.push(name), { ok: true, status: "sent" }) }, openAfterSilenceMs: 0 });
+    agent.benefitSaid = true;
+    agent.askedPrivateOrCompany = true;
+    agent.askedLinkOrRep = true; // asked earlier in the call: still, this time it acts before the answer
+    agent.start(new FakeRtp());
+    live.emit("inputTranscript", "אני פרטי");
+    live.emit("turnComplete");
+    live.emit("audio", Buffer.alloc(480, 1));
+    live.emit("outputTranscript", "אפשר לשלוח קישור");
+    live.emit("toolCall", [{ id: "1", name: "send_purchase_link", args: { day_id: "x", registration: "private" } }]);
+    await wait(10);
+    expect(calls).toEqual([]);
+    expect(JSON.stringify(live.toolResponses)).toContain("not_answered_yet");
+    agent.end();
+  });
+
+  it("instructionProse / readsInstructions: its instructions read out; not a quoted line it was told to say", () => {
+    const prose = [
+      instructionProse("הלקוח המשיך לדבר אחרי שהתחלת את הפעולה – לא בוצע כלום. להקשיב לכל מה שאמר ולהחליט מחדש לפיו."),
+      instructionProse('לומר רק את ההטבה, במשפט אחד: "ורק לידיעה: מי שנרשם לשני ימי עיון ומעלה, בזום או במלון, מקבל הנחה של 500 ש"ח לקורס במישלב." – ולסיים איתו את התור.'),
+      instructionProse("המועד מחוץ לשעות הפעילות (א׳–ה׳ 09:00–17:00). המועד הקרוב האפשרי: מחר ב-9:00. להציע אותו ללקוח."),
+    ];
+    expect(readsInstructions("הלקוח המשיך לדבר אחרי שהתחלת את הפעולה – לא בוצע", prose)).toBe(true);
+    expect(readsInstructions("ורק לידיעה: מי שנרשם לשני ימי עיון ומעלה, בזום או במלון", prose)).toBe(false);
+    expect(readsInstructions("המועד מחוץ לשעות הפעילות, אז נציג יוכל לחזור מחר בתשע", prose)).toBe(false);
+    expect(readsInstructions("הלקוח המשיך", prose)).toBe(false); // too short to tell yet
+  });
+
+  it("instructions go to the bot labelled 'הוראה פנימית:'; the bot saying the label is caught on its first word (Guy, 15.12)", () => {
+    expect(labelled({ ok: false, error: "x", message_he: "לא בוצע כלום." }).message_he).toBe("הוראה פנימית: לא בוצע כלום.");
+    expect(labelled({ ok: true, say_he: "יום נעים" }).say_he).toBe("יום נעים"); // what it says isn't labelled
+    expect(saysLabel("הוראה")).toBe(true);
+    expect(saysLabel("הוראה פנימית: הלקוח")).toBe(true);
+    expect(saysLabel("(הודעת מערכת: שקט")).toBe(true);
+    expect(saysLabel("הו")).toBe(false); // not yet a word
+    expect(saysLabel("הודעתי לנציג, הוא יחזור אליך")).toBe(false);
+    expect(saysLabel("אין בעיה, הוראה פנימית")).toBe(false);
+  });
+
+  it("it starts reading an instruction with its label: cut on the first word", async () => {
+    const live = new FakeLive();
+    const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: false, error: "x", message_he: "הלקוח המשיך לדבר." }) }, openAfterSilenceMs: 60_000 });
+    agent.start(new FakeRtp());
+    live.emit("toolCall", [{ id: "1", name: "find_study_day", args: {} }]);
+    await wait(10);
+    expect(JSON.stringify(live.toolResponses)).toContain("הוראה פנימית: הלקוח המשיך לדבר.");
+    live.emit("audio", Buffer.alloc(4800, 1));
+    live.emit("outputTranscript", "הוראה");
+    expect(agent.queue).toHaveLength(0);
+    live.emit("turnComplete");
+    expect(live.sent).toEqual([CUES.readInstructions]);
+    agent.end();
+  });
+
+  it("the answer right after a tool's: its voice waits for its first word - played if it isn't a label, at most 0.5 s", async () => {
+    const live = new FakeLive();
+    const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true, status: "noted", message_he: "נרשם." }) }, openAfterSilenceMs: 60_000 });
+    agent.start(new FakeRtp());
+    live.emit("toolCall", [{ id: "1", name: "find_study_day", args: {} }]);
+    await wait(10);
+    live.emit("audio", Buffer.alloc(4800, 1));
+    expect(agent.queue).toHaveLength(0); // held
+    live.emit("outputTranscript", "הו");
+    expect(agent.queue).toHaveLength(0); // may still be "הוראה"
+    live.emit("outputTranscript", "דעתי לנציג");
+    expect(agent.queue.length).toBeGreaterThan(0); // not a label: plays
+    live.emit("turnComplete");
+    // no words come with it: it plays after 0.5 s anyway
+    live.emit("toolCall", [{ id: "2", name: "find_study_day", args: {} }]);
+    await wait(10);
+    agent.queue = [];
+    agent.queued = 0;
+    live.emit("audio", Buffer.alloc(4800, 1));
+    expect(agent.queue).toHaveLength(0);
+    await wait(650);
+    expect(agent.queue.length).toBeGreaterThan(0);
+    agent.end();
+  });
+
+  it("it reads a tool's instructions out to the caller (15.12 12:20): its voice stops and it is told to answer instead", async () => {
+    const live = new FakeLive();
+    const told = "הלקוח המשיך לדבר אחרי שהתחלת את הפעולה – לא בוצע כלום. להקשיב לכל מה שאמר ולהחליט מחדש לפיו.";
+    const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: false, error: "x", message_he: told }) }, openAfterSilenceMs: 60_000 });
+    const notes: string[] = [];
+    agent.on("line", (l: { who: string; text: string }) => l.who === "note" && notes.push(l.text));
+    agent.start(new FakeRtp());
+    live.emit("toolCall", [{ id: "1", name: "find_study_day", args: {} }]);
+    await wait(10);
+    live.emit("audio", Buffer.alloc(4800, 1));
+    live.emit("outputTranscript", "הלקוח המשיך לדבר אחרי שהתחלת את הפעולה – לא בוצע");
+    expect(agent.queue).toHaveLength(0); // stopped at once
+    live.emit("turnComplete");
+    expect(live.sent).toEqual([CUES.readInstructions]);
+    expect(notes.some((n) => n.includes("read its instructions out"))).toBe(true);
+    // a normal answer after it plays
+    live.emit("audio", Buffer.alloc(4800, 1));
+    live.emit("outputTranscript", "בסדר גמור, אז נמשיך עם ההרשמה ליום העיון בפברואר");
+    expect(agent.queue.length).toBeGreaterThan(0);
     agent.end();
   });
 
@@ -655,12 +810,12 @@ describe("call agent", () => {
     live.emit("toolCall", [{ id: "1", name: GENDER_TOOL.name, args: { gender: "male" } }]);
     await wait(10);
     const first = JSON.parse((live.toolResponses.at(-1) as { response: { output: string } }).response.output);
-    expect(first).toMatchObject({ ok: true, status: "set", customer_gender_he: "זכר" });
+    expect(first).toMatchObject({ ok: true, status: "set", customer_gender_he: "הוראה פנימית: זכר" });
     expect(first.message_he).toContain("כללי זכר");
     expect(calls).toEqual([]); // the line's own tool: not the tools server
     live.emit("toolCall", [{ id: "2", name: GENDER_TOOL.name, args: { gender: "female" } }]);
     await wait(10);
-    expect(JSON.parse((live.toolResponses.at(-1) as { response: { output: string } }).response.output)).toMatchObject({ status: "already_set", customer_gender_he: "זכר" });
+    expect(JSON.parse((live.toolResponses.at(-1) as { response: { output: string } }).response.output)).toMatchObject({ status: "already_set", customer_gender_he: "הוראה פנימית: זכר" });
     agent.end();
   });
 
@@ -673,7 +828,7 @@ describe("call agent", () => {
     live.emit("inputTranscript", "אני לא מצטרף, אני אקח אחד בזום");
     live.emit("toolCall", [{ id: "1", name: GENDER_TOOL.name, args: { gender: "male" } }]);
     await wait(10);
-    expect(last()).toMatchObject({ ok: false, error: "gender_not_sure", customer_gender_he: "נקבה" });
+    expect(last()).toMatchObject({ ok: false, error: "gender_not_sure", customer_gender_he: "הוראה פנימית: נקבה" });
     // the same turn again: still not
     live.emit("toolCall", [{ id: "2", name: GENDER_TOOL.name, args: { gender: "male" } }]);
     await wait(10);
@@ -685,7 +840,7 @@ describe("call agent", () => {
     live.emit("inputTranscript", "אני מעדיף בפברואר");
     live.emit("toolCall", [{ id: "3", name: GENDER_TOOL.name, args: { gender: "male" } }]);
     await wait(10);
-    expect(last()).toMatchObject({ ok: true, status: "set", customer_gender_he: "זכר" });
+    expect(last()).toMatchObject({ ok: true, status: "set", customer_gender_he: "הוראה פנימית: זכר" });
     agent.end();
   });
 
@@ -1024,6 +1179,7 @@ describe("call agent", () => {
       const sending = new Promise<void>((r) => (release = r)); // Texter takes its time
       const tools = { callTool: async () => (await sending, { ok: true, status: "sent", closing: true, say_he: "הקישור נשלח בוואטסאפ. יום נעים, להתראות." }) };
       const agent = new CallAgent({ live, tools, openAfterSilenceMs: 60_000, linkSending: () => clip });
+      agent.askedLinkOrRep = true; // "קישור או נציג?" was asked
       agent.benefitSaid = true; // the caller heard the benefit earlier in the call
       agent.askedPrivateOrCompany = true; // and was asked "פרטי או דרך החברה?"
       agent.start(new FakeRtp());
@@ -1067,6 +1223,7 @@ describe("call agent", () => {
         openAfterSilenceMs: 60_000,
         linkSending: () => clip,
       });
+      agent.askedLinkOrRep = true; // "קישור או נציג?" was asked
       agent.benefitSaid = true; // the caller heard the benefit earlier in the call
       agent.askedPrivateOrCompany = true; // and was asked "פרטי או דרך החברה?"
       agent.talk.push({ who: "agent", text: "אז סיכמנו על יום העיון במלון במאי." }); // the day came up
@@ -1113,6 +1270,7 @@ describe("call agent", () => {
     it("a link for another study day: the sentence is said for it too", async () => {
       const live = new FakeLive();
       const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true, status: "sent" }) }, openAfterSilenceMs: 60_000, linkSending: () => clip });
+      agent.askedLinkOrRep = true; // "קישור או נציג?" was asked
       agent.benefitSaid = true; // the caller heard the benefit earlier in the call
       agent.askedPrivateOrCompany = true; // and was asked "פרטי או דרך החברה?"
       agent.talk.push({ who: "agent", text: "יש במאי יום במלון, ובפברואר יום בזום." }); // both days came up
@@ -1186,6 +1344,7 @@ describe("call agent", () => {
     it("its words before the tool that aren't 'sending' (\"מעולה.\"): the sentence still plays", async () => {
       const live = new FakeLive();
       const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true, status: "sent" }) }, openAfterSilenceMs: 60_000, linkSending: () => clip });
+      agent.askedLinkOrRep = true; // "קישור או נציג?" was asked
       agent.benefitSaid = true; // the caller heard the benefit earlier in the call
       agent.askedPrivateOrCompany = true; // and was asked "פרטי או דרך החברה?"
       agent.start(new FakeRtp());
@@ -1201,6 +1360,7 @@ describe("call agent", () => {
     it("not ready (a new voice, the first call after a restart): the tool still runs, the log says so", async () => {
       const live = new FakeLive();
       const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true, status: "sent" }) }, openAfterSilenceMs: 60_000 });
+      agent.askedLinkOrRep = true; // "קישור או נציג?" was asked
       agent.benefitSaid = true; // the caller heard the benefit earlier in the call
       agent.askedPrivateOrCompany = true; // and was asked "פרטי או דרך החברה?"
       agent.start(new FakeRtp());
@@ -1273,7 +1433,7 @@ describe("call agent", () => {
     agent.start(new FakeRtp());
     live.emit("toolCall", [{ id: "1", name: "get_day_info", args: { day_id: "x" } }]);
     await wait(10);
-    expect(live.toolResponses).toEqual([{ id: "1", name: "get_day_info", response: { output: JSON.stringify({ ok: true, customer_gender_he: "הלקוח גבר" }) } }]);
+    expect(live.toolResponses).toEqual([{ id: "1", name: "get_day_info", response: { output: JSON.stringify({ ok: true, customer_gender_he: "הוראה פנימית: הלקוח גבר" }) } }]);
     agent.end();
   });
 
@@ -1497,6 +1657,7 @@ describe("call agent", () => {
       const live = new FakeLive();
       const clip = new Int16Array(8000 * 2).fill(2000); // 2 s
       const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true, status: "sent" }) }, openAfterSilenceMs: 0, linkSending: () => clip });
+      agent.askedLinkOrRep = true; // "קישור או נציג?" was asked
       agent.benefitSaid = true;
       agent.askedPrivateOrCompany = true;
       const rtp = new FakeRtp();

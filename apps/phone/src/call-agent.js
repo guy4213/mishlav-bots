@@ -49,6 +49,11 @@ export const MEMORY_NOTE_TOKENS = CONTEXT_TRIGGER_TOKENS - 9000;
 const AGREED = /סיכמנו על (.+?)(?:\.|, (?:תרצ|יש עניין))/;
 // the bot asked who pays: Eden's question, or the server's explanation ("…מי משלם, אתה או החברה?")
 const ASKED_WHO_PAYS = /פרטי או דרך החברה|מי משלם/;
+// After "פרטי" the bot asks "אפשר לשלוח קישור לרכישה בוואטסאפ, או שנציג יחזור להשלמת ההרשמה והתשלום. מה נוח יותר?"
+// (prompt step 5). Asked = the caller heard the rep option; asking = Gemini started it in the breath of a link
+// (15.12 12:19, 12:23: the question cut by the line's "אני שולחת עכשיו את הקישור", the link sent unanswered).
+const ASKED_LINK_OR_REP = /או שנציג יחזור להשלמת/;
+const ASKING_LINK_OR_REP = /אפשר לשלוח קישור/;
 const GENDER_HE = { male: 'גבר', female: 'אישה' };
 // Barge-in: while the bot is audible, the caller's audio is held aside (Gemini gets silence). On real calls
 // every short word ("כן", "מעולה") stopped the bot mid-sentence; now only real speech cuts in, and what was
@@ -180,6 +185,10 @@ export const CUES = {
   // its answer came out in another language and was cut (botNotHebrew): 5.12, on 3.8, "I'm still here whenever
   // you're ready…" after the customer said "חכי רגע"
   notHebrew: '(הודעת מערכת: התחלת לענות באנגלית, והלקוח לא שמע את זה. השיחה כולה בעברית. לומר עכשיו את אותו הדבר בעברית.)',
+  // it began reading a tool's instructions out to the caller (readsInstructions): 15.12 12:20, "הלקוח המשיך לדבר
+  // אחרי שהתחלת את הפעולה – לא בוצע כלום…" was heard on the call
+  readInstructions:
+    '(הודעת מערכת: התחלת להקריא ללקוח את ההוראות שקיבלת, והלקוח לא שמע את זה. ההוראות הן בשבילך בלבד ולא נאמרות ללקוח. לעשות עכשיו מה שהן אומרות ולענות ללקוח במילים שלך.)',
   // the caller spoke while looking at the list and got no answer
   lookReply: '(הודעת מערכת: הלקוח אמר משהו ועוד לא ענית לו. לענות עכשיו על מה שאמר.)',
   wrapUp:
@@ -191,6 +200,53 @@ export const CUES = {
 };
 // at most this many answers cut for their language in one call: then it is let through (no endless loop)
 const MAX_LANGUAGE_CUTS = 3;
+// The bot reading its instructions aloud: the start of its answer, this many letters, is word for word in the
+// instructions it was given since the caller last spoke (a tool's message_he, a system message). Lines it is told to
+// say are quoted ("…", «…») and not compared. Long enough that a sentence it may repeat (a callback time's reason,
+// "המועד מחוץ לשעות הפעילות") isn't taken for it.
+const ECHO_CHARS = 32;
+const MAX_ECHO_CUTS = 2;
+// Every instruction a tool answer carries starts with this label (Guy, 15.12: a code word). Read out, it is the first
+// word the bot says - cut at once; so is the label of the line's own messages ("(הודעת מערכת: …").
+const INTERNAL = 'הוראה פנימית:';
+const LABELS = ['הוראה', 'הודעת מערכת'];
+const LABEL_SAID = /^(הוראה|הודעת מערכת)/;
+// The answer right after a tool's: its voice waits until its first word is known not to be a label, so the caller
+// never hears one (Guy, 15.12). Usually 0.1-0.2 s, hidden behind the "sending" sentence for a link; at most this long.
+const GATE_MAX_MS = 500;
+/** The answer's start may still turn out to be a label ("הו…", "הודעת…"). */
+const mayBeLabel = (said) => {
+  const p = plainHe(said);
+  return !p || LABELS.some((l) => l.startsWith(p));
+};
+const plainHe = (s) =>
+  s
+    .replace(/[\u0591-\u05C7]/g, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+/** What an instruction tells the bot (its quoted lines removed: those it says), for readsInstructions. */
+export function instructionProse(text) {
+  const unquoted = String(text)
+    .replace(/(\p{L})"(\p{L})/gu, '$1״$2') // ש"ח is a word, not a quote
+    .replace(/"[^"]*"|«[^»]*»|“[^”]*”/g, ' | ');
+  return plainHe(unquoted);
+}
+/** The bot's answer so far starts with words from one of its instructions (instructionProse). */
+export function readsInstructions(said, prose) {
+  const start = plainHe(said).slice(0, ECHO_CHARS);
+  return start.length >= ECHO_CHARS && prose.some((p) => p.includes(start));
+}
+/** The bot's answer starts with the label of an instruction (INTERNAL, "הודעת מערכת"): it is reading one out. */
+export function saysLabel(said) {
+  return LABEL_SAID.test(plainHe(said));
+}
+/** A tool answer as the bot gets it: its instructions labelled INTERNAL. */
+export function labelled(body) {
+  if (!body || typeof body !== 'object') return body;
+  const out = { ...body };
+  for (const k of ['message_he', 'customer_gender_he']) if (typeof out[k] === 'string' && !out[k].startsWith(INTERNAL)) out[k] = `${INTERNAL} ${out[k]}`;
+  return out;
+}
 
 /**
  * The bot told the customer the link is being sent / was sent ("שולחת לך קישור", "הקישור נשלח") - a statement, not
@@ -286,6 +342,17 @@ const WHO_PAYS_FIRST = {
     'עוד לא נשלח כלום: בשיחה הזו עוד לא נשאלה השאלה אם ההרשמה פרטית או דרך החברה, ובטלפון קל לשמוע את זה לא נכון. ' +
     'לשאול עכשיו, בלי להוסיף: "ההרשמה תתבצע באופן פרטי או דרך החברה?" ולחכות לתשובה. ' +
     'פרטי – send_purchase_link עם registration: private. דרך החברה – send_company_form.',
+};
+// A private purchase link only once the caller heard "קישור או נציג?" (or asked for the link himself): 15.12 12:24,
+// "אמרתי פרטי, אני לא רוצה עוד יום" and the link went - "אתה אמור לשאול אותי משהו". Held once a call.
+const needsLinkOrRep = (fc) => fc.name === 'send_purchase_link' && fc.args?.registration === 'private';
+const LINK_OR_REP_FIRST = {
+  ok: false,
+  error: 'link_or_rep_not_asked',
+  message_he:
+    'עוד לא נשלח כלום: הלקוח עוד לא נשאל אם לשלוח קישור או שנציג יחזור. ' +
+    'אם הלקוח כבר ביקש קישור בשיחה הזו – לקרוא שוב ל-send_purchase_link עכשיו, בלי לומר כלום. ' +
+    'אחרת – לשאול עכשיו, בלי להוסיף: "אפשר לשלוח קישור לרכישה בוואטסאפ, או שנציג יחזור להשלמת ההרשמה והתשלום. מה נוח יותר?" ולחכות לתשובה.',
 };
 // Only study days the bot itself said in this call (their month): "תשלחי לי את פברואר" was heard as "פברואר וגם מאי
 // במלון" and the company form went for May too, a day nobody mentioned (13.12, 11:18). Held once per day.
@@ -420,6 +487,12 @@ export class CallAgent extends EventEmitter {
     // cut in while Gemini was still sending that answer: the rest of it is dropped until its turn ends
     this.droppingCutTurn = false;
     this.languageCuts = 0; // answers cut because they weren't in Hebrew (botNotHebrew)
+    this.prose = []; // the instructions given since the caller last spoke (instructionProse): never read out
+    this.echoChecked = false; // this answer's start was compared with them
+    this.echoCuts = 0;
+    this.genTurn = ''; // what Gemini made of its current turn, played or not (a cut question still asked it)
+    this.gateNext = false; // the next answer follows a tool's: its voice waits for its first word (GATE_MAX_MS)
+    this.gate = null; // { frames, at }: that voice, held
     // links that went out on this call (linkKeys): asked again, the server doesn't send them twice - and the line
     // doesn't say "אני שולחת עכשיו את הקישור" again (6.12: the list, a "כן" then an "אוקיי" - said twice)
     this.sentLinks = new Set(); // answers cut because the caller's words came through longer than they spoke
@@ -435,6 +508,8 @@ export class CallAgent extends EventEmitter {
     this.daysAgreed = ''; // from the bot's own "אז סיכמנו על …"
     this.askedPrivateOrCompany = false; // the bot said "פרטי או דרך החברה?"
     this.whoPaysHeld = false; // a link was held once for that question (WHO_PAYS_FIRST): never again in this call
+    this.askedLinkOrRep = false; // the caller heard "קישור או נציג?" (ASKED_LINK_OR_REP)
+    this.linkOrRepHeld = false; // a link was held once for it (LINK_OR_REP_FIRST): never again in this call
     this.endConfirmed = new Set(); // end_call reasons already checked with the caller (CONFIRM_END)
     this.daysChecked = new Set(); // days held once as never mentioned (daysFirst): not held again
     this.memoryNoteTokens = memoryNoteTokens;
@@ -651,13 +726,14 @@ export class CallAgent extends EventEmitter {
       this.waitingSince = 0;
       this.lastAudioAt = now;
       if (this.hangupState && !this.hangupState.spokeAt) this.hangupState.spokeAt = now;
-      this._play(this.down.push(pcmView(buf)));
+      this._playGated(this.down.push(pcmView(buf)), now);
     });
     a.on('outputTranscript', (text) => {
       if (this.warming) {
         this.warming.said += text; // not the transcript: only the call log, to check its language
         return;
       }
+      this.genTurn += text;
       if (this.droppingCutTurn) return;
       // a reply that isn't played (voicemail, or the goodbye again after end_call) isn't written either: it showed
       // the closing sentence twice in the transcript although the caller heard it once
@@ -671,6 +747,18 @@ export class CallAgent extends EventEmitter {
       if (!this.moreDayHeard && MORE_DAY_OFFERED.test(this.turnText)) this.moreDayHeard = this.moreDayInPlay = true;
       this.playText += text; // kept after turnComplete: the answer may still be playing when the caller cuts in
       if (this.languageCuts < MAX_LANGUAGE_CUTS && botNotHebrew(this.turnText)) this._cutForLanguage();
+      else if (this.echoCuts < MAX_ECHO_CUTS && !this.echoChecked && saysLabel(this.turnText)) {
+        this.echoChecked = true;
+        this.echoCuts++;
+        this._dropAnswer(CUES.readInstructions, `the bot read an instruction's label out, cut: «${this.turnText.trim().slice(0, 80)}»`);
+      } else if (!this.echoChecked && plainHe(this.turnText).length >= ECHO_CHARS) {
+        this.echoChecked = true;
+        if (this.echoCuts < MAX_ECHO_CUTS && readsInstructions(this.turnText, this.prose)) {
+          this.echoCuts++;
+          this._dropAnswer(CUES.readInstructions, `the bot read its instructions out, cut: «${this.turnText.trim().slice(0, 80)}»`);
+        }
+      }
+      this._gateCheck(performance.now());
     });
     a.on('inputTranscript', (text) => {
       this.leadText += text;
@@ -691,6 +779,7 @@ export class CallAgent extends EventEmitter {
     a.on('interrupted', () => {
       if (this.warming) return this._endWarmUp(); // the callee answered and spoke: the warm-up is over
       this.droppingCutTurn = false; // Gemini dropped the cut answer itself
+      this.genTurn = '';
       this.pendingCue = null; // the caller talks: it answers them (a bad answer is cut again)
       this.geminiTurnOpen = false;
       // The caller cut in: stop playing at once
@@ -702,6 +791,8 @@ export class CallAgent extends EventEmitter {
     });
     a.on('turnComplete', () => {
       if (this.warming) return this._endWarmUp();
+      this.genTurn = '';
+      this._openGate(); // a short answer: all of it is in
       this.turnCompletedAt = performance.now();
       this.geminiTurnOpen = false;
       if (this.droppingCutTurn) {
@@ -768,6 +859,7 @@ export class CallAgent extends EventEmitter {
       return;
     }
     this.toolsPending++;
+    const asked = this.genTurn; // what it said in the breath of this call (the caller's words meanwhile don't change it)
     this._logAgent(false); // the words before the tool call come first in the transcript
     // Rule 1: no action while the caller is talking - it waits for them to finish; if they said more, nothing runs
     const acts = (fc) => ACTS_ON_CALLER.has(fc.name) && !(fc.name === 'end_call' && fc.args?.reason === 'voicemail');
@@ -781,7 +873,12 @@ export class CallAgent extends EventEmitter {
     // action is what the bot itself said: the who-pays question, the day's month, the benefit (below).
     // The bot's last words since the caller spoke end in a question: the caller hasn't answered it, so no link goes
     // (8.12 20:14: "...גם ליוני וגם לנובמבר?" and the links went 2 s later, with a "private" nobody said)
-    const awaitingAnswer = /\?\s*$/.test(this.saidSinceLead.replace(/\s+/g, ' ').trim());
+    // Also when the caller cut that question short: Gemini asked it and acted in the same breath, and the caller's
+    // "מה?" over it isn't an answer (15.12 12:19: "…לינק או נציג? מה נוח יותר?" cut by "מה?", and the link went on the
+    // "פרטי" said before it)
+    const endsAsking = (t) => /\?\s*$/.test(t.replace(/\s+/g, ' ').trim());
+    const awaitingAnswer =
+      endsAsking(this.saidSinceLead) || endsAsking(asked) || endsAsking(this.genTurn) || ASKING_LINK_OR_REP.test(asked + this.genTurn);
     const early = (fc) => awaitingAnswer && waitsForAnswer(fc);
     // the purchase link goes only with the customer's "private", or when asked again without saying who pays (the server
     // asked once: who_pays_not_answered): no "sending" sentence for a call the tool will refuse
@@ -806,14 +903,17 @@ export class CallAgent extends EventEmitter {
     );
     const runs = (fc) => willSend(fc) && !early(fc) && !held(fc) && !noBenefit(fc);
     const forWhoPays = new Set(calls.filter((fc) => runs(fc) && needsWhoPays(fc) && !this.askedPrivateOrCompany && !this.whoPaysHeld).map((fc) => fc.id));
+    const forLinkOrRep = new Set(
+      calls.filter((fc) => runs(fc) && !forWhoPays.has(fc.id) && needsLinkOrRep(fc) && !this.askedLinkOrRep && !this.linkOrRepHeld).map((fc) => fc.id),
+    );
     const saidByBot = this.talk.filter((t) => t.who === 'agent').map((t) => t.text).join(' ');
     const forDays = new Map();
     for (const fc of calls) {
-      if (!NEEDS_BENEFIT.has(fc.name) || !runs(fc) || forWhoPays.has(fc.id)) continue;
+      if (!NEEDS_BENEFIT.has(fc.name) || !runs(fc) || forWhoPays.has(fc.id) || forLinkOrRep.has(fc.id)) continue;
       const unsaid = dayIds(fc).filter((d) => !this.daysChecked.has(d) && !monthSaid(d, saidByBot));
       if (unsaid.length) forDays.set(fc.id, unsaid);
     }
-    if (calls.some((fc) => runs(fc) && !forWhoPays.has(fc.id) && !forDays.has(fc.id))) this._sayLinkSending();
+    if (calls.some((fc) => runs(fc) && !forWhoPays.has(fc.id) && !forLinkOrRep.has(fc.id) && !forDays.has(fc.id))) this._sayLinkSending();
     const responses = [];
     let endCall = null;
     let closing = false;
@@ -831,6 +931,7 @@ export class CallAgent extends EventEmitter {
           : notVoicemail(fc) ? NOT_VOICEMAIL
           : noBenefit(fc) ? benefitFirst(fc, this.moreDayHeard)
           : forWhoPays.has(fc.id) ? WHO_PAYS_FIRST
+          : forLinkOrRep.has(fc.id) ? LINK_OR_REP_FIRST
           : forDays.has(fc.id) ? daysFirst(fc, forDays.get(fc.id))
           : forConfirm.has(fc.id) ? confirmEnd(args.reason)
           : await this._runTool(fc, args);
@@ -843,6 +944,10 @@ export class CallAgent extends EventEmitter {
         if (body.error === 'who_pays_not_asked') {
           this.whoPaysHeld = true;
           this.emit('line', { who: 'note', text: `${fc.name} not run: "פרטי או דרך החברה?" wasn't asked yet - the bot asks it first` });
+        }
+        if (body.error === 'link_or_rep_not_asked') {
+          this.linkOrRepHeld = true;
+          this.emit('line', { who: 'note', text: `${fc.name} not run: "קישור או נציג?" wasn't asked yet - the bot asks it first` });
         }
         if (body.error === 'day_not_mentioned') {
           forDays.get(fc.id).forEach((d) => this.daysChecked.add(d));
@@ -862,8 +967,9 @@ export class CallAgent extends EventEmitter {
           continue;
         }
         // As LiveKit sends it (livekit/plugins/google/utils.py): the JSON text under "output"
-        const forBot = this.genderReminder && body && typeof body === 'object' ? { ...body, customer_gender_he: this.genderReminder } : body;
+        const forBot = labelled(this.genderReminder && body && typeof body === 'object' ? { ...body, customer_gender_he: this.genderReminder } : body);
         responses.push({ id: fc.id, name: fc.name, response: { output: JSON.stringify(forBot) } });
+        for (const v of [forBot?.message_he, forBot?.customer_gender_he]) if (typeof v === 'string') this.prose.push(instructionProse(v));
         if (SENDS_LINK.has(fc.name)) this._linkDelivered(fc, body);
         if (fc.name === 'end_call' && body.ok) endCall = { voicemail: args.reason === 'voicemail' };
         if (body.ok && body.closing) closing = true;
@@ -877,6 +983,8 @@ export class CallAgent extends EventEmitter {
     }
     if (this.ended) return;
     this.live.sendToolResponse(responses);
+    this.genTurn = ''; // its next words are an answer to the tool's
+    if (responses.length) this.gateNext = true;
     this.waitingSince = this.toolAnsweredAt = performance.now();
     if (closing && !endCall) this.closing = { spoke: false, doneAt: 0, voiced: 0 };
     if (endCall) {
@@ -1072,6 +1180,7 @@ export class CallAgent extends EventEmitter {
     const days = this.daysAgreed;
     if (this.benefitSaid) f.push('ההטבה של 500 ש"ח כבר נאמרה');
     if (this.askedPrivateOrCompany) f.push('כבר נשאלה השאלה "פרטי או דרך החברה?"');
+    if (this.askedLinkOrRep) f.push('כבר נשאלה השאלה "קישור או נציג?"');
     const linked = [...this.sentLinks].filter((k) => k.startsWith('day:')).map((k) => k.slice(4));
     if (linked.length) f.push(`נשלח קישור רכישה ל: ${linked.join(', ')}`);
     if (this.sentLinks.has('company')) f.push('נשלח טופס רישום לחברות');
@@ -1082,11 +1191,14 @@ export class CallAgent extends EventEmitter {
   }
 
   _cue(text) {
+    this.prose.push(instructionProse(text));
     this.waitingSince = this.quietSince = performance.now();
     this.live.sendText(text);
   }
 
   _leadSpoke() {
+    this.prose = [];
+    this.gateNext = false; // the bot answers the caller now, not a tool
     this.answeredSinceLead = false;
     this.saidSinceLead = '';
     this.quietSince = performance.now();
@@ -1547,6 +1659,7 @@ export class CallAgent extends EventEmitter {
   _answerStarts() {
     if (!this.answerDone) return;
     this.answerDone = false;
+    this.echoChecked = false;
     this.playText = '';
     this.turnSamples = 0;
     this.benefitInPlay = false;
@@ -1585,7 +1698,29 @@ export class CallAgent extends EventEmitter {
     this.pendingCue = cue;
   }
 
+  /** Gemini's voice to the line; right after a tool's answer, held until its first word is known (_gateCheck). */
+  _playGated(samples, now) {
+    if (this.gateNext && !this.gate) {
+      this.gateNext = false;
+      if (mayBeLabel(this.turnText)) this.gate = { frames: [], at: now };
+    }
+    if (this.gate) this.gate.frames.push(samples);
+    else this._play(samples);
+  }
+
+  /** The held voice goes on once its first word isn't a label, or after GATE_MAX_MS. */
+  _gateCheck(now) {
+    if (this.gate && (!mayBeLabel(this.turnText) || now - this.gate.at >= GATE_MAX_MS)) this._openGate();
+  }
+
+  _openGate() {
+    const g = this.gate;
+    this.gate = null;
+    for (const f of g?.frames ?? []) this._play(f);
+  }
+
   _flush() {
+    this.gate = null; // held voice: never played
     if (this.playing) this.botEndedAt = performance.now();
     this.queue = [];
     this.queueOffset = 0;
@@ -1661,6 +1796,7 @@ export class CallAgent extends EventEmitter {
       this.notify(CUES.finalWrap);
     }
     this._flushNotes(now);
+    this._gateCheck(now);
 
     const e = this.ending;
     if (e) {
@@ -1785,6 +1921,7 @@ export class CallAgent extends EventEmitter {
     }
     // cut off: its text is what the caller heard of it (_cutIn) - the question counts if they heard it
     if (ASKED_WHO_PAYS.test(text)) this.askedPrivateOrCompany = true;
+    if (ASKED_LINK_OR_REP.test(text)) this.askedLinkOrRep = true;
     if (text) this.emit('line', { who: 'agent', text: interrupted ? `${text} — נקטע` : text });
   }
 }
