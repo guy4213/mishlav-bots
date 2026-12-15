@@ -143,7 +143,7 @@ describe("the customer's time is said back before it is booked", () => {
     const input = { reason: "wants_human", requested_time: "2026-12-14T11:00:00" };
     const first = await ask(input, c);
     expect(first).toMatchObject({ ok: true, status: "confirm_time", when_he: "מחר באחת עשרה בבוקר" });
-    expect(first.message_he).toContain('"רק לוודא – נציג יחזור מחר באחת עשרה בבוקר, נכון?"');
+    expect(first.say_he).toBe("רק לוודא – נציג יחזור מחר באחת עשרה בבוקר, נכון?");
     expect(first).not.toHaveProperty("closing");
     expect(await ask(input, c)).toMatchObject({ status: "handed_to_rep", closing: true, scheduled_time: "2026-12-14T11:00:00+02:00" });
   });
@@ -173,7 +173,7 @@ describe("the customer's time is said back before it is booked", () => {
     const c = { ...onCall(null), botCallbacks: async () => [] } as ToolContext;
     const input = { requested_time: "2026-12-14T11:00:00" };
     const first = (await toolHandlers.schedule_callback(input as never, c)) as unknown as R;
-    expect(first.message_he).toContain('"רק לוודא – נדבר מחר באחת עשרה בבוקר, נכון?"');
+    expect(first.say_he).toBe("רק לוודא – נדבר מחר באחת עשרה בבוקר, נכון?");
     expect(await toolHandlers.schedule_callback(input as never, c)).toMatchObject({ status: "accepted", closing: true });
   });
 });

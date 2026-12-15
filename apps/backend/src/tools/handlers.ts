@@ -559,8 +559,9 @@ function confirmFirst(at: Date, ctx: ToolContext, who: "rep" | "callback"): Tool
     ok: true,
     status: "confirm_time",
     when_he: when,
+    say_he: line,
     message_he:
-      `עוד לא נרשם. לוודא עם הלקוח את המועד, במשפט הזה בלבד: "${line}" ולחכות לתשובה. ` +
+      "עוד לא נרשם. לומר ללקוח רק את המשפט שב-say_he, מילה במילה, בלי שום דבר אחריו – בלי פרידה ובלי שאלה נוספת – ולחכות לתשובה שלו. " +
       "אישר – לקרוא שוב עם אותו מועד. אמר מועד אחר – לקרוא שוב עם המועד שאמר.",
   };
 }

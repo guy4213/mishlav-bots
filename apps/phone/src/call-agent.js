@@ -308,6 +308,10 @@ const SAID_MORE = {
 const NEEDS_BENEFIT = new Set(['send_purchase_link', 'send_company_form']);
 const BENEFIT_SAID = /500|חמש מאות/;
 const MORE_DAY_OFFERED = /יום עיון נוסף/;
+// Questions that wait for the caller's answer: after their "?" the bot's voice stops for that answer (Guy, 15.12 17:06:
+// "תרצה להירשם ליום עיון נוסף? ההרשמה תתבצע באופן פרטי או דרך החברה?" - "שאלת שתי שאלות"; 17:10: "רק לוודא – …,
+// נכון? יום נעים, להתראות." and the line hung up before the time was confirmed: no rep booked).
+const CONFIRM_ASKED = /רק לוודא/;
 /** What a link tool sends: the list, or one link per study day (the server sends each once per call). */
 const linkKeys = (fc) =>
   fc.name === 'send_catalog' ? ['catalog'] : fc.name === 'send_company_form' ? ['company'] : [fc.args?.day_id, ...(fc.args?.more_day_ids ?? [])].filter(Boolean).map((d) => `day:${d}`);
@@ -473,6 +477,8 @@ export class CallAgent extends EventEmitter {
     this.genTurn = ''; // what Gemini made of its current turn, played or not (a cut question still asked it)
     this.gateNext = false; // the next answer follows a tool's: its voice waits for its first word (GATE_MAX_MS)
     this.gate = null; // { frames, at }: that voice, held
+    this.confirmingTime = false; // a callback time was said back (confirm_time): no hang-up before the caller answers
+    this.tailCut = false; // this answer went on after a question that waits (_stopAfterQuestion): the rest isn't played
     // links that went out on this call (linkKeys): asked again, the server doesn't send them twice - and the line
     // doesn't say "אני שולחת עכשיו את הקישור" again (6.12: the list, a "כן" then an "אוקיי" - said twice)
     this.sentLinks = new Set(); // answers cut because the caller's words came through longer than they spoke
@@ -685,6 +691,7 @@ export class CallAgent extends EventEmitter {
         return;
       }
       if (this.droppingCutTurn) return; // the rest of the answer the caller cut
+      if (this.tailCut) return; // after a question that waits (_stopAfterQuestion)
       if (this.ended || this.ending?.voicemail || this.ending?.mute) return; // voicemail: the bot says nothing
       if (this._afterGoodbye()) return;
       const now = performance.now();
@@ -713,7 +720,7 @@ export class CallAgent extends EventEmitter {
         return;
       }
       this.genTurn += text;
-      if (this.droppingCutTurn) return;
+      if (this.droppingCutTurn || this.tailCut) return;
       // a reply that isn't played (voicemail, or the goodbye again after end_call) isn't written either: it showed
       // the closing sentence twice in the transcript although the caller heard it once
       if (this.ending?.voicemail || this.ending?.mute) return;
@@ -737,6 +744,7 @@ export class CallAgent extends EventEmitter {
           this._dropAnswer(CUES.readInstructions, `the bot read its instructions out, cut: «${this.turnText.trim().slice(0, 80)}»`);
         }
       }
+      this._stopAfterQuestion();
       this._gateCheck(performance.now());
     });
     a.on('inputTranscript', (text) => {
@@ -759,6 +767,7 @@ export class CallAgent extends EventEmitter {
       if (this.warming) return this._endWarmUp(); // the callee answered and spoke: the warm-up is over
       this.droppingCutTurn = false; // Gemini dropped the cut answer itself
       this.genTurn = '';
+      this.tailCut = false;
       this.pendingCue = null; // the caller talks: it answers them (a bad answer is cut again)
       this.geminiTurnOpen = false;
       // The caller cut in: stop playing at once
@@ -771,6 +780,7 @@ export class CallAgent extends EventEmitter {
     a.on('turnComplete', () => {
       if (this.warming) return this._endWarmUp();
       this.genTurn = '';
+      this.tailCut = false;
       this._openGate(); // a short answer: all of it is in
       this.turnCompletedAt = performance.now();
       this.geminiTurnOpen = false;
@@ -795,7 +805,7 @@ export class CallAgent extends EventEmitter {
       // study day, and the line hung up mid-call (9.12, 22:41).
       // the answer to a question asked after the goodbye: the line drops after it, goodbye or not
       if (this.turnHadAudio && this.closing?.reopened && !this.closing.spoke) this.closing.spoke = true;
-      if (this.turnHadAudio && !this.ending && this.turnText.includes(GOODBYE_WORD) && !this.closing?.spoke) {
+      if (this.turnHadAudio && !this.ending && !this.confirmingTime && this.turnText.includes(GOODBYE_WORD) && !this.closing?.spoke) {
         if (!this.closing) this.emit('line', { who: 'note', text: 'goodbye said without end_call: hanging up when the line is quiet' });
         this.closing = { ...(this.closing ?? { doneAt: 0, voiced: 0 }), spoke: true };
       }
@@ -916,6 +926,10 @@ export class CallAgent extends EventEmitter {
         if (body.error === 'who_pays_not_asked') {
           this.whoPaysHeld = true;
           this.emit('line', { who: 'note', text: `${fc.name} not run: "פרטי או דרך החברה?" wasn't asked yet - the bot asks it first` });
+        }
+        if (body.status === 'confirm_time') {
+          this.confirmingTime = true;
+          this.emit('line', { who: 'note', text: `${fc.name}: the time is said back first - the line stays up until the caller answers` });
         }
         if (body.error === 'link_or_rep_not_asked') {
           this.linkOrRepHeld = true;
@@ -1166,6 +1180,7 @@ export class CallAgent extends EventEmitter {
 
   _leadSpoke() {
     this.prose = [];
+    this.confirmingTime = false; // the caller answered it
     this.gateNext = false; // the bot answers the caller now, not a tool
     this.answeredSinceLead = false;
     this.saidSinceLead = '';
@@ -1664,6 +1679,46 @@ export class CallAgent extends EventEmitter {
     if (!this.geminiTurnOpen) return this._cue(cue);
     this.droppingCutTurn = true;
     this.pendingCue = cue;
+  }
+
+  /**
+   * The answer asked a question that waits for the caller (another study day, a callback time said back) and goes on:
+   * its voice stops after the "?". The words after it are dropped from the queue by their share of the text (the text
+   * and the voice come together), so a syllable may be off; the rest of the answer isn't played or written.
+   */
+  _stopAfterQuestion() {
+    if (this.tailCut) return;
+    const t = this.turnText;
+    const m = MORE_DAY_OFFERED.exec(t) ?? (this.confirmingTime ? CONFIRM_ASKED.exec(t) : null);
+    if (!m) return;
+    const q = t.indexOf('?', m.index);
+    if (q < 0) return;
+    const extra = t.length - (q + 1);
+    if (!/[\p{L}\p{N}]/u.test(t.slice(q + 1))) return;
+    this._openGate(); // its voice so far is in the queue
+    const keepChars = Math.max(0, this.playText.length - extra);
+    const keep = this.playText.length ? Math.round((this.turnSamples * keepChars) / this.playText.length) : this.turnSamples;
+    this._dropTail(this.turnSamples - keep);
+    this.tailCut = true;
+    this.emit('line', { who: 'note', text: `the bot went on after its question - not played: «${t.slice(q + 1).trim().slice(0, 80)}»` });
+    this.turnText = t.slice(0, q + 1);
+    this.playText = this.playText.slice(0, keepChars);
+    this.saidSinceLead = this.saidSinceLead.slice(0, Math.max(0, this.saidSinceLead.length - extra));
+  }
+
+  /** Drops `n` samples from the end of what is still to play. */
+  _dropTail(n) {
+    n = Math.min(n, this.queued);
+    while (n > 0 && this.queue.length) {
+      const last = this.queue[this.queue.length - 1];
+      const avail = this.queue.length === 1 ? last.length - this.queueOffset : last.length;
+      const take = Math.min(avail, n);
+      if (take === avail) this.queue.pop();
+      else this.queue[this.queue.length - 1] = last.subarray(0, last.length - take);
+      this.queued -= take;
+      this.turnSamples -= take;
+      n -= take;
+    }
   }
 
   /** Gemini's voice to the line; right after a tool's answer, held until its first word is known (_gateCheck). */

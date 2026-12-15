@@ -600,6 +600,60 @@ describe("call agent", () => {
     agent.end();
   });
 
+  it("two questions in one answer (15.12 17:06): its voice stops after 'יום עיון נוסף?', the second isn't heard or written", async () => {
+    const live = new FakeLive();
+    const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 60_000 });
+    const lines: string[] = [];
+    agent.on("line", (l: { who: string; text: string }) => l.who === "agent" && lines.push(l.text));
+    agent.start(new FakeRtp());
+    const first = "אז סיכמנו על יום העיון בזום ביוני, תרצה להירשם ליום עיון נוסף?";
+    const second = " ההרשמה תתבצע באופן פרטי או דרך החברה?";
+    live.emit("audio", Buffer.alloc(first.length * 400, 1));
+    live.emit("outputTranscript", first);
+    live.emit("audio", Buffer.alloc(second.length * 400, 1));
+    const before = agent.queued;
+    live.emit("outputTranscript", second);
+    expect(agent.queued).toBeLessThan(before); // its words after the question are taken off
+    expect(agent.queued).toBeGreaterThan(before * 0.55); // the question itself stays
+    live.emit("audio", Buffer.alloc(4800, 1)); // more of it: not played
+    const after = agent.queued;
+    expect(after).toBeLessThanOrEqual(before);
+    live.emit("turnComplete");
+    await wait(10);
+    expect(lines).toEqual([first]);
+    expect(agent.askedPrivateOrCompany).toBe(false); // not heard: still to be asked
+    agent.end();
+  });
+
+  it("a callback time said back, then a goodbye (15.12 17:10): the goodbye isn't played and the line doesn't hang up", async () => {
+    const live = new FakeLive();
+    const agent = new CallAgent({
+      live,
+      tools: { callTool: async () => ({ ok: true, status: "confirm_time", say_he: "רק לוודא – נציג יחזור מחר בארבע אחר הצהריים, נכון?", message_he: "עוד לא נרשם." }) },
+      openAfterSilenceMs: 60_000,
+    });
+    const lines: string[] = [];
+    agent.on("line", (l: { who: string; text: string }) => l.who === "agent" && lines.push(l.text));
+    agent.start(new FakeRtp());
+    live.emit("inputTranscript", "מחר בארבע");
+    live.emit("toolCall", [{ id: "1", name: "request_human", args: { reason: "pay_via_rep", requested_time: "2026-12-16T16:00:00" } }]);
+    await wait(10);
+    expect(agent.confirmingTime).toBe(true);
+    const ask = "רק לוודא – נציג יחזור מחר בארבע אחר הצהריים, נכון?";
+    live.emit("audio", Buffer.alloc(ask.length * 400, 1));
+    live.emit("outputTranscript", ask);
+    live.emit("audio", Buffer.alloc(8000, 1));
+    live.emit("outputTranscript", " יום נעים, להתראות.");
+    live.emit("turnComplete");
+    await wait(10);
+    expect(lines).toEqual([ask]);
+    expect(agent.closing).toBeFalsy(); // no hang-up: the caller hasn't answered
+    // the caller answers: the next goodbye is the real one
+    live.emit("inputTranscript", "כן");
+    expect(agent.confirmingTime).toBe(false);
+    agent.end();
+  });
+
   it("instructionProse / readsInstructions: its instructions read out; not a quoted line it was told to say", () => {
     const prose = [
       instructionProse("הלקוח המשיך לדבר אחרי שהתחלת את הפעולה – לא בוצע כלום. להקשיב לכל מה שאמר ולהחליט מחדש לפיו."),
