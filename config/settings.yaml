@@ -45,7 +45,8 @@ dialing:
   max_total_calls: 8              # all calls of a contact, callbacks included -> stop after the last one
   midday: "13:00"                 # morning = open..midday, afternoon = midday..close
   no_answer_retry:                # the next call after the 1st, 2nd, 3rd no-result call in a row
-    - { after_hours: 5 }          # same day, at least 5 h later; outside hours -> the next opening
+    - { business_days: 1 }        # next business day, the other half of the day: not the same day - Gold's Excel
+                                  # brings no news of existing leads, the office may have signed them up (Guy, 15.12)
     - { business_days: 1 }        # next business day, at the start of the other half of the day
     - { business_days: 2 }        # two business days later, the other half again
   follow_up_days: 3               # rep follow-up after LINK_SENT

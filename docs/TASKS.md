@@ -199,6 +199,7 @@ Gemini Live's voice decides how "לך / שלך / אותך / אליך" sound (lec
 - [x] v3.10: the caller decides on this day before hearing of another (Guy, 15.12 00:09): "זום" / "מלון" without a date is no chosen day - the date is offered with "זה מתאים?" first (prompt step 5). A caller who heard the offer of another day (`MORE_DAY_OFFERED`) and was cut before the 500 isn't asked it again when a link is held for the benefit: only the benefit in one sentence, then the link.
 - [x] v3.11: after the benefit alone (the offer of another day already heard), the bot ends its turn and waits: the 500 may make the caller add a day (Guy, 15.12).
 - [x] v3.12: past verbs to the customer kept out where the bot words them (Guy, 15.12: "ביקשת" / "התעניינת" still said): the notes (written about the customer: "ביקש", "התעניינה") are told as what exists - "ראיתי שיש עניין / בקשה / שאלה…" (prompt step 0, send_catalog's from_notes answer), and the gender reminder on every tool answer says it too.
+- [x] v3.13: no same-day retry after a no-answer (Guy, 15.12): the next business day, again the next, then two business days - each in the other half of the day. A customer who called the office back may have signed up there; Gold's Excel brings only new leads, so we would not know.
 - [ ] Phase 2 of the settings screen: business hours / holidays, retries, follow-up days, requested courses.
 
 ## Open with Mishlav (non-blocking)

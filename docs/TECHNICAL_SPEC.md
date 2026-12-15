@@ -367,8 +367,9 @@ Gold's own fields (a `[הערת הבוט] DD.MM.YYYY HH:MI – ...` line appende
 counts every call; `no_answer_streak` counts calls in a row with no result and restarts when the customer answers
 (a successful `get_day_info` / `send_purchase_link` / `schedule_callback` / `request_human`, or `end_call` other
 than voicemail / wrong_number) or a wrong number moves to the next phone. After a no-result call the next dial is
-`no_answer_retry[streak]`: 5 h later the same day, then the next business day, then two business days later, both
-at the start of the other half of the day (`midday` 13:00; holidays / half days from `business_hours`). The backend
+`no_answer_retry[streak]`: the next business day, the next business day again, then two business days later, each
+at the start of the other half of the day - never the same day (the office may have signed the customer up, and
+Gold's Excel brings no news of existing leads) (`midday` 13:00; holidays / half days from `business_hours`). The backend
 computes the three times (`noAnswerRetryTimes`, packages/shared/src/retry.ts) and `bot_call_ended` picks one by
 the new streak. It stops at `no_answer_streak_max` (4) in a row or `max_total_calls` (8) in all (callbacks
 included; after the 8th call even a fresh callback stops): never answered -> `closed_max_attempts` (Gold "לא ענה"),
