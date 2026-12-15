@@ -407,48 +407,18 @@ describe("call agent", () => {
     agent.end();
   });
 
-  it("a link before the caller heard the benefit: held once, the bot says it first; then it goes (9.12 00:13)", async () => {
+  it("the benefit is no longer the bot's to say (Mishlav, 15.12): a link goes without it", async () => {
     const live = new FakeLive();
     const calls: string[] = [];
     const agent = new CallAgent({ live, tools: { callTool: async (name: string) => (calls.push(name), { ok: true, status: "sent" }) }, openAfterSilenceMs: 0 });
-    agent.askedLinkOrRep = true; // "קישור או נציג?" was asked
-    agent.askedPrivateOrCompany = true; // "פרטי או דרך החברה?" was asked
-    agent.talk.push({ who: "agent", text: "אז סיכמנו על יום העיון במלון בנובמבר." }); // the day came up
+    agent.askedPrivateOrCompany = true;
+    agent.askedLinkOrRep = true;
+    agent.talk.push({ who: "agent", text: "אז סיכמנו על יום העיון במלון במאי." });
     agent.start(new FakeRtp());
-    live.emit("inputTranscript", "פרטי, בואי נתקדם");
-    live.emit("turnComplete");
-    live.emit("toolCall", [{ id: "1", name: "send_purchase_link", args: { day_id: "2027-11-21-hotel", registration: "private" } }]);
-    await wait(10);
-    expect(calls).toEqual([]);
-    const held = JSON.stringify(live.toolResponses);
-    expect(held).toContain("benefit_not_said");
-    expect(held).toContain("2027-11-21-hotel"); // the day it would send: the bot checks it is the one the caller chose
-    // it says the benefit, the caller answers, the link goes
-    live.emit("audio", Buffer.alloc(480, 1));
-    live.emit("outputTranscript", "ורק לידיעה: מי שנרשם לשני ימי עיון ומעלה, בזום או במלון, מקבל הנחה של 500 ש\"ח לקורס במישלב. תרצה להירשם ליום עיון נוסף?");
-    live.emit("turnComplete");
-    live.emit("inputTranscript", "לא, רק את זה");
-    live.emit("turnComplete");
-    live.emit("toolCall", [{ id: "2", name: "send_purchase_link", args: { day_id: "2027-11-21-hotel", registration: "private" } }]);
+    live.emit("inputTranscript", "קישור");
+    live.emit("toolCall", [{ id: "1", name: "send_purchase_link", args: { day_id: "2027-05-17-hotel", registration: "private" } }]);
     await wait(10);
     expect(calls).toEqual(["send_purchase_link"]);
-    agent.end();
-  });
-
-  it("the benefit is held for only once a call: if its words were misheard, the link still goes the second time", async () => {
-    const live = new FakeLive();
-    const calls: string[] = [];
-    const agent = new CallAgent({ live, tools: { callTool: async (name: string) => (calls.push(name), { ok: true, form_sent: true }) }, openAfterSilenceMs: 0 });
-    agent.askedPrivateOrCompany = true; // "פרטי או דרך החברה?" was asked
-    agent.start(new FakeRtp());
-    live.emit("inputTranscript", "דרך החברה");
-    live.emit("turnComplete");
-    live.emit("toolCall", [{ id: "1", name: "send_company_form", args: { day_id: "x" } }]);
-    await wait(10);
-    expect(calls).toEqual([]);
-    live.emit("toolCall", [{ id: "2", name: "send_company_form", args: { day_id: "x" } }]);
-    await wait(10);
-    expect(calls).toEqual(["send_company_form"]);
     agent.end();
   });
 
@@ -1672,48 +1642,6 @@ describe("call agent", () => {
       await talk(rtp, 700);
       expect(said[0]).toBe("אני שולחת עכשיו את הקישור בוואטסאפ, רק רגע.");
       expect(said[1]).toMatch(/^הקישור נשלח.*— נקטע$/); // only the answer, as far as it was heard
-      agent.end();
-    });
-
-    it("the caller cut in before the benefit: it wasn't heard, the link is held (10.12 15:58)", async () => {
-      const live = new FakeLive();
-      const calls: string[] = [];
-      const agent = new CallAgent({ live, tools: { callTool: async (name: string) => (calls.push(name), { ok: true, status: "sent" }) }, openAfterSilenceMs: 0 });
-      const rtp = new FakeRtp();
-      agent.start(rtp);
-      live.emit("outputTranscript", "אז סיכמנו על יום העיון בזום בדצמבר, תרצי להירשם ליום עיון נוסף? ורק לידיעה: מי שנרשם לשני ימי עיון ומעלה, בזום או במלון, מקבל הנחה של 500 ש\"ח לקורס במישלב.");
-      live.emit("audio", Buffer.alloc(24000 * 10 * 2, 1)); // 10 s
-      live.emit("turnComplete");
-      for (let i = 0; i < 100; i++) rtp.nextFrame(); // 2 s of it played
-      await talk(rtp, 700);
-      live.emit("inputTranscript", "לא, פרטי");
-      live.emit("turnComplete");
-      live.emit("toolCall", [{ id: "1", name: "send_purchase_link", args: { day_id: "2027-12-20-zoom", registration: "private" } }]);
-      await wait(1500); // the line waits for the caller to be quiet
-      expect(calls).toEqual([]);
-      expect(JSON.stringify(live.toolResponses)).toContain("benefit_not_said");
-      agent.end();
-    });
-
-    it("cut after the offer of another day, before the 500: not asked again - only the benefit, then the link (14.12 00:11)", async () => {
-      const live = new FakeLive();
-      const calls: string[] = [];
-      const agent = new CallAgent({ live, tools: { callTool: async (name: string) => (calls.push(name), { ok: true, status: "sent" }) }, openAfterSilenceMs: 0 });
-      const rtp = new FakeRtp();
-      agent.start(rtp);
-      live.emit("outputTranscript", "אז סיכמנו על יום העיון בזום בדצמבר, תרצה להירשם ליום עיון נוסף? ורק לידיעה: מי שנרשם לשני ימי עיון ומעלה, בזום או במלון, מקבל הנחה של 500 ש\"ח לקורס במישלב.");
-      live.emit("audio", Buffer.alloc(24000 * 10 * 2, 1)); // 10 s
-      live.emit("turnComplete");
-      for (let i = 0; i < 300; i++) rtp.nextFrame(); // 6 s of it played: the offer, not the 500
-      await talk(rtp, 700);
-      live.emit("inputTranscript", "תפסיקי לשאול על יום נוסף, פרטי");
-      live.emit("turnComplete");
-      live.emit("toolCall", [{ id: "1", name: "send_purchase_link", args: { day_id: "2027-12-20-zoom", registration: "private" } }]);
-      await wait(1500);
-      expect(calls).toEqual([]);
-      const held = JSON.stringify(live.toolResponses);
-      expect(held).toContain("benefit_not_said");
-      expect(held).toContain("לא לשאול עליה שוב");
       agent.end();
     });
 

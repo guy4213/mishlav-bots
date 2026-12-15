@@ -406,6 +406,8 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
     // outside business hours etc.: the alternative is already a free time, so it isn't moved again when agreed
     if (r.kind === "alternative") return alternative(r.why, r.reason, fields, at, ctx);
     if (at.getTime() - r.scheduled.getTime() > CALLBACK_SHIFT_OK_MS) return alternative(CALLBACK_TAKEN_WHY, "taken", fields, at, ctx);
+    const check = confirmFirst(at, ctx, "callback");
+    if (check) return check;
     return { ok: true, status: "accepted", ...fields, ...closing(sayCallback(at, ctx.now(), tz(ctx))) };
   },
 
@@ -447,6 +449,8 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
     const fields = (at: Date) => ({ requested_time: r.requestedIso, ...scheduledFields(at, ctx) });
     if (!rules) {
       if (r.kind === "alternative") return alternative(r.why, r.reason, fields(r.scheduled), r.scheduled, ctx);
+      const check = confirmFirst(r.scheduled, ctx, "rep");
+      if (check) return check;
       return { ok: true, status: "handed_to_rep", ...dayNote, ...fields(r.scheduled), ...closing(sayHandedToRepAt(r.scheduled, ctx.now(), tz(ctx))) };
     }
     const at = repCallbackTime(r.scheduled, ctx.now(), ctx.settings.business_hours, rules);
@@ -456,6 +460,8 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
     const shift = at.getTime() - r.scheduled.getTime();
     if (shift === 0 || (!dayMoved && shift <= REP_SHIFT_OK_MS)) {
       // a few minutes later than asked (the rep before is still on the phone): just booked, the sentence says when
+      const check = confirmFirst(at, ctx, "rep");
+      if (check) return check;
       return { ok: true, status: "handed_to_rep", ...dayNote, ...fields(at), ...closing(sayHandedToRepAt(at, ctx.now(), tz(ctx))) };
     }
     return alternative(dayMoved ? REP_NEXT_DAY_WHY : REP_TAKEN_WHY, dayMoved ? "next_day_only" : "taken", fields(at), at, ctx);
@@ -536,8 +542,32 @@ function resolveRequested(input: { requested_time?: string; in_minutes?: number 
   return { kind: "alternative", scheduled: r.scheduled, requestedIso, why: ALTERNATIVE_WHY[r.reason](hoursHe(settings.business_hours)), reason: r.reason };
 }
 
+/**
+ * A time the customer gave is said back once before it is booked (Guy, 15.12): the bot may have heard it wrong
+ * ("מחר ב-11" came through as 1 at night). The sentence carries the time as the server understood it; the customer
+ * confirms ("כן" - the same time again: booked) or corrects (a new time: said back too). A time the server proposed
+ * itself (alternative) needs no second check: agreeing to it was the check. Per call (sentDays); none - booked at once.
+ */
+const TIME_SAID = "#time:";
+function confirmFirst(at: Date, ctx: ToolContext, who: "rep" | "callback"): ToolResponse | null {
+  const key = TIME_SAID + at.toISOString();
+  if (!ctx.sentDays || ctx.sentDays.has(key)) return null;
+  ctx.sentDays.add(key);
+  const when = whenHe(at, ctx.now(), tz(ctx));
+  const line = who === "rep" ? `רק לוודא – נציג יחזור ${when}, נכון?` : `רק לוודא – נדבר ${when}, נכון?`;
+  return {
+    ok: true,
+    status: "confirm_time",
+    when_he: when,
+    message_he:
+      `עוד לא נרשם. לוודא עם הלקוח את המועד, במשפט הזה בלבד: "${line}" ולחכות לתשובה. ` +
+      "אישר – לקרוא שוב עם אותו מועד. אמר מועד אחר – לקרוא שוב עם המועד שאמר.",
+  };
+}
+
 /** A time to propose to the customer instead of the one asked for. */
 function alternative(why: string, reason: string, fields: Record<string, string>, at: Date, ctx: ToolContext): ToolResponse {
+  ctx.sentDays?.add(TIME_SAID + at.toISOString()); // the customer agreeing to it is the check (confirmFirst)
   return {
     ok: true,
     status: "alternative",
@@ -562,6 +592,9 @@ function courseInterest(
   const asked = r && r.kind !== "response" ? r.scheduled : null;
   const base = asked ?? asapBase(ctx, rules);
   const at = rules ? repCallbackTime(base, ctx.now(), ctx.settings.business_hours, rules) : base;
+  // a time the customer gave is said back first, as for any rep (confirmFirst)
+  const check = asked ? confirmFirst(at, ctx, "rep") : null;
+  if (check) return check;
   const when = asked ? ` ${whenHe(at, ctx.now(), tz(ctx))}` : "";
   return {
     ok: true,

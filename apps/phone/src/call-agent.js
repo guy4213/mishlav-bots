@@ -303,31 +303,11 @@ const SAID_MORE = {
   error: 'caller_kept_talking',
   message_he: 'הלקוח המשיך לדבר אחרי שהתחלת את הפעולה – לא בוצע כלום. להקשיב לכל מה שאמר ולהחליט מחדש לפיו.',
 };
-// A purchase link or the company form before the caller heard the benefit (two study days = the year's training + a
-// 500 ₪ voucher): nothing goes, once per call - the bot says it first. The prompt alone wasn't enough: a customer who
-// said "בואי נתקדם" got "פרטי או חברה?" without it (9.12, 00:13). "Heard" = the bot's words had the 500 (the
-// discount; no study day costs 500) and the caller didn't cut in before it.
+// The link tools that name study days (daysFirst). The 500 benefit is no longer said by the bot (Mishlav's manager,
+// 15.12): only when the customer asks - so no link waits for it. BENEFIT_SAID only notes it in the call's memory.
 const NEEDS_BENEFIT = new Set(['send_purchase_link', 'send_company_form']);
 const BENEFIT_SAID = /500|חמש מאות/;
-// the offer of another day ("יום נוסף"): heard once, it isn't asked again for the benefit (14.12 00:11: cut twice
-// before the 500, the caller said "תפסיקי לשאול אותי על יום עיון נוסף" and the link was held for the whole offer again)
 const MORE_DAY_OFFERED = /יום עיון נוסף/;
-const benefitFirst = (fc, moreDayHeard) => {
-  const ids = [fc.args?.day_id, ...(fc.args?.more_day_ids ?? [])].filter(Boolean);
-  return {
-    ok: false,
-    error: 'benefit_not_said',
-    message_he:
-      'עוד לא נשלח כלום: הלקוח עוד לא שמע את ההטבה. ' +
-      (ids.length > 1
-        ? 'לומר אותה עכשיו, עם הסיבה: "ורק לידיעה: שני ימי עיון משלימים את כל ההשתלמות השנתית שלשכת רואי החשבון דורשת, ומי שנרשם לשני ימי עיון ומעלה, בזום או במלון, מקבל הנחה של 500 ש"ח לקורס במישלב." '
-        : moreDayHeard
-          ? 'הלקוח כבר שמע את ההצעה ליום עיון נוסף – לא לשאול עליה שוב. לומר רק את ההטבה, במשפט אחד: "ורק לידיעה: מי שנרשם לשני ימי עיון ומעלה, בזום או במלון, מקבל הנחה של 500 ש"ח לקורס במישלב." – ולסיים איתו את התור: אולי בגללה ירצה להוסיף יום. '
-          : 'בחר יום אחד: לומר עכשיו את המשפט "יום נוסף" מלשון הפנייה, ואחריו את הסיבה: יום עיון אחד הוא חצי מההשתלמות השנתית שלשכת רואי החשבון דורשת, ויום נוסף משלים את כולה. ') +
-      'אחרי התשובה שלו – לשלוח לפיה (מה שכבר ענה – לא לשאול שוב). ' +
-      `השליחה תהיה ל: ${ids.join(', ')} (zoom = בזום, hotel = במלון) – לוודא שזה התאריך והפורמט שהלקוח שמע ממך ובחר; אם לא – לתקן מולו לפני השליחה.`,
-  };
-};
 /** What a link tool sends: the list, or one link per study day (the server sends each once per call). */
 const linkKeys = (fc) =>
   fc.name === 'send_catalog' ? ['catalog'] : fc.name === 'send_company_form' ? ['company'] : [fc.args?.day_id, ...(fc.args?.more_day_ids ?? [])].filter(Boolean).map((d) => `day:${d}`);
@@ -503,7 +483,6 @@ export class CallAgent extends EventEmitter {
     // link tool calls by link (linkKeys) -> { body, delivered }: Gemini cancelled the first (the caller spoke) and asked
     // again - the server said "already sent, don't repeat the sentence" and the bot made up its own (10.12 15:54, "לך")
     this.linkCalls = new Map();
-    this.benefitAsked = false; // a link was held once for it (benefitFirst): never again in this call
     // what the line knows happened, for the reminder before the context is trimmed (_memoryNote)
     this.daysAgreed = ''; // from the bot's own "אז סיכמנו על …"
     this.askedPrivateOrCompany = false; // the bot said "פרטי או דרך החברה?"
@@ -887,12 +866,6 @@ export class CallAgent extends EventEmitter {
       (fc.name !== 'send_purchase_link' || fc.args?.registration === 'private' || (fc.args?.registration === 'not_answered' && this.askedWhoPays)) &&
       !linkKeys(fc).every((k) => this.sentLinks.has(k) || this.linkCalls.has(k));
     const held = (fc) => (saidMore && acts(fc)) || this.cancelled.has(fc.id); // cancelled by Gemini meanwhile: never run
-    const forBenefit = new Set(
-      calls
-        .filter((fc) => NEEDS_BENEFIT.has(fc.name) && willSend(fc) && !this.benefitSaid && !this.benefitAsked && !early(fc) && !held(fc))
-        .map((fc) => fc.id),
-    );
-    const noBenefit = (fc) => forBenefit.has(fc.id);
     const notVoicemail = (fc) => fc.name === 'end_call' && fc.args?.reason === 'voicemail' && this._callerAnswered() >= 2;
     // not when the bot already said its goodbye out loud ("…הוסר מהרשימה, להתראות"): the caller heard what it understood
     const saidGoodbye = this.answeredSinceLead || this.saidSinceLead.includes(GOODBYE_WORD) || !!this.closing?.spoke;
@@ -901,7 +874,7 @@ export class CallAgent extends EventEmitter {
         .filter((fc) => fc.name === 'end_call' && CONFIRM_END[fc.args?.reason] && !this.endConfirmed.has(fc.args.reason) && !saidGoodbye && !early(fc) && !held(fc))
         .map((fc) => fc.id),
     );
-    const runs = (fc) => willSend(fc) && !early(fc) && !held(fc) && !noBenefit(fc);
+    const runs = (fc) => willSend(fc) && !early(fc) && !held(fc);
     const forWhoPays = new Set(calls.filter((fc) => runs(fc) && needsWhoPays(fc) && !this.askedPrivateOrCompany && !this.whoPaysHeld).map((fc) => fc.id));
     const forLinkOrRep = new Set(
       calls.filter((fc) => runs(fc) && !forWhoPays.has(fc.id) && needsLinkOrRep(fc) && !this.askedLinkOrRep && !this.linkOrRepHeld).map((fc) => fc.id),
@@ -929,7 +902,6 @@ export class CallAgent extends EventEmitter {
           : early(fc) ? NOT_ANSWERED_YET
           : held(fc) ? SAID_MORE
           : notVoicemail(fc) ? NOT_VOICEMAIL
-          : noBenefit(fc) ? benefitFirst(fc, this.moreDayHeard)
           : forWhoPays.has(fc.id) ? WHO_PAYS_FIRST
           : forLinkOrRep.has(fc.id) ? LINK_OR_REP_FIRST
           : forDays.has(fc.id) ? daysFirst(fc, forDays.get(fc.id))
@@ -957,10 +929,6 @@ export class CallAgent extends EventEmitter {
         if (body.error === 'confirm_first') {
           this.endConfirmed.add(args.reason);
           this.emit('line', { who: 'note', text: `end_call (${args.reason}) not run yet: the bot checks it with the caller once` });
-        }
-        if (body.error === 'benefit_not_said') {
-          this.benefitAsked = true;
-          this.emit('line', { who: 'note', text: `${fc.name} not run: the caller hasn't heard the benefit yet - the bot says it first` });
         }
         if (this.cancelled.has(fc.id)) {
           this.emit('line', { who: 'note', text: `${fc.name}: Gemini cancelled the call meanwhile (the caller spoke) - its answer isn't sent` });

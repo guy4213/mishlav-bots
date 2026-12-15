@@ -193,19 +193,21 @@ describe("Supabase contacts: which record, when", () => {
     await post("/test/phone/call", { contact_id: ID });
     // the bot's tools come with the call id (x-call-id), right after the dial - before callStarted finished
     await post("/tools/request_human", { reason: "wants_human" }, { "x-call-id": "call-1" });
-    await post("/tools/request_human", { reason: "wants_human", in_minutes: 30 }, { "x-call-id": "call-1" });
+    await post("/tools/request_human", { reason: "wants_human", in_minutes: 30 }, { "x-call-id": "call-1" }); // said back first
+    await post("/tools/request_human", { reason: "wants_human", in_minutes: 30 }, { "x-call-id": "call-1" }); // "כן": booked
     await post("/tools/end_call", { reason: "completed" }, { "x-call-id": "call-1" });
     line.emit("ended", { call_id: "call-1", reason: "local" });
     await settle();
     expect(store.log.map((l) => l.slice(0, 3).concat(l[0] === "tool" ? [l[4]] : []))).toEqual([
       ["started", "call-1", ID],
       ["tool", "call-1", "request_human", "waiting_for_time"],
+      ["tool", "call-1", "request_human", "confirm_time"],
       ["tool", "call-1", "request_human", "handed_to_rep"],
       ["tool", "call-1", "end_call", "ending"],
       ["ended", "call-1", expect.any(Array)],
     ]);
     // the next call for a streak of 1, 2, 3 (settings: dialing.no_answer_retry) and the two limits
-    const [, , nextCallAt, limits] = store.log[4] as [string, string, Date[], CallLimits];
+    const [, , nextCallAt, limits] = store.log[5] as [string, string, Date[], CallLimits];
     expect(nextCallAt).toHaveLength(3);
     expect(nextCallAt.every((t) => t.getTime() > Date.now())).toBe(true);
     expect(limits).toEqual({ noAnswerStreakMax: 4, maxTotalCalls: 8 });
