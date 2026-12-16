@@ -490,9 +490,19 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
       const p = toLocalParts(t, tz(ctx));
       return p.hour * 60 + p.minute;
     };
-    // asked for today ("עוד כמה דקות"): the closing says why it is the next business day - not left thinking the rep
-    // calls in five minutes (Guy, 16.12 15:20). Kept across the bot's second call (check_time sends it with that day).
-    if (dayMoved) ctx.sentDays?.add(ASKED_TODAY);
+    // asked for today ("עוד כמה דקות"): first asked for another day; today again after that - that hour on the next
+    // business day, and the closing says why (not left thinking the rep calls in five minutes: Guy, 16.12 15:20)
+    if (dayMoved && !ctx.sentDays?.has(ASKED_TODAY)) {
+      // today isn't possible: the caller says when tomorrow or another day suits them - the line doesn't pick the hour
+      // ("עוד 10 דקות" became tomorrow at that hour, which may not suit them: Guy, 16.12)
+      ctx.sentDays?.add(ASKED_TODAY);
+      return {
+        ok: true,
+        status: "ask_another_day",
+        say_he: `${REP_NEXT_DAY_SAY}. מתי נוח שיחזור – מחר, או ביום אחר?`,
+        message_he: "עוד לא נרשם. לומר ללקוח את המשפט שב-say_he, מילה במילה, ולחכות לתשובה. אחרי שענה – לקרוא שוב עם המועד שאמר, או עם asap אם לא משנה לו.",
+      };
+    }
     const why = dayMoved || ctx.sentDays?.has(ASKED_TODAY) ? `${REP_NEXT_DAY_SAY}, אז ` : "";
     if (shift === 0 || (dayMoved && clock(at) === clock(r.scheduled))) {
       const check = checkTime(at, ctx, input);

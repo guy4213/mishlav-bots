@@ -22,10 +22,22 @@ type R = Record<string, unknown>;
 const ask = async (input: R, c: ToolContext) => (await toolHandlers.request_human(input as never, c)) as unknown as R;
 
 describe("a rep's callback time", () => {
-  it("today -> booked at the same hour on the next business day, said in the closing (16.12 10:11: no 'מתאים?')", async () => {
-    const r = await ask({ reason: "wants_human", requested_time: "2026-12-13T14:00:00" }, ctx({}));
+  it("today ('עוד 10 דקות'): not booked - the caller is asked when tomorrow or another day suits (Guy, 16.12)", async () => {
+    const c = { ...ctx({}), sentDays: new Set<string>() } as ToolContext;
+    const r = await ask({ reason: "wants_human", in_minutes: 10 }, c);
+    expect(r).toMatchObject({ status: "ask_another_day", say_he: "נציג חוזר רק מיום העסקים הבא. מתי נוח שיחזור – מחר, או ביום אחר?" });
+    expect(r).not.toHaveProperty("scheduled_time");
+    // they say tomorrow at 15:00: booked
+    const ok = await ask({ reason: "wants_human", requested_time: "2026-12-14T15:00:00" }, c);
+    expect(ok).toMatchObject({ status: "handed_to_rep", closing: true, scheduled_time: "2026-12-14T15:00:00+02:00" });
+  });
+
+  it("today again after being asked: that hour on the next business day, the closing says why", async () => {
+    const c = { ...ctx({}), sentDays: new Set<string>() } as ToolContext;
+    await ask({ reason: "wants_human", requested_time: "2026-12-13T14:00:00" }, c);
+    const r = await ask({ reason: "wants_human", requested_time: "2026-12-13T14:00:00" }, c);
     expect(r).toMatchObject({ status: "handed_to_rep", closing: true, scheduled_time: "2026-12-14T14:00:00+02:00" });
-    expect(r.say_he).toMatch(/^נציג חוזר רק מיום העסקים הבא, אז העברתי את הבקשה, נציג יחזור מחר בשתיים/); // why tomorrow
+    expect(r.say_he).toMatch(/^נציג חוזר רק מיום העסקים הבא, אז העברתי את הבקשה, נציג יחזור מחר בשתיים/);
   });
 
   it("tomorrow asked for itself: no 'from the next business day'", async () => {
@@ -33,8 +45,10 @@ describe("a rep's callback time", () => {
     expect(r.say_he).toMatch(/^העברתי את הבקשה/);
   });
 
-  it("today, and that hour tomorrow is taken: offered first, said as taken", async () => {
-    const r = await ask({ reason: "wants_human", requested_time: "2026-12-13T14:00:00" }, ctx({ taken: [local(12, 14, 14)] }));
+  it("today again, and that hour tomorrow is taken: offered first, said as taken", async () => {
+    const c = { ...ctx({ taken: [local(12, 14, 14)] }), sentDays: new Set<string>() } as ToolContext;
+    await ask({ reason: "wants_human", requested_time: "2026-12-13T14:00:00" }, c); // asked for another day first
+    const r = await ask({ reason: "wants_human", requested_time: "2026-12-13T14:00:00" }, c);
     expect(r).toMatchObject({ status: "alternative", reason: "taken", scheduled_time: "2026-12-14T14:05:00+02:00" });
     expect(r.say_he).toMatch(/^השעה הזאת תפוסה, אז אפשר להזיז: נציג יחזור מחר בשתיים וחמש .*\. זה מתאים\?$/); // in words, said as is
   });
