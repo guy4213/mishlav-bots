@@ -77,7 +77,8 @@ export async function registerToolRoutes(app: FastifyInstance, deps: ToolRouteDe
   for (const tool of TOOL_NAMES) {
     app.post(`/tools/${tool}`, async (req) => {
       const started = performance.now();
-      const body = oneTime(tool, req.body ?? {});
+      const { body: sent, exactWords } = exactWordsOf(req.body ?? {});
+      const body = oneTime(tool, sent);
       const parsed = (schemas[tool] as z.ZodType).safeParse(body);
 
       let response: ToolResponse;
@@ -108,6 +109,7 @@ export async function registerToolRoutes(app: FastifyInstance, deps: ToolRouteDe
             sentDays: sentDaysFor(callId),
             onLinkFailed: linkFailed(callId),
             onDocFailed: docFailed(callId),
+            exactWords,
           });
         } catch (err) {
           req.log.error({ err, tool }, "tool handler failed");
@@ -126,6 +128,16 @@ export async function registerToolRoutes(app: FastifyInstance, deps: ToolRouteDe
       return response;
     });
   }
+}
+
+/**
+ * What the customer said before a callback time, as ElevenLabs transcribed it on the line (call-agent.js): added by
+ * the line, never by the bot, so it is taken out before the tool's own fields are checked.
+ */
+export function exactWordsOf(body: unknown): { body: unknown; exactWords: string | null } {
+  if (!body || typeof body !== "object" || !("exact_words" in body)) return { body, exactWords: null };
+  const { exact_words, ...rest } = body as Record<string, unknown>;
+  return { body: rest, exactWords: typeof exact_words === "string" && exact_words.trim() ? exact_words.trim().slice(0, 300) : null };
 }
 
 /**

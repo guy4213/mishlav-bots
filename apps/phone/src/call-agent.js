@@ -131,6 +131,13 @@ const LEAD_SILENT_CUE_MS = 3000;
 // "סליחה, לא שמעתי", "עדיין איתי?", an answer to "אני רוצה לדעת מה זה אומר" nobody said). Its words come 130-330 ms
 // after the sound; none this long - sent, as before.
 const TAIL_WORDS_MS = 700;
+// A callback time (request_human, schedule_callback): what the caller said since the bot's last answer is transcribed
+// by ElevenLabs (Scribe) and sent with the call, so the server checks the time the bot heard against it (16.12: "11
+// וחצי" heard as 1:30, 11:00 - saying it back went round and round). At most this much of their voice; their words
+// this long after it is sent - or the time goes as the bot heard it.
+const EXACT_WORDS_MAX_S = 15;
+const EXACT_WORDS_MS = 1500;
+const TIME_TOOLS = new Set(['request_human', 'schedule_callback']);
 // manualVad: the line, not Gemini, says when the caller talks. Gemini's own detection let a short "כן" / "לא" through
 // as nothing (no transcript, no reply) or as half a word it made a sentence of (1.12, 07:41-07:54); the line's own
 // check (a voice, louder than the echo) caught every one of them. A turn starts at the first such frame, with the
@@ -485,6 +492,8 @@ export class CallAgent extends EventEmitter {
     // the caller's sentence ended and Gemini hasn't answered it yet (no word, no tool): { at, span, nudged }
     this.leadReply = null;
     this.tail = null; // a sound around the bot's last words, waiting for its words (_tailCheck)
+    this.heard = []; // what Gemini got of the caller since the bot's last answer began (_exactWords)
+    this.heardSamples = 0;
     this.turnCompletedAt = 0;
     this.genderReminder = genderReminder; // added to every tool answer the bot gets (not logged by the server)
     this.gender = gender; // as decided before the call; set_customer_gender may change it once
@@ -971,7 +980,7 @@ export class CallAgent extends EventEmitter {
           : forLinkOrRep.has(fc.id) ? LINK_OR_REP_FIRST
           : forDays.has(fc.id) ? daysFirst(fc, forDays.get(fc.id))
           : forConfirm.has(fc.id) ? confirmEnd(args.reason)
-          : await this._runTool(fc, args);
+          : await this._runTool(fc, await this._withExactWords(fc, args));
         const result = body.status ?? (body.ok ? 'ok' : body.error);
         this.emit('line', { who: 'tool', text: `${fc.name}(${JSON.stringify(args)}) → ${result}` });
         // The link went out even if Gemini dropped the call meanwhile (the caller spoke during Texter's 6 s): kept, so
@@ -982,6 +991,7 @@ export class CallAgent extends EventEmitter {
           this.whoPaysHeld = true;
           this.emit('line', { who: 'note', text: `${fc.name} not run: "פרטי או דרך החברה?" wasn't asked yet - the bot asks it first` });
         }
+        if (body.status === 'check_time') this.emit('line', { who: 'note', text: `${fc.name}: not booked yet - the time the bot heard (${body.when_he}) is checked against the caller's exact words: it calls again` });
         if (body.status === 'confirm_time') {
           this.confirmingTime = true;
           this.emit('line', { who: 'note', text: `${fc.name}: the time is said back first - the line stays up until the caller answers` });
@@ -1064,6 +1074,40 @@ export class CallAgent extends EventEmitter {
     const entry = { body: this.tools.callTool(fc.name, args), delivered: false };
     keys.forEach((k) => this.linkCalls.set(k, entry));
     return entry.body;
+  }
+
+  /**
+   * A callback time: what the caller said since the bot's last answer, transcribed by ElevenLabs, goes with the call
+   * (exact_words) - the server checks the time the bot heard against it. No transcription in time: as the bot heard it.
+   */
+  async _withExactWords(fc, args) {
+    if (!TIME_TOOLS.has(fc.name) || (args.requested_time === undefined && args.in_minutes === undefined)) return args;
+    const text = await this._exactWords();
+    if (!text) return args;
+    return { ...args, exact_words: text };
+  }
+
+  /** The caller's words since the bot's last answer, by ElevenLabs (Scribe); null if none or not in time. */
+  async _exactWords() {
+    const stream = this.overlap?.stream;
+    if (!stream?.ready || !this.heardSamples) {
+      this.emit('line', { who: 'note', text: `callback time: no exact words (${stream?.ready ? 'nothing heard since the bot spoke' : 'no transcription on this call'}) - as the bot heard it` });
+      return null;
+    }
+    // called again for the same words (after the server's check): the same transcript
+    if (this.exactCache?.heard === this.heard && this.exactCache.samples === this.heardSamples) return this.exactCache.text;
+    const started = performance.now();
+    const ms = Math.round((this.heardSamples / PHONE_RATE) * 1000);
+    stream.begin();
+    for (const pcm of this.heard) for (let i = 0; i < pcm.length; i += FRAME_SAMPLES) stream.audio(pcm.subarray(i, i + FRAME_SAMPLES));
+    const text = await stream.finish(EXACT_WORDS_MS);
+    const took = Math.round(performance.now() - started);
+    this.emit('line', {
+      who: 'note',
+      text: text ? `callback time: the caller's exact words (ElevenLabs, ${ms}ms of voice, ${took}ms): «${text}»` : `callback time: no words from ElevenLabs (${text === '' ? 'none heard' : 'not in time'}, ${took}ms) - as the bot heard it`,
+    });
+    this.exactCache = { heard: this.heard, samples: this.heardSamples, text: text || null };
+    return text || null;
   }
 
   /** Gemini got a link call's answer: a later call for that link goes to the server (it says "already sent"). */
@@ -1793,6 +1837,9 @@ export class CallAgent extends EventEmitter {
       o += f.length;
     }
     this.inFrames = [];
+    this.heard.push(pcm);
+    this.heardSamples += pcm.length;
+    while (this.heardSamples - this.heard[0].length >= EXACT_WORDS_MAX_S * PHONE_RATE) this.heardSamples -= this.heard.shift().length;
     if (this.live.ready) this.live.sendAudio(pcmBuffer(pcm), PHONE_RATE);
   }
 
@@ -1801,6 +1848,8 @@ export class CallAgent extends EventEmitter {
     if (!this.answerDone) return;
     this.answerDone = false;
     this.echoChecked = false;
+    this.heard = []; // a new answer: what the caller says next is what it answers
+    this.heardSamples = 0;
     this.playText = '';
     this.turnSamples = 0;
     this.benefitInPlay = false;

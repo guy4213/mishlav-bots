@@ -117,6 +117,16 @@ describe("tools", () => {
     expect(timeHe(16, 15)).toBe("ארבע ורבע אחר הצהריים");
   });
 
+  it("the caller's exact words from the line (exact_words): not refused by the strict fields, and the time is checked once", async () => {
+    const { post } = await setup(); // Sunday 2026-11-08 10:00
+    const call = { ...AUTH, "x-call-id": "call-exact" };
+    const heard = { reason: "wants_human", requested_time: "2026-11-09T13:30:00", customer_said: "מחר באחת וחצי", exact_words: "מחר באחת עשרה וחצי" };
+    const first = (await post("/tools/request_human", heard, call)).json();
+    expect(first).toMatchObject({ ok: true, status: "check_time", exact_words: "מחר באחת עשרה וחצי" });
+    const fixed = (await post("/tools/request_human", { ...heard, requested_time: "2026-11-09T11:30:00" }, call)).json();
+    expect(fixed).toMatchObject({ ok: true, status: "handed_to_rep", scheduled_time: "2026-11-09T11:30:00+02:00" });
+  });
+
   it("request_human returns the fixed answer", async () => {
     const { post } = await setup();
     // no time yet: not noted, no goodbye - the bot asked "when?" and hung up in the same breath (real call)

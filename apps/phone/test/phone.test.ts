@@ -701,6 +701,75 @@ describe("call agent", () => {
     agent.end();
   });
 
+  describe("a callback time is checked against the caller's exact words (ElevenLabs, 16.12: '11 וחצי' heard as 1:30)", () => {
+    const setup = (heardText: string | null, ready = true) => {
+      const live = new FakeLive();
+      const sent: Record<string, unknown>[] = [];
+      let transcribed = 0;
+      const stream = { ready, open() {}, close() {}, begin() {}, audio() {}, finish: async () => (transcribed++, heardText) };
+      const agent = new CallAgent({
+        live,
+        tools: { callTool: async (_n: string, a: Record<string, unknown>) => (sent.push(a), { ok: true, status: "handed_to_rep" }) },
+        openAfterSilenceMs: 60_000,
+        overlap: { stream, judge: async () => "continue" },
+      });
+      agent.start(new FakeRtp());
+      Object.assign(agent, { opened: true, agentSpoke: true });
+      const lines: string[] = [];
+      agent.on("line", (l: { text: string }) => lines.push(l.text));
+      // the caller's answer, as Gemini got it
+      agent.inFrames.push(new Int16Array(8000).fill(1000));
+      agent._flushToAgent();
+      return { live, agent, sent, lines, transcribed: () => transcribed };
+    };
+    const call = (name: string, args: Record<string, unknown>) => [{ id: String(Math.random()), name, args }];
+
+    it("request_human with an hour: the caller's words go with it", async () => {
+      const { live, agent, sent, lines } = setup("מחר באחת עשרה וחצי");
+      live.emit("toolCall", call("request_human", { reason: "pay_via_rep", requested_time: "2026-12-17T13:30:00" }));
+      await wait(20);
+      expect(sent[0]).toMatchObject({ requested_time: "2026-12-17T13:30:00", exact_words: "מחר באחת עשרה וחצי" });
+      expect(lines.some((t) => /exact words \(ElevenLabs, 1000ms of voice.*«מחר באחת עשרה וחצי»/.test(t))).toBe(true);
+      agent.end();
+    });
+
+    it("schedule_callback too; asked again for the same words - not transcribed again", async () => {
+      const { live, agent, sent, transcribed } = setup("ביום ראשון בעשר");
+      live.emit("toolCall", call("schedule_callback", { requested_time: "2026-12-20T10:00:00" }));
+      await wait(20);
+      live.emit("toolCall", call("schedule_callback", { requested_time: "2026-12-20T10:00:00" }));
+      await wait(20);
+      expect(sent.map((a) => a.exact_words)).toEqual(["ביום ראשון בעשר", "ביום ראשון בעשר"]);
+      expect(transcribed()).toBe(1);
+      agent.end();
+    });
+
+    it("no hour (asap), another tool, or no transcription: nothing added", async () => {
+      const { live, agent, sent } = setup("לא משנה");
+      live.emit("toolCall", call("request_human", { reason: "pay_via_rep", asap: true }));
+      await wait(20);
+      expect(sent[0]).not.toHaveProperty("exact_words");
+      agent.end();
+      const off = setup(null);
+      off.live.emit("toolCall", call("request_human", { reason: "pay_via_rep", requested_time: "2026-12-17T11:30:00" }));
+      await wait(20);
+      expect(off.sent[0]).not.toHaveProperty("exact_words");
+      expect(off.lines.some((t) => /no words from ElevenLabs \(not in time.*as the bot heard it/.test(t))).toBe(true);
+      off.agent.end();
+    });
+
+    it("a new answer of the bot: what came before it isn't sent", async () => {
+      const { live, agent, sent, lines } = setup("מחר באחת עשרה וחצי");
+      live.emit("audio", Buffer.alloc(4800, 1)); // the bot answers something else
+      live.emit("turnComplete");
+      live.emit("toolCall", call("request_human", { reason: "pay_via_rep", requested_time: "2026-12-17T11:30:00" }));
+      await wait(20);
+      expect(sent[0]).not.toHaveProperty("exact_words");
+      expect(lines.some((t) => /nothing heard since the bot spoke/.test(t))).toBe(true);
+      agent.end();
+    });
+  });
+
   describe("Gemini ends its turn without a word after the caller's sentence (16.12 08:20: 8 s until \"הלו?\")", () => {
     const call = () => {
       const live = Object.assign(new FakeLive(), { activityStart() {}, activityEnd() {} });

@@ -31,7 +31,6 @@ async function app(anyHourCall: (id: string | null) => boolean) {
 describe("the automatic-dialing test at 17:30 (Guy, 26.11: 'in 10 minutes' was refused as outside business hours)", () => {
   it("a test call: 'in 10 minutes' is booked at any hour", async () => {
     const post = await app((id) => id === "test-call");
-    expect(await post("test-call", { in_minutes: 10 })).toMatchObject({ ok: true, status: "confirm_time" }); // said back first
     expect(await post("test-call", { in_minutes: 10 })).toMatchObject({ ok: true, status: "accepted", scheduled_time: "2026-11-26T17:40:00+02:00" });
   });
 
