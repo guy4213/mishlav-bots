@@ -430,7 +430,7 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
     const fields = { requested_time: r.requestedIso, ...scheduledFields(at, ctx) };
     // outside business hours etc.: the alternative is already a free time, so it isn't moved again when agreed
     if (r.kind === "alternative") return alternative(r.why, r.reason, fields, at, ctx, false);
-    if (at.getTime() - r.scheduled.getTime() > CALLBACK_SHIFT_OK_MS) return alternative(CALLBACK_TAKEN_WHY, "taken", fields, at, ctx, false);
+    if (at.getTime() > r.scheduled.getTime()) return alternative(CALLBACK_TAKEN_WHY, "taken", fields, at, ctx, false);
     const check = checkTime(at, ctx, input);
     if (check) return check;
     return { ok: true, status: "accepted", ...fields, ...closing(sayCallback(at, ctx.now(), tz(ctx))) };
@@ -490,14 +490,13 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
       const p = toLocalParts(t, tz(ctx));
       return p.hour * 60 + p.minute;
     };
-    const sameHour = dayMoved && clock(at) >= clock(r.scheduled) && (clock(at) - clock(r.scheduled)) * 60_000 <= REP_SHIFT_OK_MS;
-    if (shift === 0 || (!dayMoved && shift <= REP_SHIFT_OK_MS) || sameHour) {
-      // a few minutes later than asked (the rep before is still on the phone): just booked, the sentence says when
+    if (shift === 0 || (dayMoved && clock(at) === clock(r.scheduled))) {
       const check = checkTime(at, ctx, input);
       if (check) return check;
       return { ok: true, status: "handed_to_rep", ...dayNote, ...fields(at), ...closing(sayHandedToRepAt(at, ctx.now(), tz(ctx))) };
     }
-    return alternative(dayMoved ? REP_NEXT_DAY_WHY : REP_TAKEN_WHY, dayMoved ? "next_day_only" : "taken", fields(at), at, ctx);
+    // the time is taken, even by a few minutes: the caller hears that and agrees to the new time first (Guy, 16.12)
+    return alternative(REP_TAKEN_WHY, "taken", fields(at), at, ctx);
   },
 
   // The model often calls the tools first and speaks after their results (ElevenLabs always does), so
@@ -510,15 +509,8 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
 
 const tz = (ctx: ToolContext) => ctx.settings.business_hours.timezone;
 
-/** The bot's callback moved by up to this much from the time asked for (that time is booked) is just booked - the
- * sentence says the real time; more is offered to the customer first. */
-const CALLBACK_SHIFT_OK_MS = 30 * 60_000;
 const CALLBACK_TAKEN_WHY = "בשעה הזו כבר קבועות שיחות אחרות.";
 
-/** A rep's callback moved by up to this much from the time asked for is just booked (the sentence says the real
- * time); more is offered to the customer first. */
-const REP_SHIFT_OK_MS = 30 * 60_000;
-const REP_NEXT_DAY_WHY = "בתקופה הזו נציג חוזר רק מיום העסקים הבא.";
 const REP_TAKEN_WHY = "במועד הזה הנציגים כבר תפוסים.";
 
 /** "As soon as possible": the first business time after the minimum lead - the next business day's opening when
@@ -616,7 +608,10 @@ function alternative(why: string, reason: string, fields: Record<string, string>
     reason,
     ...fields,
     // the time in words, said as is: in its own words the bot wrote "ב-11:30" and its voice said "אחת ורבע" (16.12 10:11)
-    say_he: `${rep ? "נציג יכול לחזור" : "אפשר לדבר"} ${whenHe(at, ctx.now(), tz(ctx))}, זה מתאים?`,
+    say_he:
+      reason === "taken"
+        ? `השעה הזאת תפוסה, אז אפשר להזיז: ${rep ? "נציג יחזור" : "נדבר"} ${whenHe(at, ctx.now(), tz(ctx))}. זה מתאים?`
+        : `${rep ? "נציג יכול לחזור" : "אפשר לדבר"} ${whenHe(at, ctx.now(), tz(ctx))}, זה מתאים?`,
     message_he:
       `עוד לא נרשם. ${why} לומר ללקוח את המשפט שב-say_he, מילה במילה, בלי לשנות ובלי לכתוב את השעה בספרות. ` +
       "אם מסכים – לקרוא שוב עם המועד הזה. אם לא – לשאול מתי נוח לו.",
