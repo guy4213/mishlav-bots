@@ -150,6 +150,11 @@ const TIME_TOOLS = new Set(['request_human', 'schedule_callback']);
 // TURN_PREROLL_MS before it (the "כ" of "כן"), and ends after TURN_END_MS without one (Gemini's own was 500 ms).
 const TURN_PREROLL_FRAMES = 15; // 300 ms
 const TURN_END_MS = 500;
+// While Gemini works on the caller's answer (thinks, a tool runs, the tool's answer is back), a short sound of the
+// caller ("אוי", a breath) opens a turn only if ElevenLabs finds words in it: it cancelled the tool call and Gemini
+// began again - 4-7 s more, twice in one call (16.12 17:43). A real stretch of speech opens it as before.
+const BUSY_SOUND_MS = 1000;
+const BUSY_WAIT_MAX_MS = 10_000; // after the caller's turn ended: how long Gemini counts as still working on it
 // A quiet line this long -> the bot checks the line ("are you there?"); this much more after it -> it says goodbye.
 // A customer often thinks a few seconds before answering: 6 s was too soon to ask (Guy, 16.12)
 const SILENCE_CHECK_MS = 12000;
@@ -501,6 +506,8 @@ export class CallAgent extends EventEmitter {
     // the caller's sentence ended and Gemini hasn't answered it yet (no word, no tool): { at, span, nudged }
     this.leadReply = null;
     this.tail = null; // a sound around the bot's last words, waiting for its words (_tailCheck)
+    this.busyHold = null; // the caller's sound while Gemini works, held until its length or words decide (_busyHoldFrame)
+    this.awaitingReply = false; // the caller's turn ended and Gemini hasn't spoken yet
     this.heard = []; // the caller's raw voice in what Gemini got since the bot's last answer began (_exactWords)
     this.heardSamples = 0;
     this.turnCompletedAt = 0;
@@ -747,6 +754,8 @@ export class CallAgent extends EventEmitter {
       }
       this.toolReply = null; // Gemini speaks: it answered the tool (played or not)
       this.leadReply = null; // and the caller
+      this.awaitingReply = false;
+      if (this.busyHold) this._busyHoldDone('the bot started answering'); // a sound held meanwhile: its words decide
       if (this.droppingCutTurn) return; // the rest of the answer the caller cut
       if (this._quietAfterFixed()) return; // the line asked the question itself: Gemini's own words aren't played
       if (this.tailCut) return; // after a question that waits (_stopAfterQuestion)
@@ -1546,8 +1555,16 @@ export class CallAgent extends EventEmitter {
       } else if (s && now - s.last < ANSWER_MS) this.emit('line', { who: 'note', text: `voice over the bot from its start (${this._segMs()}ms, ${this._levels()}): echo / people around, not sent` });
       Object.assign(this, { holding: false, held: [], seg: null, ans: null });
     }
+    if (this.busyHold) {
+      if (this._busyHoldFrame(now, frame, voiced && level >= this._answerLevel())) return;
+    } else if (voiced && level >= this._answerLevel() && !this.inTurn && this._botWorking(now) && this.overlap?.stream.ready && !this.overlap.off) {
+      // Gemini is working on the caller's answer: a sound now is held until it is long enough or has words
+      this.busyHold = { start: now, last: now, frames: [...this.preroll, frame] };
+      this.preroll = [];
+      return;
+    }
     // louder than the echo: the caller
-    if (voiced && level >= this._answerLevel()) {
+    else if (voiced && level >= this._answerLevel()) {
       if (this.tail) this._sendTail(this.tail, 'they talk on'); // their words' start, before what comes now
       this._replyHeard(now, now);
       this.turnVoiceAt = now;
@@ -1555,6 +1572,40 @@ export class CallAgent extends EventEmitter {
     }
     this._toAgent(frame);
     this._turnEndIfQuiet(now);
+  }
+
+  /** Gemini is working on the caller's answer: it thinks after their turn, a tool runs, or the tool's answer is back. */
+  _botWorking(now) {
+    return this.manualVad && (this.toolsPending > 0 || !!this.toolReply || (this.awaitingReply && now - this.turnEndAt < BUSY_WAIT_MAX_MS));
+  }
+
+  /** A frame of the held sound (busyHold). true: held (not sent); false: decided, the frame goes on as usual. */
+  _busyHoldFrame(now, frame, loud) {
+    const h = this.busyHold;
+    h.frames.push(frame);
+    if (loud) h.last = now;
+    if (h.last - h.start + 20 >= BUSY_SOUND_MS) {
+      // a real stretch of speech: the caller's turn, as before
+      this.busyHold = null;
+      this.emit('line', { who: 'note', text: `the caller talked ${Math.round(h.last - h.start + 20)}ms while the bot worked on the answer: sent` });
+      this._releaseHeld(undefined, h.frames);
+      this._replyHeard(h.start, h.last);
+      return true;
+    }
+    if (now - h.last < TURN_END_MS) return true;
+    this._busyHoldDone('it ended');
+    return false;
+  }
+
+  /** The held short sound ended (or the bot began): sent as the caller's turn only if ElevenLabs finds words in it. */
+  _busyHoldDone(why) {
+    const h = this.busyHold;
+    this.busyHold = null;
+    const stream = this.overlap.stream;
+    stream.begin();
+    for (const f of h.frames) stream.audio(f);
+    const note = `a short sound while the bot worked on the answer (${Math.round(h.last - h.start + 20)}ms, ${why})`;
+    this._tailCheck(h.frames, h.start, h.last, stream.finish(TAIL_WORDS_MS), note);
   }
 
   /** manualVad: the caller started talking - Gemini gets activityStart, then the frames just before it. */
@@ -1579,6 +1630,7 @@ export class CallAgent extends EventEmitter {
     if (this.live.ready) this.live.activityEnd();
     this.inTurn = false;
     this.turnEndAt = now;
+    this.awaitingReply = true;
     const span = this.turnVoiceAt - this.turnStartAt;
     this.leadReply = span >= LEAD_SENTENCE_MS ? { at: now, span, nudged: false, noted: false } : null;
     // Gemini has the caller's words and answers them: the "הלו" needs no opening cue (it opened twice otherwise -

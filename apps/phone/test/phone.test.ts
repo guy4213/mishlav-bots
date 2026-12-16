@@ -2392,9 +2392,9 @@ describe("call agent", () => {
           await wait(5);
         }
       };
-      const asked = async () => {
+      const asked = async (overlap: unknown = null) => {
         const live = new TurnLive();
-        const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 0, manualVad: true });
+        const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 0, manualVad: true, overlap });
         const rtp = new FakeRtp();
         agent.start(rtp);
         agent.inOpening = false; // a later answer: the opening needs OPENING_BARGE_MS
@@ -2420,6 +2420,56 @@ describe("call agent", () => {
         await line(rtp, at(0), 1000);
         expect(live.turns()).toHaveLength(3); // nothing after the turn
         agent.end();
+      });
+
+      describe("a short sound while Gemini works on the answer (16.12 17:43: 'אוי' cancelled the tool call, 4-7 s more)", () => {
+        const heard = (text: string | null) => ({ stream: { ready: true, open() {}, close() {}, begin() {}, audio() {}, finish: async () => text }, judge: async () => "continue" });
+        const answered = async (text: string | null) => {
+          const { live, agent, rtp } = await asked(heard(text));
+          const lines: string[] = [];
+          agent.on("line", (l: { text: string }) => lines.push(l.text));
+          await line(rtp, at(0.06), 300); // "לא, באופן פרטי"
+          await line(rtp, at(0), 700); // the turn ended: Gemini works on it
+          expect(live.turns()).toHaveLength(3);
+          return { live, agent, rtp, lines };
+        };
+
+        it("no words in it ('אוי', a breath): no turn - Gemini goes on with its answer", async () => {
+          const { live, agent, rtp, lines } = await answered("");
+          await line(rtp, at(0.06), 300);
+          await line(rtp, at(0), 1200);
+          expect(live.turns()).toHaveLength(3);
+          expect(lines.some((t) => /a short sound while the bot worked on the answer.*no words/.test(t))).toBe(true);
+          agent.end();
+        });
+
+        it("words in it ('רגע'): the caller's turn, all of it", async () => {
+          const { live, agent, rtp } = await answered("רגע");
+          await line(rtp, at(0.06), 300);
+          await line(rtp, at(0), 1200);
+          const t = live.turns();
+          expect(t.slice(3, 5)).toEqual(["start", expect.stringMatching(/^audio /)]);
+          expect(+t[4]!.slice(6)).toBeGreaterThanOrEqual(160 * 15); // the whole sound reached Gemini
+          agent.end();
+        });
+
+        it("a second of talk: the turn opens at once, without waiting for the words", async () => {
+          const { live, agent, rtp } = await answered("");
+          await line(rtp, at(0.06), 1100);
+          expect(live.turns()[3]).toBe("start");
+          agent.end();
+        });
+
+        it("Gemini answered: a sound is the caller's as before", async () => {
+          const { live, agent, rtp } = await answered("");
+          live.emit("audio", Buffer.alloc(24000 * 0.3 * 2, 1));
+          live.emit("turnComplete");
+          await line(rtp, at(0), 1500);
+          const before = live.turns().length;
+          await line(rtp, at(0.06), 200);
+          expect(live.turns()[before]).toBe("start");
+          agent.end();
+        });
       });
 
       it("the 0.3 s before the voice go with it (the 'כ' of 'כן', quieter than the rest)", async () => {
