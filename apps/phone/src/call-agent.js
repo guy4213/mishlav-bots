@@ -115,6 +115,9 @@ const LOOK_REPLY_CUE_MS = 1000; // 15.12 20:13: 2.5 s of silence after "לא ה�
 const SLOW_ANSWER_MS = 2500;
 // No word from Gemini this long after a tool's answer: logged (once) - whether its turn is still open or not
 const TOOL_SILENT_NOTE_MS = 4000;
+// A caller's turn this long (from its first voice to its last) is a sentence the bot must answer (_answerLead);
+// shorter ones are left to the reply check (a "כן") or are a sound the bot rightly lets go (a cough, the car)
+const LEAD_SENTENCE_MS = 700;
 // manualVad: the line, not Gemini, says when the caller talks. Gemini's own detection let a short "כן" / "לא" through
 // as nothing (no transcript, no reply) or as half a word it made a sentence of (1.12, 07:41-07:54); the line's own
 // check (a voice, louder than the echo) caught every one of them. A turn starts at the first such frame, with the
@@ -464,6 +467,9 @@ export class CallAgent extends EventEmitter {
     this.turnEndAt = 0; // the last activityEnd: the caller's turn ended (manualVad)
     // a tool's answer was sent and Gemini hasn't said a word since: { at, nudged, noted } (_answerTool)
     this.toolReply = null;
+    this.turnStartAt = 0;
+    // the caller's sentence ended and Gemini hasn't answered it yet (no word, no tool): { at, span, nudged }
+    this.leadReply = null;
     this.turnCompletedAt = 0;
     this.genderReminder = genderReminder; // added to every tool answer the bot gets (not logged by the server)
     this.gender = gender; // as decided before the call; set_customer_gender may change it once
@@ -706,6 +712,7 @@ export class CallAgent extends EventEmitter {
         return;
       }
       this.toolReply = null; // Gemini speaks: it answered the tool (played or not)
+      this.leadReply = null; // and the caller
       if (this.droppingCutTurn) return; // the rest of the answer the caller cut
       if (this.tailCut) return; // after a question that waits (_stopAfterQuestion)
       if (this.ended || this.ending?.voicemail || this.ending?.mute) return; // voicemail: the bot says nothing
@@ -798,6 +805,9 @@ export class CallAgent extends EventEmitter {
       if (this.warming) return this._endWarmUp();
       // Gemini ended a turn without a word while it owes the tool's answer: it won't speak by itself (_answerTool)
       const silentAfterTool = !!this.toolReply && !this.turnHadAudio && !this.droppingCutTurn;
+      // the same after the caller's sentence (16.12 08:01, 08:20: "רגע, שנייה… תשלחי לי את התוכנית" - 8 s of silence
+      // until "הלו?", then it sent): no word and no tool from it
+      const silentAfterLead = !!this.leadReply && !this.turnHadAudio && !this.droppingCutTurn;
       this.genTurn = '';
       this.tailCut = false;
       this._openGate(); // a short answer: all of it is in
@@ -841,6 +851,7 @@ export class CallAgent extends EventEmitter {
       this.answerDone = true; // it may still be playing; the next words are a new answer
       this._logAgent(false);
       if (silentAfterTool) this._answerTool();
+      else if (silentAfterLead) this._answerLead();
     });
     // the turnComplete gemini-live.js holds after a tool call (the call's own turn end): only logged, never acted on -
     // it may come before Gemini's answer to the tool, which then follows
@@ -874,6 +885,7 @@ export class CallAgent extends EventEmitter {
     }
     this.toolsPending++;
     this.toolCallAt = performance.now();
+    this.leadReply = null; // it acts on what the caller said
     const asked = this.genTurn; // what it said in the breath of this call (the caller's words meanwhile don't change it)
     this._logAgent(false); // the words before the tool call come first in the transcript
     // Rule 1: no action while the caller is talking - it waits for them to finish; if they said more, nothing runs
@@ -1158,6 +1170,24 @@ export class CallAgent extends EventEmitter {
   }
 
   /**
+   * Gemini ended its turn without a word, and without a tool, after the caller's sentence: told once to answer it.
+   * Like _answerTool, only once its turn is over. Not while the caller talks, nor around the goodbye.
+   */
+  _answerLead() {
+    const l = this.leadReply;
+    if (!l || l.nudged || this.ended || this.ending || this.hangupState || this.closing || this.toolsPending > 0 || !this.opened || this._afterGoodbye()) return;
+    const ms = Math.round(performance.now() - l.at);
+    if (this.inTurn) {
+      this.emit('line', { who: 'note', text: `Gemini ended its turn without a word ${ms}ms after the caller's sentence (${Math.round(l.span)}ms) - the caller is talking again: no cue` });
+      return;
+    }
+    l.nudged = true;
+    if (this.reply) this.reply.cued = true; // the reply check doesn't cue it again
+    this.emit('line', { who: 'note', text: `Gemini ended its turn without a word ${ms}ms after the caller's sentence (${Math.round(l.span)}ms): told to answer it` });
+    this._cue(CUES.lookReply);
+  }
+
+  /**
    * An update from the server for the bot, e.g. "the WhatsApp link went out - say the goodbye". It waits until the
    * bot isn't answering: after a tool, until the bot's answer to it ended (it was saying "אני שולחת לך עכשיו…") -
    * text sent mid-answer would cut it off. A bot that says nothing after the tool gets it after 4 s anyway.
@@ -1374,6 +1404,8 @@ export class CallAgent extends EventEmitter {
   _turnStart() {
     if (!this.manualVad || this.inTurn) return;
     this.inTurn = true;
+    this.turnStartAt = performance.now();
+    this.leadReply = null; // a new turn: its own end decides
     if (this.toolReply) this.emit('line', { who: 'note', text: `the caller's voice opened a turn ${Math.round(performance.now() - this.toolReply.at)}ms after the tool's answer, before the bot answered it` });
     this._flushToAgent();
     if (this.live.ready) this.live.activityStart();
@@ -1388,6 +1420,8 @@ export class CallAgent extends EventEmitter {
     if (this.live.ready) this.live.activityEnd();
     this.inTurn = false;
     this.turnEndAt = now;
+    const span = this.turnVoiceAt - this.turnStartAt;
+    this.leadReply = span >= LEAD_SENTENCE_MS ? { at: now, span, nudged: false } : null;
     // Gemini has the caller's words and answers them: the "הלו" needs no opening cue (it opened twice otherwise -
     // Gemini's own detection used to say so with its ACTIVITY_START)
     this.geminiHeard = true;

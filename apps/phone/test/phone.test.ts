@@ -682,6 +682,70 @@ describe("call agent", () => {
     agent.end();
   });
 
+  describe("Gemini ends its turn without a word after the caller's sentence (16.12 08:20: 8 s until \"הלו?\")", () => {
+    const call = () => {
+      const live = Object.assign(new FakeLive(), { activityStart() {}, activityEnd() {} });
+      const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true, status: "sent" }) }, openAfterSilenceMs: 60_000, manualVad: true });
+      agent.start(new FakeRtp());
+      agent.opened = true;
+      agent.agentSpoke = true;
+      return { live, agent };
+    };
+    // the caller talked from `ms` ago until 500 ms ago, and the line ends their turn now
+    const turn = (agent: CallAgent, ms: number) => {
+      const now = performance.now();
+      agent.inTurn = true;
+      agent.turnStartAt = now - ms;
+      agent.turnVoiceAt = now - 500;
+      agent._turnEndIfQuiet(now);
+    };
+
+    it("a sentence, then an empty turn: told once to answer it", () => {
+      const { live, agent } = call();
+      turn(agent, 3000);
+      live.emit("turnComplete");
+      expect(live.sent).toEqual([CUES.lookReply]);
+      live.emit("turnComplete");
+      expect(live.sent).toEqual([CUES.lookReply]);
+      agent.end();
+    });
+
+    it("a short sound (a cough), an empty turn: left alone", () => {
+      const { live, agent } = call();
+      turn(agent, 900);
+      live.emit("turnComplete");
+      expect(live.sent).toEqual([]);
+      agent.end();
+    });
+
+    it("it answered, or acted on it: no cue", async () => {
+      const { live, agent } = call();
+      turn(agent, 3000);
+      live.emit("audio", Buffer.alloc(4800, 1));
+      live.emit("turnComplete");
+      expect(live.sent).toEqual([]);
+      turn(agent, 3000);
+      live.emit("toolCall", [{ id: "1", name: "get_day_info", args: {} }]);
+      await wait(10);
+      expect(live.sent).toEqual([]);
+      agent.end();
+    });
+
+    it("the caller talks again, or the goodbye was said: no cue", () => {
+      const { live, agent } = call();
+      turn(agent, 3000);
+      agent.inTurn = true;
+      live.emit("turnComplete");
+      expect(live.sent).toEqual([]);
+      agent.inTurn = false;
+      turn(agent, 3000);
+      agent.closing = { spoke: true, doneAt: 0, voiced: 0 };
+      live.emit("turnComplete");
+      expect(live.sent).toEqual([]);
+      agent.end();
+    });
+  });
+
   describe("Gemini ends its turn without a word after a tool's answer (15.12 20:08: 5 s until the caller's \"הלו\")", () => {
     const call = (body: Record<string, unknown>) => {
       const live = new FakeLive();
