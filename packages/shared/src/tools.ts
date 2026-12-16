@@ -48,13 +48,13 @@ export function buildToolInputSchemas(opts: ToolSchemaOptions) {
       .describe("The study day the customer chose or talked about, if any (from the catalogue). Omit when none"),
     more_day_ids: z.array(dayId()).max(7).optional().describe("The other study days the customer chose, in the same call. Omit for one day"),
     requested_time: requestedTime().describe(
-      "When the customer wants the rep to call back: ISO 8601 date-time (Asia/Jerusalem local time), exactly the hour and minutes they said - never rounded",
+      "Only when the customer said a specific hour: ISO 8601 date-time (Asia/Jerusalem local time), exactly the hour and minutes they said - never rounded, never made up",
     ),
     in_minutes: inMinutes().describe("When the customer says \"in N minutes\": just N. Use instead of requested_time"),
     asap: z
       .literal(true)
       .optional()
-      .describe("Only after the customer ANSWERED that any time is fine (\"לא משנה\", \"מתי שנוח\"). Never before they answered"),
+      .describe("Only after the customer ANSWERED without a specific hour (\"לא משנה\", \"מתי שנוח\", \"מחר, לא יודע מתי\", \"שפשוט יתקשר\"). Alone - never with requested_time. Never before they answered"),
     note: note(),
   };
   const atMostOne = (v: { requested_time?: string; in_minutes?: number; asap?: true }) =>
@@ -173,7 +173,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     "the response proposes an alternative - confirm it with the customer before ending.",
   request_human:
     "Note that a human rep should call the customer back, at the time the customer chose (requested_time / in_minutes, " +
-    "or asap when they answered that any time is fine). Ask when first and wait for the answer: without a time the " +
+    "or asap when they answered without a specific hour). Ask when first and wait for the answer: without a time the " +
     "hand-off is not noted (except other and course_interest). Reasons: wants a person, pays via a rep, a company purchase already in " +
     "process (company_purchase; a new registration through the company is send_company_form), " +
     "asks for a discount, asks about another course (course_interest), or asks something that is not in the knowledge base (other). It is not a live " +

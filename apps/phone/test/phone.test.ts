@@ -682,6 +682,25 @@ describe("call agent", () => {
     agent.end();
   });
 
+  it("the opening: a \"הלו\" over it (0.6-1.4 s) doesn't cut it, so the caller hears who calls (16.12 08:27)", () => {
+    const live = new FakeLive();
+    const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 60_000 });
+    agent.start(new FakeRtp());
+    agent._open();
+    expect(agent.inOpening).toBe(true);
+    // the caller's voice in 20 ms frames: true once it is long enough to cut in
+    const cutAt = (from: number) => {
+      agent.seg = null;
+      for (let t = 0; t <= 3000; t += 20) if (agent._leadTalking(from + t, true, 0.3)) return t;
+      return -1;
+    };
+    const now = performance.now();
+    expect(cutAt(now)).toBeGreaterThanOrEqual(1400); // "הלו" (0.6 s) and more: the opening goes on
+    agent.inOpening = false;
+    expect(cutAt(now + 10_000)).toBeLessThan(700); // later answers: 0.6 s as before
+    agent.end();
+  });
+
   describe("Gemini ends its turn without a word after the caller's sentence (16.12 08:20: 8 s until \"הלו?\")", () => {
     const call = () => {
       const live = Object.assign(new FakeLive(), { activityStart() {}, activityEnd() {} });
@@ -1817,6 +1836,7 @@ describe("call agent", () => {
       const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 0 });
       const rtp = new FakeRtp();
       agent.start(rtp);
+      agent.inOpening = false; // a later answer: the opening needs OPENING_BARGE_MS
       live.emit("audio", longAnswer());
       live.emit("turnComplete");
       rtp.nextFrame();
@@ -1831,6 +1851,7 @@ describe("call agent", () => {
       const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 0 });
       const rtp = new FakeRtp();
       agent.start(rtp);
+      agent.inOpening = false; // a later answer: the opening needs OPENING_BARGE_MS
       live.emit("audio", longAnswer());
       rtp.nextFrame();
       await talk(rtp, 700);
@@ -1852,6 +1873,7 @@ describe("call agent", () => {
       agent.askedPrivateOrCompany = true;
       const rtp = new FakeRtp();
       agent.start(rtp);
+      agent.inOpening = false; // a later answer: the opening needs OPENING_BARGE_MS
       const said: string[] = [];
       agent.on("line", (l: { who: string; text: string }) => l.who === "agent" && said.push(l.text));
       live.emit("toolCall", [{ id: "1", name: "send_purchase_link", args: { day_id: "d", registration: "private" } }]);
@@ -1870,6 +1892,7 @@ describe("call agent", () => {
       const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 0 });
       const rtp = new FakeRtp();
       agent.start(rtp);
+      agent.inOpening = false; // a later answer: the opening needs OPENING_BARGE_MS
       const lines: { who: string; text: string }[] = [];
       agent.on("line", (l: { who: string; text: string }) => lines.push(l));
       const text = "היום עיון במלון הוא ב-21 בנובמבר, מתשע בבוקר עד ארבע. המחיר 790 שקלים. לשלוח לך קישור להרשמה?";
@@ -1889,6 +1912,7 @@ describe("call agent", () => {
       const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 0 });
       const rtp = new FakeRtp();
       agent.start(rtp);
+      agent.inOpening = false; // a later answer: the opening needs OPENING_BARGE_MS
       live.sent.length = 0;
       live.emit("audio", longAnswer()); // no transcript for it (as the opening): what was heard is unknown
       live.emit("turnComplete");
@@ -1904,6 +1928,7 @@ describe("call agent", () => {
       const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 60_000 });
       const rtp = new FakeRtp();
       agent.start(rtp);
+      agent.inOpening = false; // a later answer: the opening needs OPENING_BARGE_MS
       const lines: string[] = [];
       agent.on("line", (l: { text: string }) => lines.push(l.text));
       const at = (rms: number) => new Int16Array(160).fill(Math.round(rms * 32768));
@@ -1925,6 +1950,7 @@ describe("call agent", () => {
       const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 60_000 });
       const rtp = new FakeRtp();
       agent.start(rtp);
+      agent.inOpening = false; // a later answer: the opening needs OPENING_BARGE_MS
       const at = (rms: number) => new Int16Array(160).fill(Math.round(rms * 32768));
       live.emit("audio", longAnswer());
       live.emit("turnComplete");
@@ -1969,6 +1995,7 @@ describe("call agent", () => {
         const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 0 });
         const rtp = new FakeRtp();
         agent.start(rtp);
+        agent.inOpening = false; // a later answer: the opening needs OPENING_BARGE_MS
         live.emit("audio", second());
         live.emit("turnComplete");
         // the echo of its first words, as loud as a voice but too short to cut in (30.11: it came back at 0.07)
@@ -1985,6 +2012,7 @@ describe("call agent", () => {
         const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 0 });
         const rtp = new FakeRtp();
         agent.start(rtp);
+        agent.inOpening = false; // a later answer: the opening needs OPENING_BARGE_MS
         const lines: string[] = [];
         agent.on("line", (l: { text: string }) => lines.push(l.text));
         live.emit("audio", Buffer.alloc(24000 * 3 * 2, 1)); // 3 s of the bot over a quiet line: no echo
@@ -2006,6 +2034,7 @@ describe("call agent", () => {
         const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 0 });
         const rtp = new FakeRtp();
         agent.start(rtp);
+        agent.inOpening = false; // a later answer: the opening needs OPENING_BARGE_MS
         const lines: string[] = [];
         agent.on("line", (l: { text: string }) => lines.push(l.text));
         await line(rtp, at(0.1), 800); // the caller answers, the bot silent: their level is 0.1 (cut-in: 0.05)
@@ -2026,6 +2055,7 @@ describe("call agent", () => {
         const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 0 });
         const rtp = new FakeRtp();
         agent.start(rtp);
+        agent.inOpening = false; // a later answer: the opening needs OPENING_BARGE_MS
         live.emit("audio", second());
         live.emit("turnComplete");
         await line(rtp, at(0), 800); // the bot talks, the line is quiet
@@ -2042,6 +2072,7 @@ describe("call agent", () => {
         const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 0 });
         const rtp = new FakeRtp();
         agent.start(rtp);
+        agent.inOpening = false; // a later answer: the opening needs OPENING_BARGE_MS
         live.emit("audio", second());
         live.emit("turnComplete");
         await line(rtp, at(0), 900); // the bot talks, the line is quiet
@@ -2072,6 +2103,7 @@ describe("call agent", () => {
         const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 0 });
         const rtp = new FakeRtp();
         agent.start(rtp);
+        agent.inOpening = false; // a later answer: the opening needs OPENING_BARGE_MS
         live.emit("audio", Buffer.alloc(24000 * 0.5 * 2, 1));
         live.emit("turnComplete");
         await line(rtp, at(0), 1200); // played, and the echo hold is over
@@ -2125,6 +2157,7 @@ describe("call agent", () => {
         agent.askedPrivateOrCompany = true;
         const rtp = new FakeRtp();
         agent.start(rtp);
+        agent.inOpening = false; // a later answer: the opening needs OPENING_BARGE_MS
         live.emit("toolCall", [{ id: "1", name: "send_purchase_link", args: { day_id: "d", registration: "private" } }]);
         await wait(10);
         await line(rtp, at(0.06), 300); // the caller says something short while it sends
@@ -2202,6 +2235,7 @@ describe("call agent", () => {
         const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 0, manualVad: true });
         const rtp = new FakeRtp();
         agent.start(rtp);
+        agent.inOpening = false; // a later answer: the opening needs OPENING_BARGE_MS
         live.emit("audio", Buffer.alloc(24000 * 0.5 * 2, 1)); // "זה זמן טוב לדבר?"
         live.emit("turnComplete");
         await line(rtp, at(0), 1200); // played, and the echo hold is over
@@ -2260,6 +2294,7 @@ describe("call agent", () => {
         const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 0, manualVad: true });
         const rtp = new FakeRtp();
         agent.start(rtp);
+        agent.inOpening = false; // a later answer: the opening needs OPENING_BARGE_MS
         live.emit("audio", Buffer.alloc(24000 * 3 * 2, 1));
         live.emit("turnComplete");
         await line(rtp, at(0), 500);
@@ -2285,6 +2320,7 @@ describe("call agent", () => {
       const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 0 });
       const rtp = new FakeRtp();
       agent.start(rtp);
+      agent.inOpening = false; // a later answer: the opening needs OPENING_BARGE_MS
       live.emit("audio", longAnswer());
       live.emit("turnComplete");
       rtp.nextFrame();

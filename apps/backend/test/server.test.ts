@@ -103,7 +103,7 @@ describe("tools", () => {
     expect(soon.message_he).toContain("קרוב מדי");
     expect(soon.message_he).not.toContain("שעות הפעילות");
     const both = await post("/tools/schedule_callback", { in_minutes: 10, requested_time: "2026-11-10T10:00:00" });
-    expect(both.json()).toMatchObject({ ok: false }); // exactly one of the two
+    expect(both.json().error).not.toBe("invalid_params"); // both: the hour is taken (16.12: refused twice, no rep noted)
     const none = await post("/tools/schedule_callback", {});
     expect(none.json()).toMatchObject({ ok: false });
   });
@@ -138,9 +138,10 @@ describe("tools", () => {
     expect(fri).toMatchObject({ status: "alternative", reason: "non_working_day" });
     expect(fri.closing).toBeUndefined();
     const both = (await post("/tools/request_human", { reason: "wants_human", in_minutes: 5, requested_time: "2026-11-09T10:00:00" })).json();
-    expect(both).toMatchObject({ ok: false });
+    expect(both.error).not.toBe("invalid_params");
+    // "any time" with a time as well: no specific hour was said - asap, the rep calls back soon (16.12 08:32)
     const asapToo = (await post("/tools/request_human", { reason: "wants_human", in_minutes: 5, asap: true })).json();
-    expect(asapToo).toMatchObject({ ok: false });
+    expect(asapToo).toMatchObject({ ok: true, status: "handed_to_rep" });
     // an unanswered question goes to a rep, but the call goes on (it once ended S1 before the link)
     const other = (await post("/tools/request_human", { reason: "other" })).json();
     expect(other).toMatchObject({ ok: true, status: "handed_to_rep" });

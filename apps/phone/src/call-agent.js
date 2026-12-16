@@ -62,6 +62,9 @@ const GENDER_HE = { male: 'גבר', female: 'אישה' };
 // (short gaps between words don't break it).
 const HOLD_MS = 2000; // the last 2 s the caller said are kept, and sent when they cut in
 const BARGE_MS = 600; // 600 ms of continuous speech cuts the bot off (a lone "מעולה" is ~0.5 s)
+// The opening (its first sentence, before it ever ended) takes more: a "הלו" over it cut it at 0.6 s and the caller
+// never heard who was calling - the bot went on with "אני מתקשרת להציע…" and got "עם מי אני מדבר?" (16.12 08:27)
+const OPENING_BARGE_MS = 1500;
 // (v2.5 tried 200 ms after the opening: coughs and "כן" stopped the bot 5 times in a minute, 13.12 15:06. By length
 // alone a cough or "בסדר גמור" can't be told from "איזה מלון?".)
 const WORD_GAP_MS = 400; // a shorter pause is still the same sentence ("רגע... רגע" cuts in too)
@@ -118,6 +121,10 @@ const TOOL_SILENT_NOTE_MS = 4000;
 // A caller's turn this long (from its first voice to its last) is a sentence the bot must answer (_answerLead);
 // shorter ones are left to the reply check (a "כן") or are a sound the bot rightly lets go (a cough, the car)
 const LEAD_SENTENCE_MS = 700;
+// Logged once each, to tell where a long silence comes from (16.12 08:31: 25 s, no line in the log): the caller's
+// turn still open this long (their voice keeps coming), or no word and no tool from Gemini this long after it ended
+const LONG_TURN_NOTE_MS = 8000;
+const LEAD_SILENT_NOTE_MS = 3000;
 // manualVad: the line, not Gemini, says when the caller talks. Gemini's own detection let a short "כן" / "לא" through
 // as nothing (no transcript, no reply) or as half a word it made a sentence of (1.12, 07:41-07:54); the line's own
 // check (a voice, louder than the echo) caught every one of them. A turn starts at the first such frame, with the
@@ -468,6 +475,7 @@ export class CallAgent extends EventEmitter {
     // a tool's answer was sent and Gemini hasn't said a word since: { at, nudged, noted } (_answerTool)
     this.toolReply = null;
     this.turnStartAt = 0;
+    this.inOpening = false; // the opening plays: a "הלו" over it doesn't cut it (OPENING_BARGE_MS)
     // the caller's sentence ended and Gemini hasn't answered it yet (no word, no tool): { at, span, nudged }
     this.leadReply = null;
     this.turnCompletedAt = 0;
@@ -626,6 +634,7 @@ export class CallAgent extends EventEmitter {
     const o = this.opening;
     o.played = true;
     this.opened = true;
+    this.inOpening = true; // OPENING_BARGE_MS while it plays
     this.preHeld = [];
     const when = this.callerSpoke
       ? `${Math.round(now - this.lastVoice)}ms after the callee's hello`
@@ -1148,6 +1157,7 @@ export class CallAgent extends EventEmitter {
 
   _open() {
     this.opened = true;
+    this.inOpening = !this.agentSpoke; // its answer to this cue is the opening (OPENING_BARGE_MS)
     this._cue(CUES.open);
   }
 
@@ -1405,6 +1415,7 @@ export class CallAgent extends EventEmitter {
     if (!this.manualVad || this.inTurn) return;
     this.inTurn = true;
     this.turnStartAt = performance.now();
+    this.longTurnNoted = false;
     this.leadReply = null; // a new turn: its own end decides
     if (this.toolReply) this.emit('line', { who: 'note', text: `the caller's voice opened a turn ${Math.round(performance.now() - this.toolReply.at)}ms after the tool's answer, before the bot answered it` });
     this._flushToAgent();
@@ -1421,7 +1432,7 @@ export class CallAgent extends EventEmitter {
     this.inTurn = false;
     this.turnEndAt = now;
     const span = this.turnVoiceAt - this.turnStartAt;
-    this.leadReply = span >= LEAD_SENTENCE_MS ? { at: now, span, nudged: false } : null;
+    this.leadReply = span >= LEAD_SENTENCE_MS ? { at: now, span, nudged: false, noted: false } : null;
     // Gemini has the caller's words and answers them: the "הלו" needs no opening cue (it opened twice otherwise -
     // Gemini's own detection used to say so with its ACTIVITY_START)
     this.geminiHeard = true;
@@ -1645,7 +1656,7 @@ export class CallAgent extends EventEmitter {
     if (!voiced) return false;
     if (!s || now - s.last > WORD_GAP_MS) this.seg = { start: now, last: now, peak: level, noted: false };
     else Object.assign(s, { last: now, peak: Math.max(s.peak, level) });
-    return now - this.seg.start + 20 >= BARGE_MS;
+    return now - this.seg.start + 20 >= (this.inOpening ? OPENING_BARGE_MS : BARGE_MS);
   }
 
   /** The caller's own level (the typical one of their speech while the bot is silent); null until 0.5 s of it. */
@@ -1829,6 +1840,7 @@ export class CallAgent extends EventEmitter {
   _flush() {
     this.gate = null; // held voice: never played
     if (this.playing) this.botEndedAt = performance.now();
+    this.inOpening = false;
     this.queue = [];
     this.queueOffset = 0;
     this.queued = 0;
@@ -1886,6 +1898,7 @@ export class CallAgent extends EventEmitter {
     } else if (!this.queued && this.playing) {
       this.playing = false;
       this.botEndedAt = performance.now();
+      this.inOpening = false; // the opening was heard to its end
       this.leadVoicedFrames = 0;
     }
     this.rec?.agent.push(frame ?? new Int16Array(FRAME_SAMPLES));
@@ -1915,6 +1928,21 @@ export class CallAgent extends EventEmitter {
     if (tr && !tr.noted && now - tr.at >= TOOL_SILENT_NOTE_MS) {
       tr.noted = true;
       this.emit('line', { who: 'note', text: `no word from Gemini ${Math.round(now - tr.at)}ms after the tool's answer (${this.inTurn ? 'the caller is talking' : 'the caller is quiet'}${tr.nudged ? ', after the cue' : ''})` });
+    }
+    const lr = this.leadReply;
+    if (lr && !lr.noted && !this.inTurn && now - lr.at >= LEAD_SILENT_NOTE_MS && !this.toolsPending) {
+      lr.noted = true;
+      this.emit('line', {
+        who: 'note',
+        text: `no word and no tool from Gemini ${Math.round(now - lr.at)}ms after the caller's sentence (${Math.round(lr.span)}ms) ended (Gemini's turn ${this.geminiTurnOpen ? 'open' : 'not started'}${lr.nudged ? ', after the cue' : ''})`,
+      });
+    }
+    if (this.inTurn && !this.longTurnNoted && now - this.turnStartAt >= LONG_TURN_NOTE_MS) {
+      this.longTurnNoted = true;
+      this.emit('line', {
+        who: 'note',
+        text: `the caller's turn is still open after ${Math.round(now - this.turnStartAt)}ms: their voice last ${Math.round(now - this.turnVoiceAt)}ms ago (level ${this.callerLevel()?.toFixed(3) ?? '?'}) - Gemini answers only when it ends`,
+      });
     }
 
     const e = this.ending;

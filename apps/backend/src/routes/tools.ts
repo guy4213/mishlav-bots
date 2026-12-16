@@ -77,7 +77,7 @@ export async function registerToolRoutes(app: FastifyInstance, deps: ToolRouteDe
   for (const tool of TOOL_NAMES) {
     app.post(`/tools/${tool}`, async (req) => {
       const started = performance.now();
-      const body = req.body ?? {};
+      const body = oneTime(tool, req.body ?? {});
       const parsed = (schemas[tool] as z.ZodType).safeParse(body);
 
       let response: ToolResponse;
@@ -126,6 +126,19 @@ export async function registerToolRoutes(app: FastifyInstance, deps: ToolRouteDe
       return response;
     });
   }
+}
+
+/**
+ * One callback time. "asap" with an hour as well (16.12 08:32: "מחר, מבחינת שעה אני לא יודע, שפשוט יתקשר" came as
+ * asap + 08:30 it made up, was refused twice as invalid_params and no rep was noted): no specific hour was said, so
+ * asap - a rep calls back soon (Guy). An hour and "in N minutes": the hour.
+ */
+export function oneTime(tool: string, body: unknown): unknown {
+  if ((tool !== "request_human" && tool !== "schedule_callback") || !body || typeof body !== "object") return body;
+  const { requested_time, in_minutes, ...rest } = body as Record<string, unknown>;
+  if (rest.asap === true) return rest;
+  if (requested_time !== undefined) return { ...rest, requested_time };
+  return body;
 }
 
 /** Told to the bot when the list it said was sent didn't go (sendDocLater). */

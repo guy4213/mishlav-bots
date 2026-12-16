@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { findRepoRoot } from "@mishlav/shared";
 import { describe, expect, it } from "vitest";
 import { loadKnowledge } from "../src/knowledge";
-import { contactEvent } from "../src/routes/tools";
+import { contactEvent, oneTime } from "../src/routes/tools";
 import { CATALOG_SENT, toolHandlers, type ToolContext } from "../src/tools/handlers";
 import {
   docTemplateValues,
@@ -285,5 +285,15 @@ describe("what the new tools write on the contact", () => {
     const sent = new Set([CATALOG_SENT]);
     expect(contactEvent("schedule_callback", { requested_time: "x" }, ok, sent)!.params).toEqual({ requested_time: "x", note: "נשלחה רשימת ימי העיון בוואטסאפ" });
     expect(contactEvent("schedule_callback", { requested_time: "x" }, ok, new Set())!.params).toEqual({ requested_time: "x" });
+  });
+});
+
+describe("one callback time (16.12 08:32: asap + an hour it made up, refused twice, no rep noted)", () => {
+  it("asap with an hour: asap; an hour with in_minutes: the hour; other tools untouched", () => {
+    expect(oneTime("request_human", { reason: "pay_via_rep", asap: true, requested_time: "2026-12-17T08:30:00+02:00" })).toEqual({ reason: "pay_via_rep", asap: true });
+    expect(oneTime("schedule_callback", { requested_time: "2026-12-17T08:30:00+02:00", in_minutes: 10 })).toEqual({ requested_time: "2026-12-17T08:30:00+02:00" });
+    expect(oneTime("request_human", { reason: "other", in_minutes: 10 })).toEqual({ reason: "other", in_minutes: 10 });
+    const link = { day_id: "d", asap: true, requested_time: "x" };
+    expect(oneTime("send_purchase_link", link)).toBe(link);
   });
 });
