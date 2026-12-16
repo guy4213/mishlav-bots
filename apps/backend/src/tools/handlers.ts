@@ -490,10 +490,14 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
       const p = toLocalParts(t, tz(ctx));
       return p.hour * 60 + p.minute;
     };
+    // asked for today ("עוד כמה דקות"): the closing says why it is the next business day - not left thinking the rep
+    // calls in five minutes (Guy, 16.12 15:20). Kept across the bot's second call (check_time sends it with that day).
+    if (dayMoved) ctx.sentDays?.add(ASKED_TODAY);
+    const why = dayMoved || ctx.sentDays?.has(ASKED_TODAY) ? `${REP_NEXT_DAY_SAY}, אז ` : "";
     if (shift === 0 || (dayMoved && clock(at) === clock(r.scheduled))) {
       const check = checkTime(at, ctx, input);
       if (check) return check;
-      return { ok: true, status: "handed_to_rep", ...dayNote, ...fields(at), ...closing(sayHandedToRepAt(at, ctx.now(), tz(ctx))) };
+      return { ok: true, status: "handed_to_rep", ...dayNote, ...fields(at), ...closing(why + sayHandedToRepAt(at, ctx.now(), tz(ctx))) };
     }
     // the time is taken, even by a few minutes: the caller hears that and agrees to the new time first (Guy, 16.12)
     return alternative(REP_TAKEN_WHY, "taken", fields(at), at, ctx);
@@ -512,6 +516,8 @@ const tz = (ctx: ToolContext) => ctx.settings.business_hours.timezone;
 const CALLBACK_TAKEN_WHY = "בשעה הזו כבר קבועות שיחות אחרות.";
 
 const REP_TAKEN_WHY = "במועד הזה הנציגים כבר תפוסים.";
+const REP_NEXT_DAY_SAY = "נציג חוזר רק מיום העסקים הבא";
+const ASKED_TODAY = "#rep-asked-today";
 
 /** "As soon as possible": the first business time after the minimum lead - the next business day's opening when
  * the rule says so (not the same hour tomorrow). */

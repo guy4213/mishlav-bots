@@ -25,7 +25,12 @@ describe("a rep's callback time", () => {
   it("today -> booked at the same hour on the next business day, said in the closing (16.12 10:11: no 'מתאים?')", async () => {
     const r = await ask({ reason: "wants_human", requested_time: "2026-12-13T14:00:00" }, ctx({}));
     expect(r).toMatchObject({ status: "handed_to_rep", closing: true, scheduled_time: "2026-12-14T14:00:00+02:00" });
-    expect(r.say_he).toContain("מחר בשתיים");
+    expect(r.say_he).toMatch(/^נציג חוזר רק מיום העסקים הבא, אז העברתי את הבקשה, נציג יחזור מחר בשתיים/); // why tomorrow
+  });
+
+  it("tomorrow asked for itself: no 'from the next business day'", async () => {
+    const r = await ask({ reason: "wants_human", requested_time: "2026-12-14T14:00:00" }, ctx({}));
+    expect(r.say_he).toMatch(/^העברתי את הבקשה/);
   });
 
   it("today, and that hour tomorrow is taken: offered first, said as taken", async () => {

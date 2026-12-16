@@ -301,7 +301,7 @@ export const GENDER_TOOL = {
   name: 'set_customer_gender',
   description:
     'The customer spoke of themselves in the masculine ("אני מעדיף", "אני מסתכל") or the feminine ("אני מעדיפה") and ' +
-    "you don't address them that way, or their gender is unknown: call it once, saying nothing before it, then go on " +
+    "you don't address them that way: call it once, saying nothing before it, then go on " +
     'talking. Its answer has the rules to address them by from then on. Not on the name, not on how others speak.',
   parameters: { type: 'object', properties: { gender: { type: 'string', enum: ['male', 'female'] } }, required: ['gender'], additionalProperties: false },
 };
@@ -1122,6 +1122,8 @@ export class CallAgent extends EventEmitter {
   _setGender(g) {
     const r = this.genderRules?.[g];
     if (!r) return { ok: false, error: 'unknown_gender', message_he: 'רק male או female.' };
+    // unknown from the name: neutral to the end (Guy, 16.12: "מה קרה?" heard as a man's words made "עדן" a man)
+    if (!GENDER_HE[this.gender]) return { ok: false, error: 'gender_stays_neutral', message_he: 'המגדר לא ידוע מהשם: להמשיך בלשון ניטרלית עד סוף השיחה.' };
     if (this.genderSet || g === this.gender) return { ok: true, status: 'already_set', message_he: 'המגדר כבר נקבע בשיחה הזו – להמשיך לפנות לפיו.' };
     // known from the name: one word heard in the other gender isn't enough - a word in noise can be misheard (15.12
     // 09:36: "ענת" got the male rules on a garbled "אני לא מצטרף"). The caller saying it again, in a later turn, is.

@@ -363,16 +363,17 @@ export class PhoneLine extends EventEmitter {
     // and a model: one picked for this test call or for every call (the dashboard), else the line's PHONE_GEMINI_MODEL
     const callModel = PHONE_MODELS.includes(model) ? model : e.model;
     this.callModels.set(callId, callModel);
+    const customerGender = ctx.variables.customer_gender ?? 'unknown'; // as decided for this call
     const setup = buildSetup({
       model: callModel,
       voice: callVoice,
       instructions: buildInstructions(this.root, ctx.variables),
-      tools: [...this.toolDefs, GENDER_TOOL],
+      // a gender unknown from the name stays neutral to the end: a word heard wrong made "עדן" a man (Guy, 16.12)
+      tools: customerGender === 'unknown' ? this.toolDefs : [...this.toolDefs, GENDER_TOOL],
       temperature: e.temperature,
       manualVad: e.manualVad,
     });
     this.fixed.prepare(callVoice); // made while the phone rings, if this voice has none yet
-    const customerGender = ctx.variables.customer_gender ?? 'unknown'; // as decided for this call
     const denoiser = e.denoise ? await createDenoiser() : null;
     if (e.denoise && !denoiser) this.log('noise filter (RNNoise) did not load: this call works by volume', callId);
     // the caller's words over the bot: by meaning, unless the admins turned it off or a service failed lately (then by length)

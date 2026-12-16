@@ -1108,7 +1108,7 @@ describe("call agent", () => {
     agent.end();
   });
 
-  it("the caller speaks of themselves as a man: the bot gets the male rules and reminder, once (Guy, 9.12)", async () => {
+  it("unknown from the name: neutral to the end, the bot can't change it (Guy, 16.12: 'עדן' was made a man)", async () => {
     const live = new FakeLive();
     const rules = { male: { reminder: "זכר", rules: "כללי זכר" }, female: { reminder: "נקבה", rules: "כללי נקבה" } };
     const calls: string[] = [];
@@ -1118,12 +1118,9 @@ describe("call agent", () => {
     live.emit("toolCall", [{ id: "1", name: GENDER_TOOL.name, args: { gender: "male" } }]);
     await wait(10);
     const first = JSON.parse((live.toolResponses.at(-1) as { response: { output: string } }).response.output);
-    expect(first).toMatchObject({ ok: true, status: "set", customer_gender_he: "הוראה פנימית: זכר" });
-    expect(first.message_he).toContain("כללי זכר");
+    expect(first).toMatchObject({ ok: false, error: "gender_stays_neutral" });
+    expect(agent.gender).toBe("unknown");
     expect(calls).toEqual([]); // the line's own tool: not the tools server
-    live.emit("toolCall", [{ id: "2", name: GENDER_TOOL.name, args: { gender: "female" } }]);
-    await wait(10);
-    expect(JSON.parse((live.toolResponses.at(-1) as { response: { output: string } }).response.output)).toMatchObject({ status: "already_set", customer_gender_he: "הוראה פנימית: זכר" });
     agent.end();
   });
 
