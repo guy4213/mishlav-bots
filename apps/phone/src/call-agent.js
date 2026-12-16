@@ -492,7 +492,7 @@ export class CallAgent extends EventEmitter {
     // the caller's sentence ended and Gemini hasn't answered it yet (no word, no tool): { at, span, nudged }
     this.leadReply = null;
     this.tail = null; // a sound around the bot's last words, waiting for its words (_tailCheck)
-    this.heard = []; // what Gemini got of the caller since the bot's last answer began (_exactWords)
+    this.heard = []; // the caller's raw voice in what Gemini got since the bot's last answer began (_exactWords)
     this.heardSamples = 0;
     this.turnCompletedAt = 0;
     this.genderReminder = genderReminder; // added to every tool answer the bot gets (not logged by the server)
@@ -1366,6 +1366,9 @@ export class CallAgent extends EventEmitter {
     if (this.rawRecent.length > RAW_PREROLL_FRAMES) this.rawRecent.shift();
     // noise only (filtered to near silence) or a quiet line: Gemini gets clean silence, so it hears the end of speech
     const frame = (clean ? rms(heard) : level) < SILENCE_RMS ? new Int16Array(samples.length) : heard;
+    // ...and the caller's exact words (_exactWords) are transcribed from the raw voice, not the filtered one: the
+    // filter took the soft start of "אחת עשרה וחצי" - Gemini heard "תשע וחצי", ElevenLabs "12:30" (16.12 09:59)
+    frame.raw = samples;
 
     if (!this.opened && this._openingUsable()) {
       // Before the opening made while ringing plays, Gemini hears silence: it already "said" the opening, so it must
@@ -1836,9 +1839,15 @@ export class CallAgent extends EventEmitter {
       pcm.set(f, o);
       o += f.length;
     }
+    const raw = new Int16Array(pcm.length);
+    o = 0;
+    for (const f of this.inFrames) {
+      raw.set(f.raw ?? f, o);
+      o += f.length;
+    }
     this.inFrames = [];
-    this.heard.push(pcm);
-    this.heardSamples += pcm.length;
+    this.heard.push(raw);
+    this.heardSamples += raw.length;
     while (this.heardSamples - this.heard[0].length >= EXACT_WORDS_MAX_S * PHONE_RATE) this.heardSamples -= this.heard.shift().length;
     if (this.live.ready) this.live.sendAudio(pcmBuffer(pcm), PHONE_RATE);
   }

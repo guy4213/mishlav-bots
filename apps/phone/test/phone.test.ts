@@ -744,6 +744,21 @@ describe("call agent", () => {
       agent.end();
     });
 
+    it("ElevenLabs gets the caller's raw voice, not the filtered one (16.12 09:59: the filter took the start of 'אחת עשרה')", async () => {
+      const live = new FakeLive();
+      const fed: number[] = [];
+      const stream = { ready: true, open() {}, close() {}, begin() {}, audio: (f: Int16Array) => fed.push(...f), finish: async () => "אחת עשרה וחצי" };
+      const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 60_000, overlap: { stream, judge: async () => "continue" } });
+      agent.start(new FakeRtp());
+      const silenced = Object.assign(new Int16Array(160), { raw: new Int16Array(160).fill(300) }); // filtered to silence
+      agent.inFrames.push(silenced, new Int16Array(160).fill(2000));
+      agent._flushToAgent();
+      await agent._exactWords();
+      expect(fed.slice(0, 160).every((v) => v === 300)).toBe(true);
+      expect(fed.slice(160).every((v) => v === 2000)).toBe(true);
+      agent.end();
+    });
+
     it("no hour (asap), another tool, or no transcription: nothing added", async () => {
       const { live, agent, sent } = setup("לא משנה");
       live.emit("toolCall", call("request_human", { reason: "pay_via_rep", asap: true }));
