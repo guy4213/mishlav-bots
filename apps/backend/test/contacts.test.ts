@@ -338,6 +338,25 @@ describe("Supabase contacts: which record, when", () => {
     expect((line.dialed[1] as [string, { voice?: string }])[1].voice).toBe("Laomedeia");
   });
 
+  it("4 Live's extra voices (voices-4.js): offered and taken only while every call runs on 4 Live", async () => {
+    const { store, app } = await setup();
+    const voices = async () => (await app.inject({ method: "GET", url: "/api/admin/voice", headers: AUTH })).json();
+    const save = (voice: string) => app.inject({ method: "POST", url: "/api/admin/voice", headers: AUTH, payload: { voice } });
+    const off = await voices();
+    expect(off).toMatchObject({ live4_on: false, live4_model: "gemini-4-live" });
+    expect(off.voices).toHaveLength(5); // the other models' five, as before
+    expect(off.live4_voices).toEqual(["Sulafat", "Erinome", "Despina", "Autonoe", "Kore"]);
+    expect(off.live4_labels.Sulafat).toContain("מומלץ");
+    const refused = await save("Sulafat"); // every call on 3.1: not taken
+    expect(refused.statusCode).toBe(400);
+    expect(refused.json()).toMatchObject({ error: "voice_needs_live4" });
+    expect(store.voice).toBeNull();
+    store.model = "gemini-4-live";
+    expect((await voices()).live4_on).toBe(true);
+    expect((await save("Sulafat")).json()).toMatchObject({ ok: true, voice: "Sulafat" });
+    expect(store.voice).toBe("Sulafat");
+  });
+
   it("test calls without a contact (a typed number, \"שיחה אליי\") use the picked voice too; 5 voices with their words", async () => {
     const { store, line, app, post } = await setup();
     store.voice = "Achernar";

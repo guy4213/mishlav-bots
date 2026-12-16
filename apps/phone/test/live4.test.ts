@@ -5,6 +5,8 @@ import { CallAgent } from "../src/call-agent.js";
 import { CallAgent4 } from "../src/call-agent-4.js";
 import { buildSetup, DEFAULT_PHONE_MODEL, PHONE_MODELS } from "../src/gemini-live.js";
 import { buildSetup4, GeminiLive4, LIVE4_MODEL } from "../src/gemini-live-4.js";
+import { PHONE_VOICES } from "../src/voices.js";
+import { LIVE4_VOICES, voicesFor } from "../src/voices-4.js";
 
 const tools = [
   { name: "send_purchase_link", description: "d", parameters: { type: "object", properties: {} } },
@@ -26,6 +28,19 @@ describe("3.1 (production): the setup it sends is exactly what it sent before 4 
   it("stays the default model, and runs on its own agent (not 4 Live's)", () => {
     expect(DEFAULT_PHONE_MODEL).toBe("gemini-3.1-flash-live-preview");
     expect(CallAgent4).not.toBe(CallAgent);
+  });
+});
+
+describe("the voices a call may use (voices-4.js): 4 Live's extra ones on 4 Live only", () => {
+  it("3.1 and the other models: the five, as before", () => {
+    expect(PHONE_VOICES).toHaveLength(5);
+    for (const m of PHONE_MODELS.filter((m) => m !== LIVE4_MODEL)) expect(voicesFor(m)).toEqual(PHONE_VOICES);
+    expect(voicesFor(undefined)).toEqual(PHONE_VOICES);
+  });
+
+  it("4 Live: the five and its own, all female classic voices (no voice tied to another language)", () => {
+    expect(voicesFor(LIVE4_MODEL)).toEqual([...PHONE_VOICES, "Sulafat", "Erinome", "Despina", "Autonoe", "Kore"]);
+    expect(LIVE4_VOICES.some((v) => PHONE_VOICES.includes(v))).toBe(false);
   });
 });
 

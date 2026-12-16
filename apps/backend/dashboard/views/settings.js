@@ -3,7 +3,7 @@
 // phone, the pilot's daily limit, the bot's voice and model. Kept in Supabase (dialer_control): a deploy keeps them,
 // used from the next call / the next hand-off. The server enforces admins only (access.ts).
 import { get, post } from "../api.js";
-import { errorState, esc, fmtDateTime, loadingState, toast } from "../ui.js";
+import { errorState, esc, fmtDateTime, live4VoiceOptions, loadingState, toast } from "../ui.js";
 
 /** One save button for a card: posts what `read()` returns to /api/admin/settings. */
 function saver(el, id, read, done) {
@@ -150,8 +150,12 @@ async function voiceCard(el) {
         ${r.voices.map((v) => opt(v, r.voice)).join("")}
       </select></label>
       <div class="row"><button class="btn primary sm" id="ovVoiceSave">שמירה</button>
-        <span class="small muted">חל מהשיחה הבאה. לשמוע קול לפני שבוחרים: שיחת בדיקה במסך "בדיקות".</span></div>
+        <span class="small muted">חל מהשיחה הבאה. לשמוע קול לפני שבוחרים: שיחת בדיקה במסך "בדיקות".${r.live4_on ? " קולות 4 Live – רק כשהמודל בכל השיחות הוא 4 Live." : ""}</span></div>
     </div>`;
+  // 4 Live's extra voices: offered while every call runs on 4 Live (מודל הבוט below)
+  const sel = el.querySelector("#ovVoiceSel");
+  live4VoiceOptions(sel, !!r.live4_on, (r.live4_voices ?? []).map((id) => ({ id, he: r.live4_labels?.[id] ?? "" })), r.voice ?? "");
+  if (r.voice && sel.value !== r.voice) sel.value = r.voice;
   el.querySelector("#ovVoiceSave").onclick = async (e) => {
     const voice = el.querySelector("#ovVoiceSel").value || null;
     e.target.disabled = true;
@@ -167,7 +171,7 @@ async function voiceCard(el) {
 }
 
 /** מודל הבוט (Guy, 1.12): the Gemini Live model for every call - compared on test calls first, then picked here. */
-async function modelCard(el) {
+async function modelCard(el, onSaved = () => {}) {
   const head = `<div class="card-head"><h2>מודל הבוט</h2></div>`;
   let r;
   try {
@@ -191,6 +195,7 @@ async function modelCard(el) {
     try {
       await post("/api/admin/model", { model });
       toast(`המודל נשמר: ${model ? (r.labels?.[model] ?? model) : "ברירת המחדל של השרת"}`, "ok");
+      onSaved(); // the voices offered follow the model (4 Live has more)
     } catch (err) {
       toast(err.message, "bad");
     } finally {
@@ -211,7 +216,7 @@ export default {
     const $r = (id) => root.querySelector(`#${id}`);
     limitCard($r("stLimit"));
     voiceCard($r("stVoice"));
-    modelCard($r("stModel"));
+    modelCard($r("stModel"), () => voiceCard($r("stVoice")));
     let s;
     try {
       s = (await get("/api/admin/settings")).settings;

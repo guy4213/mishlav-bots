@@ -88,6 +88,18 @@ export const h = (html) => {
   return t.content.firstElementChild;
 };
 
+/**
+ * 4 Live's extra voices (apps/phone/src/voices-4.js) in a voice <select>: there while 4 Live is the call's model, taken
+ * out otherwise. One of them picked and taken out: `fallback` is picked instead.
+ */
+export function live4VoiceOptions(select, on, voices, fallback = "") {
+  if (!select) return;
+  const picked = select.value;
+  select.querySelectorAll("option[data-live4]").forEach((o) => o.remove());
+  if (on) select.insertAdjacentHTML("beforeend", voices.map((v) => `<option value="${esc(v.id)}" data-live4>${esc(v.id)} – ${esc(v.he)}</option>`).join(""));
+  select.value = [...select.options].some((o) => o.value === picked) ? picked : fallback;
+}
+
 export const chip = (label, tone = "muted", { dot = false, cls = "" } = {}) =>
   `<span class="chip t-${tone}${dot ? " dot" : ""}${cls ? ` ${cls}` : ""}">${esc(label)}</span>`;
 export const statusChip = (s) => chip(CONTACT_STATUS_HE[s] ?? s ?? "—", STATUS_TONE[s] ?? "muted", { dot: true, cls: s === "in_call" ? "pulse" : "" });

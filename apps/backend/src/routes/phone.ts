@@ -12,6 +12,7 @@
 import type { Alerts } from "../alerts";
 import type { Settings } from "@mishlav/shared";
 import { PHONE_VOICES, VOICE_HE } from "../../../phone/src/voices.js";
+import { LIVE4_MODEL, LIVE4_VOICE_HE, LIVE4_VOICES } from "../../../phone/src/voices-4.js";
 import { MODEL_HE, PHONE_MODELS } from "../../../phone/src/models.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -61,7 +62,8 @@ export interface PhoneRouteDeps {
 // "שיחה אליי": the day the caller is interested in, and a voice to try on this call (any of the bot's voices)
 const SelfDial = z.strictObject({
   day_id: z.string().trim().max(100).optional(),
-  voice: z.enum(PHONE_VOICES as [string, ...string[]]).optional(),
+  // 4 Live's extra voices (voices-4.js) only on a 4 Live call: checked in the route, with the model in use
+  voice: z.enum([...PHONE_VOICES, ...LIVE4_VOICES] as [string, ...string[]]).optional(),
   model: z.enum(PHONE_MODELS as [string, ...string[]]).optional(),
 });
 
@@ -132,6 +134,9 @@ export async function registerPhoneRoutes(app: FastifyInstance, holder: PhoneHol
       // the models to try (Guy, 1.12); model = the one every call uses now
       models: PHONE_MODELS.map((id) => ({ id, he: MODEL_HE[id] })),
       model: (await deps.contacts?.store.botModel?.().catch(() => null)) ?? holder.line?.status().model ?? null,
+      // 4 Live's extra voices, shown when 4 Live is picked for the call
+      live4_model: LIVE4_MODEL,
+      live4_voices: LIVE4_VOICES.map((id) => ({ id, he: LIVE4_VOICE_HE[id] })),
     };
   });
   app.post("/api/me/test-call", async (req, reply) => {
@@ -142,6 +147,10 @@ export async function registerPhoneRoutes(app: FastifyInstance, holder: PhoneHol
     const day = parsed.data.day_id;
     if (day && !upcomingDays().some((d) => d.id === day)) {
       return reply.code(400).send({ ok: false, error: "unknown_day_id", message_he: "אין יום עיון כזה" });
+    }
+    if (parsed.data.voice && LIVE4_VOICES.includes(parsed.data.voice)) {
+      const model = parsed.data.model ?? (await deps.contacts?.store.botModel?.().catch(() => null)) ?? holder.line?.status().model;
+      if (model !== LIVE4_MODEL) return reply.code(400).send({ ok: false, error: "voice_needs_live4", message_he: "הקול הזה זמין רק עם המודל 4 Live" });
     }
     if (!holder.line) {
       return reply.code(409).send({ ok: false, error: "no_phone_line", message_he: `קו הטלפון לא פעיל: ${holder.reason ?? "לא ידוע"}` });

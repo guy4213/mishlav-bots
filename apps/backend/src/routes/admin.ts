@@ -47,6 +47,7 @@ import { ImportFileError, planImport, readGoldExcel } from "../gold-import";
 const IMPORT_MAX_BYTES = 25 * 1024 * 1024;
 const XLSX_TYPES = ["application/octet-stream", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"];
 import { DEFAULT_VOICE, PHONE_VOICES, VOICE_HE } from "../../../phone/src/voices.js";
+import { LIVE4_MODEL, LIVE4_VOICE_HE, LIVE4_VOICES } from "../../../phone/src/voices-4.js";
 import { DEFAULT_PHONE_MODEL, MODEL_HE, PHONE_MODELS } from "../../../phone/src/models.js";
 import { CALL_ID, readTranscript } from "../transcripts";
 import type { PhoneHolder } from "./phone";
@@ -339,20 +340,35 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRoute
 
   // ---- the bot's voice for every call: the team picks it (kept in Supabase, so a deploy keeps it)
   const serverVoice = () => (PHONE_VOICES.includes(env.PHONE_VOICE ?? "") ? env.PHONE_VOICE! : DEFAULT_VOICE);
+  // 4 Live has more voices (voices-4.js): offered, and taken, only while every call runs on 4 Live
+  const live4On = async () => ((await deps.contacts?.botModel?.()) ?? serverModel()) === LIVE4_MODEL;
   app.get("/api/admin/voice", async (_req, reply) => {
     if (!deps.contacts?.botVoice) return reply.code(409).send(noSupabase);
     try {
-      return { ok: true, voice: await deps.contacts.botVoice(), server_voice: serverVoice(), voices: PHONE_VOICES, labels: VOICE_HE };
+      return {
+        ok: true,
+        voice: await deps.contacts.botVoice(),
+        server_voice: serverVoice(),
+        voices: PHONE_VOICES,
+        labels: VOICE_HE,
+        live4_model: LIVE4_MODEL,
+        live4_voices: LIVE4_VOICES,
+        live4_labels: LIVE4_VOICE_HE,
+        live4_on: await live4On(),
+      };
     } catch (err) {
       return supabaseError(reply, err);
     }
   });
-  const VoiceBody = z.strictObject({ voice: z.enum(PHONE_VOICES as [string, ...string[]]).nullable() });
+  const VoiceBody = z.strictObject({ voice: z.enum([...PHONE_VOICES, ...LIVE4_VOICES] as [string, ...string[]]).nullable() });
   app.post("/api/admin/voice", async (req, reply) => {
     if (!deps.contacts?.setBotVoice) return reply.code(409).send(noSupabase);
     const parsed = VoiceBody.safeParse(req.body ?? {});
     if (!parsed.success) return reply.code(400).send({ ok: false, error: "invalid_params", details: z.prettifyError(parsed.error) });
     try {
+      if (parsed.data.voice && LIVE4_VOICES.includes(parsed.data.voice) && !(await live4On())) {
+        return reply.code(400).send({ ok: false, error: "voice_needs_live4", message_he: "הקול הזה זמין רק כשהמודל בכל השיחות הוא 4 Live" });
+      }
       await deps.contacts.setBotVoice(parsed.data.voice);
       return { ok: true, voice: parsed.data.voice, server_voice: serverVoice() };
     } catch (err) {

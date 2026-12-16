@@ -207,6 +207,21 @@ describe("what Mishlav's users may do", () => {
     expect(mayCall("admin", "GET", "/api/admin/something-new")).toBe(true);
   });
 
+  it("4 Live's extra voices on their own test call: offered apart, taken only with 4 Live", async () => {
+    const { login, as, line } = await setup();
+    const dana = as((await login(DANA, "dana-pass-1")).cookie);
+    const info = (await dana.get("/api/me/test-call")).json();
+    expect(info.live4_model).toBe("gemini-4-live");
+    expect(info.live4_voices).toContainEqual({ id: "Sulafat", he: expect.stringContaining("מומלץ") });
+    expect(info.voices).not.toContainEqual(expect.objectContaining({ id: "Sulafat" }));
+    const refused = await dana.post("/api/me/test-call", { voice: "Sulafat" });
+    expect(refused.statusCode).toBe(400);
+    expect(refused.json()).toMatchObject({ error: "voice_needs_live4" });
+    const ok = await dana.post("/api/me/test-call", { voice: "Sulafat", model: "gemini-4-live" });
+    expect(ok.json()).toMatchObject({ ok: true });
+    expect(line.dialed.at(-1)).toMatchObject({ opts: { voice: "Sulafat", model: "gemini-4-live" } });
+  });
+
   it("a test call goes to their own phone only, under their first name; another user can't hang it up", async () => {
     const { login, as, line } = await setup();
     const dana = as((await login(DANA, "dana-pass-1")).cookie);

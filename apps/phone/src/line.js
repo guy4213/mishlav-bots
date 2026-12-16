@@ -11,8 +11,9 @@ import { CallAgent, GENDER_TOOL } from './call-agent.js';
 import { CallAgent4 } from './call-agent-4.js';
 import { geminiTalkSummarizer } from './talk-summary.js';
 import { FixedLines } from './fixed-lines.js';
-import { buildSetup, DEFAULT_PHONE_MODEL, DEFAULT_VOICE, GeminiLive, PHONE_MODELS, PHONE_VOICES } from './gemini-live.js';
+import { buildSetup, DEFAULT_PHONE_MODEL, DEFAULT_VOICE, GeminiLive, PHONE_MODELS } from './gemini-live.js';
 import { buildSetup4, GeminiLive4, LIVE4_MODEL } from './gemini-live-4.js';
+import { voicesFor } from './voices-4.js';
 import { buildInstructions, loadToolDefinitions, ToolsClient } from './mishlav.js';
 import { dialable, maskNumber } from './numbers.js';
 import { usageLine } from './usage.js';
@@ -360,10 +361,11 @@ export class PhoneLine extends EventEmitter {
     const session = await tools.currentSession();
     if (session && session.provider !== 'C') this.log(`⚠ the active test session is for provider ${session.provider}, this line is C`, callId);
     const ctx = await tools.callContext({ scenario, firstName: name, dayId: day, gender, notes });
-    // a voice picked for this test call (the dashboard), else the line's
-    const callVoice = PHONE_VOICES.includes(voice) ? voice : e.voice;
-    // and a model: one picked for this test call or for every call (the dashboard), else the line's PHONE_GEMINI_MODEL
+    // a model: one picked for this test call or for every call (the dashboard), else the line's PHONE_GEMINI_MODEL
     const callModel = PHONE_MODELS.includes(model) ? model : e.model;
+    // and a voice picked for this test call or every call (the dashboard), else the line's: one of the model's voices
+    // (voices.js; 4 Live has more, voices-4.js)
+    const callVoice = voicesFor(callModel).includes(voice) ? voice : e.voice;
     this.callModels.set(callId, callModel);
     const customerGender = ctx.variables.customer_gender ?? 'unknown'; // as decided for this call
     // Gemini 4 Live runs on its own files (gemini-live-4.js, call-agent-4.js), fully apart: every other model as before

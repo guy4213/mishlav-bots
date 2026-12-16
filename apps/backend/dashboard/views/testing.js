@@ -4,7 +4,7 @@ import { get, post } from "../api.js";
 import { live, refreshLive, subscribe } from "../live.js";
 import {
   CONTACT_STATUS_HE, esc, every, fmtDateTime, GENDER_HE, ls, notesHtml, outcomeLabel, PHONE_COL, REP_REASON_HE, setFollowing,
-  TOOL_HE, toolItem, chip,
+  TOOL_HE, toolItem, chip, live4VoiceOptions,
 } from "../ui.js";
 import { mountGoldCard } from "./gold.js";
 
@@ -69,12 +69,25 @@ export default {
       </div>
       <div class="card" id="phGold" style="margin-top:16px"></div>`;
     const $ = (id) => root.querySelector(`#${id}`);
+    // 4 Live's extra voices: offered while the call's model is 4 Live (picked here, or for every call in הגדרות)
+    let voiceInfo = null;
+    const syncLive4 = () => {
+      if (!voiceInfo?.live4_voices) return;
+      const model = $("phModel")?.value;
+      const on = model ? model === voiceInfo.live4_model : voiceInfo.live4_on;
+      live4VoiceOptions($("phVoice"), on, voiceInfo.live4_voices.map((id) => ({ id, he: voiceInfo.live4_labels?.[id] ?? "" })));
+    };
     get("/api/admin/voice")
-      .then((r) => $("phVoice")?.insertAdjacentHTML("beforeend", r.voices.map((v) => `<option value="${esc(v)}">${esc(v)} – ${esc(r.labels?.[v] ?? "")}</option>`).join("")))
+      .then((r) => {
+        voiceInfo = r;
+        $("phVoice")?.insertAdjacentHTML("beforeend", r.voices.map((v) => `<option value="${esc(v)}">${esc(v)} – ${esc(r.labels?.[v] ?? "")}</option>`).join(""));
+        syncLive4();
+      })
       .catch(() => {}); // no Supabase: the server's voice only
     get("/api/admin/model")
       .then((r) => $("phModel")?.insertAdjacentHTML("beforeend", r.models.map((m) => `<option value="${esc(m)}">${esc(r.labels?.[m] ?? m)}</option>`).join("")))
       .catch(() => {});
+    $("phModel")?.addEventListener("change", syncLive4);
     const reloadGold = mountGoldCard($("phGold"));
     // a test WhatsApp: the approved template with a real study day and its link, without a call
     $("waNumber").value = (() => { try { return localStorage.getItem("mishlav_phone") ?? ""; } catch { return ""; } })();

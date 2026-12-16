@@ -3,7 +3,7 @@
 // doesn't touch any contact or Gold (apps/backend/src/routes/phone.ts /api/me/test-call).
 import { get, post } from "../api.js";
 import { live, refreshLive, subscribe } from "../live.js";
-import { conversationHtml, emptyState, errorState, esc, every, loadingState, setFollowing } from "../ui.js";
+import { conversationHtml, emptyState, errorState, esc, every, live4VoiceOptions, loadingState, setFollowing } from "../ui.js";
 
 let stops = [];
 
@@ -25,7 +25,7 @@ export default {
       $("stCard").innerHTML = errorState(e.message);
       return;
     }
-    const { phone, days, voices = [], voice, models = [], model } = S.info;
+    const { phone, days, voices = [], voice, models = [], model, live4_model, live4_voices = [] } = S.info;
     $("stCard").innerHTML = `<div class="card-head"><h2>📞 הבוט יתקשר אליך</h2></div>
       <div class="card-body stack">
         <div id="stLine"></div>
@@ -92,6 +92,11 @@ export default {
       refreshLive();
     };
     $("stHangup").onclick = async () => { await post("/api/me/hangup").catch(() => {}); refreshLive(); };
+
+    // 4 Live's extra voices: offered while 4 Live is picked for this call
+    const syncLive4 = () => live4VoiceOptions($("stVoice"), $("stModel")?.value === live4_model, live4_voices, voice ?? "");
+    $("stModel")?.addEventListener("change", syncLive4);
+    syncLive4();
 
     if (!days.length) $("stDay").closest("label").insertAdjacentHTML("afterend", emptyState("אין ימי עיון קרובים", "", "calendar", true));
     stops = [subscribe(onLive), every(1500, follow)];
