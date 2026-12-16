@@ -6,6 +6,7 @@
  * "another day" on its own (it once answered "is there another date?" with the Zoom days of other topics).
  */
 import { genderFactHe, type Gender } from "./gender";
+import { repHoursHe } from "./tools/closings";
 import { datesHe, type KnowledgeBase, spokenDatesHe, type StudyDay, timeRangeHe } from "./knowledge";
 
 export const TZ = "Asia/Jerusalem";
@@ -178,6 +179,8 @@ export function buildCallVariables(
     spoken_name?: string;
     /** the prompt's address rules for this gender (addressRulesHe) */
     address_rules?: string;
+    /** the reps' hours (settings business_hours): the bot said "אפשר ביום שישי" not knowing them (16.12 17:45) */
+    business_hours?: { days: readonly string[]; open: string; close: string };
   },
   now: Date,
 ): CallVariables {
@@ -197,7 +200,8 @@ export function buildCallVariables(
     current_datetime: currentDatetimeHe(now),
     customer_context:
       `${genderFactHe(firstName, gender, input.first_name ? input.spoken_name : undefined)}${notes} ${buildCustomerContext(kb, dayId || undefined, now, !!notes)}` +
-      (input.catalog_ready === false ? " אין כרגע אפשרות לשלוח בוואטסאפ את הרשימה של כל ימי העיון." : ""),
+      (input.catalog_ready === false ? " אין כרגע אפשרות לשלוח בוואטסאפ את הרשימה של כל ימי העיון." : "") +
+      (input.business_hours ? ` נציג חוזר ללקוח רק בשעות הפעילות: ${repHoursHe(input.business_hours)} – לא בשעה אחרת ולא באותו יום.` : ""),
     day_catalog: buildDayCatalog(kb, now),
     customer_gender: gender,
     address_rules: input.address_rules ?? "",

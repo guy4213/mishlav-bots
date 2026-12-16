@@ -1,6 +1,7 @@
 import {
   businessDaysLater,
   ceilToMinutes,
+  closedReason,
   firstFreeSlot,
   type ClosedReason,
   formatHebrew,
@@ -35,6 +36,7 @@ import {
   SAY_CATALOG_SENT_SHORT,
   sayHandedToRepAt,
   dayHe,
+  repHoursHe,
   whenHe,
 } from "./closings";
 
@@ -470,6 +472,11 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
         ctx.sentDays?.add(ASKED_TODAY);
         return askAnotherDay();
       }
+      // a day the reps don't work (Friday): the caller hears their days and hours and picks again (Guy, 16.12)
+      if (closedReason(day, ctx.settings.business_hours) && !ctx.sentDays?.has(ASKED_HOURS)) {
+        ctx.sentDays?.add(ASKED_HOURS);
+        return askWithinHours(ctx);
+      }
       return {
         ok: true,
         status: "ask_hour",
@@ -497,6 +504,19 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
       const check = checkTime(r.scheduled, ctx, input);
       if (check) return check;
       return { ok: true, status: "handed_to_rep", ...dayNote, ...fields(r.scheduled), ...closing(sayHandedToRepAt(r.scheduled, ctx.now(), tz(ctx))) };
+    }
+    // today ("עוד 5 דקות", also after 17:00): the caller says which day - checked before the hours, so it isn't
+    // moved to tomorrow at 9:00 on its own (16.12 17:43)
+    const requested = parseRequestedTime(r.requestedIso, tz(ctx));
+    if (rules.nextDayOnly && requested && sameLocalDay(requested, ctx.now(), tz(ctx)) && !ctx.sentDays?.has(ASKED_TODAY)) {
+      ctx.sentDays?.add(ASKED_TODAY);
+      return askAnotherDay();
+    }
+    // a day or hour the reps don't work (Friday, 20:00): the caller hears the real days and hours and picks again -
+    // the bot once said Friday was fine, then the line moved it to Sunday 9:00 with no reason (16.12)
+    if (r.kind === "alternative" && (r.reason === "outside_business_hours" || r.reason === "non_working_day") && !ctx.sentDays?.has(ASKED_HOURS)) {
+      ctx.sentDays?.add(ASKED_HOURS);
+      return askWithinHours(ctx);
     }
     const at = repCallbackTime(r.scheduled, ctx.now(), ctx.settings.business_hours, rules);
     // outside business hours etc.: the alternative already keeps the rep rules, so the next call isn't moved again
@@ -549,6 +569,18 @@ const askAnotherDay = (): ToolResponse => ({
   message_he: "עוד לא נרשם. לומר ללקוח את המשפט שב-say_he, מילה במילה, ולחכות לתשובה. אחרי שענה – לקרוא שוב עם המועד שאמר, או עם asap אם לא משנה לו.",
 });
 const ASKED_TODAY = "#rep-asked-today";
+const ASKED_HOURS = "#rep-asked-hours";
+const askWithinHours = (ctx: ToolContext): ToolResponse => ({
+  ok: true,
+  status: "ask_within_hours",
+  say_he: `${repHoursHe(ctx.settings.business_hours)}. מתי נוח שיחזרו?`,
+  message_he: "עוד לא נרשם. לומר ללקוח את המשפט שב-say_he, מילה במילה, ולחכות לתשובה. אחרי שענה – לקרוא שוב עם המועד שאמר, או עם asap אם לא משנה לו.",
+});
+const sameLocalDay = (a: Date, b: Date, zone: string) => {
+  const x = toLocalParts(a, zone);
+  const y = toLocalParts(b, zone);
+  return x.year === y.year && x.month === y.month && x.day === y.day;
+};
 
 /** "As soon as possible": the first business time after the minimum lead - the next business day's opening when
  * the rule says so (not the same hour tomorrow). */

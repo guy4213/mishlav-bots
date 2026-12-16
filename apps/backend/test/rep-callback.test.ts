@@ -81,9 +81,26 @@ describe("a rep's callback time", () => {
     expect(far).toMatchObject({ status: "alternative", reason: "taken", scheduled_time: "2026-12-14T14:40:00+02:00" });
   });
 
-  it("outside business hours: the alternative already keeps the rep rules", async () => {
-    const r = await ask({ reason: "wants_human", requested_time: "2026-12-13T20:00:00" }, ctx({ taken: [local(12, 14, 9)] }));
-    expect(r).toMatchObject({ status: "alternative", reason: "outside_business_hours", scheduled_time: "2026-12-14T09:05:00+02:00" });
+  it("outside business hours: the reps' days and hours first (Guy, 16.12); again - the alternative keeps the rep rules", async () => {
+    const c = { ...ctx({ taken: [local(12, 15, 9)] }), sentDays: new Set<string>() } as ToolContext;
+    const r = await ask({ reason: "wants_human", requested_time: "2026-12-14T20:00:00" }, c);
+    expect(r).toMatchObject({ status: "ask_within_hours" });
+    expect(r.say_he).toBe("הנציגים עובדים בימים ראשון עד חמישי, מתשע בבוקר עד חמש אחר הצהריים. מתי נוח שיחזרו?");
+    expect(r).not.toHaveProperty("scheduled_time");
+    const again = await ask({ reason: "wants_human", requested_time: "2026-12-14T20:00:00" }, c);
+    expect(again).toMatchObject({ status: "alternative", reason: "outside_business_hours", scheduled_time: "2026-12-15T09:05:00+02:00" });
+  });
+
+  it("Friday: the reps' days and hours, not booked on its own (16.12: the bot said Friday was fine)", async () => {
+    const c = { ...ctx({}), sentDays: new Set<string>() } as ToolContext;
+    expect(await ask({ reason: "wants_human", requested_time: "2026-12-18T14:00:00" }, c)).toMatchObject({ status: "ask_within_hours" });
+    const day = { ...ctx({}), sentDays: new Set<string>() } as ToolContext;
+    expect(await ask({ reason: "wants_human", day_only: "2026-12-18" }, day)).toMatchObject({ status: "ask_within_hours" });
+  });
+
+  it("today after closing time ('עוד 5 דקות' at 17:43): asked for another day, not moved to tomorrow at 9:00", async () => {
+    const late = { ...ctx({}), now: () => local(12, 13, 17, 43), sentDays: new Set<string>() } as ToolContext;
+    expect(await ask({ reason: "wants_human", in_minutes: 5 }, late)).toMatchObject({ status: "ask_another_day" });
   });
 
   it("asap: the first free time is noted, the sentence stays 'בהקדם'", async () => {
@@ -195,10 +212,11 @@ describe("the customer's time is checked against their exact words before it is 
   });
 
   it("a time the server proposed (outside business hours): ours - booked at once", async () => {
-    const c = onCall({ taken: [local(12, 14, 9)] }, "כן, מתאים");
-    const alt = await ask({ reason: "wants_human", requested_time: "2026-12-13T20:00:00" }, c);
-    expect(alt).toMatchObject({ status: "alternative", scheduled_time: "2026-12-14T09:05:00+02:00" });
-    expect(await ask({ reason: "wants_human", requested_time: "2026-12-14T09:05:00" }, c)).toMatchObject({ status: "handed_to_rep" });
+    const c = onCall({ taken: [local(12, 15, 9)] }, "כן, מתאים");
+    c.sentDays?.add("#rep-asked-hours"); // the reps' hours were said already
+    const alt = await ask({ reason: "wants_human", requested_time: "2026-12-14T20:00:00" }, c);
+    expect(alt).toMatchObject({ status: "alternative", scheduled_time: "2026-12-15T09:05:00+02:00" });
+    expect(await ask({ reason: "wants_human", requested_time: "2026-12-15T09:05:00" }, c)).toMatchObject({ status: "handed_to_rep" });
   });
 
   it("another course with a time: checked the same way, then noted (the call goes on)", async () => {

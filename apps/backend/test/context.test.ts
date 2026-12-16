@@ -50,6 +50,8 @@ describe("GET /test/context", () => {
     expect(Object.keys(variables).sort()).toEqual(["address_rules", "bot_name", "current_datetime", "customer_context", "customer_gender", "day_catalog", "first_name", "interested_day_id"]);
     expect(variables).toMatchObject({ first_name: "דנה", bot_name: "נועה", interested_day_id: "2027-05-17-hotel" });
     expect(variables.customer_context).toContain("יום פרונטלי במלון");
+    // the reps' days and hours, from settings (16.12: the bot said Friday was fine)
+    expect(variables.customer_context).toContain("נציג חוזר ללקוח רק בשעות הפעילות: הנציגים עובדים בימים ראשון עד חמישי, מתשע בבוקר עד חמש אחר הצהריים");
   });
 
   it("defaults without a scenario, query overrides, unknown scenario 404, needs the secret", async () => {

@@ -64,6 +64,19 @@ export function timeHe(hour: number, minute: number): string {
   return minute ? `${h} ו${minutesHe(minute)} ${partOfDayHe(hour)}` : `${h} ${partOfDayHe(hour)}`;
 }
 
+const DAY_NAME_HE: Record<string, string> = { sun: "ראשון", mon: "שני", tue: "שלישי", wed: "רביעי", thu: "חמישי", fri: "שישי", sat: "שבת" };
+
+/** "הנציגים עובדים בימים ראשון עד חמישי, מתשע בבוקר עד חמש אחר הצהריים" - from settings, in words (the voice). */
+export function repHoursHe(bh: { days: readonly string[]; open: string; close: string }): string {
+  const d = bh.days.map((x) => DAY_NAME_HE[x] ?? x);
+  const days = d.length > 2 ? `${d[0]} עד ${d[d.length - 1]}` : d.join(" ו");
+  const t = (hhmm: string) => {
+    const [h, m] = hhmm.split(":").map(Number);
+    return timeHe(h!, m!);
+  };
+  return `הנציגים עובדים בימים ${days}, מ${t(bh.open)} עד ${t(bh.close)}`;
+}
+
 /** "היום" / "מחר" / "ביום ראשון, 20 בדצמבר" — a day without an hour, as said on the phone. */
 export function dayHe(t: Date, now: Date, tz: string): string {
   const p = toLocalParts(t, tz);

@@ -123,6 +123,7 @@ export async function registerTestRoutes(app: FastifyInstance, deps: TestRouteDe
         // the list on WhatsApp is offered only once its Texter template and link are set (settings whatsapp.catalog)
         catalog_ready: deps.settings ? docTemplateValues(deps.settings.whatsapp.catalog, null) !== null : undefined,
         address_rules: addressRulesHe(deps.addressDir, gender),
+        business_hours: deps.settings?.business_hours,
       },
       deps.now(),
     );
