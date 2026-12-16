@@ -1509,6 +1509,14 @@ describe("call agent", () => {
     expect(out).toMatchObject({ status: "asked_another_day" });
     expect(out).not.toHaveProperty("say_he");
     expect(agent.toolReply).toBeNull(); // the bot owes nothing: it waits for the caller
+    // Gemini says it again anyway (16.12 16:18): not played, not written
+    const queued = agent.queued;
+    live.emit("audio", Buffer.alloc(4800, 1));
+    live.emit("outputTranscript", "נציג חוזר רק מיום העסקים הבא.");
+    await wait(10);
+    expect(agent.queued).toBeLessThanOrEqual(queued);
+    expect(lines.filter((l) => l.who === "agent")).toHaveLength(1);
+    expect(lines.some((l) => /not played - it waits for the caller/.test(l.text))).toBe(true);
     agent.end();
   });
 

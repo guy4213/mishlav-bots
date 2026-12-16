@@ -121,6 +121,9 @@ const TOOL_SILENT_NOTE_MS = 4000;
 // ...and this long, its turn still open and silent: told to answer the caller (16.12 15:53: it sat 10 s in an open turn
 // after "ask another day", and the cue on a closed turn never came - the caller said "הלו" first)
 const TOOL_SILENT_CUE_MS = 3000;
+// After the line asked "מתי נוח – מחר, או ביום אחר?" itself: Gemini's words aren't played until the caller answers, or
+// this long after the question ended (a caller who says nothing still hears the bot then)
+const QUIET_AFTER_FIXED_MS = 8000;
 // A caller's turn this long (from its first voice to its last) is a sentence the bot must answer (_answerLead);
 // shorter ones are left to the reply check (a "כן") or are a sound the bot rightly lets go (a cough, the car)
 const LEAD_SENTENCE_MS = 700;
@@ -492,6 +495,7 @@ export class CallAgent extends EventEmitter {
     // a tool's answer was sent and Gemini hasn't said a word since: { at, nudged, noted } (_answerTool)
     this.toolReply = null;
     this.contextTokens = 0; // the last turn's context (_watchContext)
+    this.quietAfterFixed = null; // { until, noted }: Gemini's words not played after the line's own question
     this.turnStartAt = 0;
     this.inOpening = false; // the opening plays: a "הלו" over it doesn't cut it (OPENING_BARGE_MS)
     // the caller's sentence ended and Gemini hasn't answered it yet (no word, no tool): { at, span, nudged }
@@ -744,6 +748,7 @@ export class CallAgent extends EventEmitter {
       this.toolReply = null; // Gemini speaks: it answered the tool (played or not)
       this.leadReply = null; // and the caller
       if (this.droppingCutTurn) return; // the rest of the answer the caller cut
+      if (this._quietAfterFixed()) return; // the line asked the question itself: Gemini's own words aren't played
       if (this.tailCut) return; // after a question that waits (_stopAfterQuestion)
       if (this.ended || this.ending?.voicemail || this.ending?.mute) return; // voicemail: the bot says nothing
       if (this._afterGoodbye()) return;
@@ -773,7 +778,7 @@ export class CallAgent extends EventEmitter {
         return;
       }
       this.genTurn += text;
-      if (this.droppingCutTurn || this.tailCut) return;
+      if (this.droppingCutTurn || this.tailCut || this._quietAfterFixed()) return;
       // a reply that isn't played (voicemail, or the goodbye again after end_call) isn't written either: it showed
       // the closing sentence twice in the transcript although the caller heard it once
       if (this.ending?.voicemail || this.ending?.mute) return;
@@ -1218,6 +1223,8 @@ export class CallAgent extends EventEmitter {
     this.lastAudioAt = performance.now();
     for (let i = 0; i < audio.length; i += FRAME_SAMPLES) this._play(audio.subarray(i, i + FRAME_SAMPLES));
     this.emit('line', { who: 'agent', text: SAY_ANOTHER_DAY });
+    // Gemini said it again right after (16.12 16:18): until the caller answers (or a while after it), not played
+    this.quietAfterFixed = { until: performance.now() + (audio.length / PHONE_RATE) * 1000 + QUIET_AFTER_FIXED_MS, noted: false };
     return {
       ok: true,
       status: 'asked_another_day',
@@ -1225,6 +1232,21 @@ export class CallAgent extends EventEmitter {
         `עוד לא נרשם. המשפט כבר נאמר ללקוח בקול: «${SAY_ANOTHER_DAY}». לא לומר כלום עכשיו – לחכות לתשובה שלו, ` +
         'ואז לקרוא שוב עם המועד שאמר, או עם asap אם לא משנה לו.',
     };
+  }
+
+  /** Gemini's answer right after a question the line asked itself (_sayAnotherDay): dropped until the caller answers. */
+  _quietAfterFixed() {
+    const q = this.quietAfterFixed;
+    if (!q) return false;
+    if (performance.now() > q.until) {
+      this.quietAfterFixed = null;
+      return false;
+    }
+    if (!q.noted) {
+      q.noted = true;
+      this.emit('line', { who: 'note', text: "Gemini spoke after the line's own question: not played - it waits for the caller" });
+    }
+    return true;
   }
 
   /**
@@ -1533,6 +1555,7 @@ export class CallAgent extends EventEmitter {
   _turnStart() {
     if (!this.manualVad || this.inTurn) return;
     this.inTurn = true;
+    this.quietAfterFixed = null; // the caller answers: the bot answers them
     this.turnStartAt = performance.now();
     this.longTurnNoted = false;
     this.leadReply = null; // a new turn: its own end decides

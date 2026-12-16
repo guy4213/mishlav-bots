@@ -5,6 +5,7 @@ import {
   type ClosedReason,
   formatHebrew,
   formatLocalIso,
+  fromLocal,
   nextBusinessDayStart,
   nextOpenSlot,
   parseRequestedTime,
@@ -33,6 +34,7 @@ import {
   sayCatalogSent,
   SAY_CATALOG_SENT_SHORT,
   sayHandedToRepAt,
+  dayHe,
   whenHe,
 } from "./closings";
 
@@ -459,6 +461,24 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
       const at = rules ? repCallbackTime(asapBase(ctx, rules), ctx.now(), ctx.settings.business_hours, rules) : null;
       return { ok: true, status: "handed_to_rep", ...dayNote, ...(at ? scheduledFields(at, ctx) : {}), ...closing(SAY_HANDED_TO_REP) };
     }
+    if (input.day_only !== undefined) {
+      // a day without an hour ("ביום ראשון"): the caller says the hour - not one Gemini makes up (16.12: 09:00)
+      const [y, m, d] = input.day_only.split("-").map(Number);
+      const day = fromLocal(y!, m!, d!, 12, 0, tz(ctx));
+      const today = rules?.nextDayOnly && day.getTime() < nextBusinessDayStart(ctx.now(), ctx.settings.business_hours).getTime();
+      if (today && !ctx.sentDays?.has(ASKED_TODAY)) {
+        ctx.sentDays?.add(ASKED_TODAY);
+        return askAnotherDay();
+      }
+      return {
+        ok: true,
+        status: "ask_hour",
+        say_he: `באיזו שעה נוח שנציג יחזור ${dayHe(day, ctx.now(), tz(ctx))}?`,
+        message_he:
+          "עוד לא נרשם. לומר ללקוח את המשפט שב-say_he, מילה במילה, ולחכות לתשובה. " +
+          "אחרי שענה – לקרוא שוב עם requested_time (היום הזה והשעה שאמר), או עם asap אם לא משנה לו.",
+      };
+    }
     if (input.requested_time === undefined && input.in_minutes === undefined) {
       // no time yet: on a real call the bot asked "when?" and handed off in the same breath, then hung up
       return {
@@ -496,12 +516,7 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
       // today isn't possible: the caller says when tomorrow or another day suits them - the line doesn't pick the hour
       // ("עוד 10 דקות" became tomorrow at that hour, which may not suit them: Guy, 16.12)
       ctx.sentDays?.add(ASKED_TODAY);
-      return {
-        ok: true,
-        status: "ask_another_day",
-        say_he: `${REP_NEXT_DAY_SAY}. מתי נוח שיחזור – מחר, או ביום אחר?`,
-        message_he: "עוד לא נרשם. לומר ללקוח את המשפט שב-say_he, מילה במילה, ולחכות לתשובה. אחרי שענה – לקרוא שוב עם המועד שאמר, או עם asap אם לא משנה לו.",
-      };
+      return askAnotherDay();
     }
     if (shift === 0 || (dayMoved && clock(at) === clock(r.scheduled))) {
       const check = checkTime(at, ctx, input);
@@ -526,6 +541,13 @@ const CALLBACK_TAKEN_WHY = "בשעה הזו כבר קבועות שיחות אח�
 
 const REP_TAKEN_WHY = "במועד הזה הנציגים כבר תפוסים.";
 const REP_NEXT_DAY_SAY = "נציג חוזר רק מיום העסקים הבא";
+/** Today isn't possible: the caller says when tomorrow or another day suits them (the line plays it: fixed-lines.js). */
+const askAnotherDay = (): ToolResponse => ({
+  ok: true,
+  status: "ask_another_day",
+  say_he: `${REP_NEXT_DAY_SAY}. מתי נוח שיחזור – מחר, או ביום אחר?`,
+  message_he: "עוד לא נרשם. לומר ללקוח את המשפט שב-say_he, מילה במילה, ולחכות לתשובה. אחרי שענה – לקרוא שוב עם המועד שאמר, או עם asap אם לא משנה לו.",
+});
 const ASKED_TODAY = "#rep-asked-today";
 
 /** "As soon as possible": the first business time after the minimum lead - the next business day's opening when

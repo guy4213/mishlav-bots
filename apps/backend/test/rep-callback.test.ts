@@ -40,6 +40,17 @@ describe("a rep's callback time", () => {
     expect(r.say_he).toMatch(/^מעולה, נציג יחזור מחר בשתיים .*, כמו שסיכמנו\./); // the next business day was said already
   });
 
+  it("a day without an hour ('ביום ראשון'): not booked, the caller is asked the hour (16.12: 09:00 was made up)", async () => {
+    const c = { ...ctx({}), sentDays: new Set<string>() } as ToolContext;
+    const r = await ask({ reason: "pay_via_rep", day_only: "2026-12-20" }, c);
+    expect(r).toMatchObject({ status: "ask_hour" });
+    expect(r.say_he).toMatch(/^באיזו שעה נוח שנציג יחזור ביום ראשון, 20 בדצמבר\?$/);
+    expect(r).not.toHaveProperty("scheduled_time");
+    expect((await ask({ reason: "pay_via_rep", day_only: "2026-12-14" }, c)).say_he).toBe("באיזו שעה נוח שנציג יחזור מחר?");
+    // today: from the next business day first
+    expect(await ask({ reason: "pay_via_rep", day_only: "2026-12-13" }, c)).toMatchObject({ status: "ask_another_day" });
+  });
+
   it("tomorrow asked for itself: no 'from the next business day'", async () => {
     const r = await ask({ reason: "wants_human", requested_time: "2026-12-14T14:00:00" }, ctx({}));
     expect(r.say_he).toMatch(/^מעולה, נציג יחזור מחר בשתיים/);

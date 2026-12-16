@@ -51,14 +51,21 @@ export function buildToolInputSchemas(opts: ToolSchemaOptions) {
       "Only when the customer said a specific hour: ISO 8601 date-time (Asia/Jerusalem local time), exactly the hour and minutes they said - never rounded, never made up",
     ),
     in_minutes: inMinutes().describe("When the customer says \"in N minutes\": just N. Use instead of requested_time"),
+    // 16.12: "ביום ראשון" alone was booked for 09:00, an hour Gemini made up - the server asks the hour now
+    day_only: z
+      .string()
+      .trim()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .optional()
+      .describe("The customer named a day but no hour (\"ביום ראשון\", \"מחר\"): that date only, YYYY-MM-DD. Never requested_time with an hour they didn't say. The server asks them the hour"),
     asap: z
       .literal(true)
       .optional()
       .describe("Only after the customer ANSWERED without a specific hour (\"לא משנה\", \"מתי שנוח\", \"מחר, לא יודע מתי\", \"שפשוט יתקשר\"). Alone - never with requested_time. Never before they answered"),
     note: note(),
   };
-  const atMostOne = (v: { requested_time?: string; in_minutes?: number; asap?: true }) =>
-    [v.requested_time, v.in_minutes, v.asap].filter((x) => x !== undefined).length <= 1;
+  const atMostOne = (v: { requested_time?: string; in_minutes?: number; day_only?: string; asap?: true }) =>
+    [v.requested_time, v.in_minutes, v.day_only, v.asap].filter((x) => x !== undefined).length <= 1;
   const requestHuman = opts.captureDictatedDetails
     ? z.strictObject({
         reason,
@@ -131,7 +138,7 @@ export function buildToolInputSchemas(opts: ToolSchemaOptions) {
       .refine((v) => (v.requested_time === undefined) !== (v.in_minutes === undefined), {
         message: "pass exactly one of requested_time or in_minutes",
       }),
-    request_human: requestHuman.refine(atMostOne, { message: "pass at most one of requested_time, in_minutes or asap" }),
+    request_human: requestHuman.refine(atMostOne, { message: "pass at most one of requested_time, in_minutes, day_only or asap" }),
     end_call: z.strictObject({
       reason: EndCallReason.optional().describe("Why the call ends"),
       customer_said: customerSaid(),

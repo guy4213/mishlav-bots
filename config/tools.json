@@ -211,6 +211,11 @@
             "minimum": 1,
             "maximum": 600
           },
+          "day_only": {
+            "description": "The customer named a day but no hour (\"ביום ראשון\", \"מחר\"): that date only, YYYY-MM-DD. Never requested_time with an hour they didn't say. The server asks them the hour",
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
           "asap": {
             "description": "Only after the customer ANSWERED without a specific hour (\"לא משנה\", \"מתי שנוח\", \"מחר, לא יודע מתי\", \"שפשוט יתקשר\"). Alone - never with requested_time. Never before they answered",
             "type": "boolean",

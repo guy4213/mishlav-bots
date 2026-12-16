@@ -64,6 +64,15 @@ export function timeHe(hour: number, minute: number): string {
   return minute ? `${h} ו${minutesHe(minute)} ${partOfDayHe(hour)}` : `${h} ${partOfDayHe(hour)}`;
 }
 
+/** "היום" / "מחר" / "ביום ראשון, 20 בדצמבר" — a day without an hour, as said on the phone. */
+export function dayHe(t: Date, now: Date, tz: string): string {
+  const p = toLocalParts(t, tz);
+  const today = toLocalParts(now, tz);
+  if (dateKey(p) === dateKey(today)) return "היום";
+  if (dateKey(p) === dateKey(addDays(today, 1))) return "מחר";
+  return `ב${new Intl.DateTimeFormat("he-IL", { timeZone: tz, weekday: "long", day: "numeric", month: "long" }).format(t)}`;
+}
+
 /** "היום בשלוש ועשרה בצהריים" / "מחר בעשר בבוקר" / "ביום שלישי, 24 בנובמבר, בעשר בבוקר" — as said on the phone. */
 export function whenHe(t: Date, now: Date, tz: string): string {
   const p = toLocalParts(t, tz);
