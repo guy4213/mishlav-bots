@@ -1159,7 +1159,7 @@ describe("call agent", () => {
     live.emit("outputTranscript", 'אז סיכמנו על יום העיון בזום בפברואר, ויום העיון הפרונטלי בנובמבר. ככה את משלימה את כל ההשתלמות השנתית. ההרשמה תתבצע באופן פרטי או דרך החברה?');
     live.emit("turnComplete");
     await wait(10);
-    live.emit("usage", { promptTokenCount: 500 });
+    live.emit("usage", { promptTokenCount: 850 });
     await wait(10);
     expect(live.sent).toEqual([]); // far from the trim
     live.emit("usage", { promptTokenCount: 1200 });
@@ -1174,6 +1174,25 @@ describe("call agent", () => {
     live.emit("usage", { promptTokenCount: 1300 });
     await wait(20);
     expect(live.sent).toHaveLength(1); // once, not every turn
+    agent.end();
+  });
+
+  it("a tool turn's usage counts the context twice (16.12 16:35: 18,361 -> 37,642): no summary, the log says so", async () => {
+    const live = new FakeLive();
+    const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 60_000, memoryNoteTokens: 30000 });
+    agent.start(new FakeRtp());
+    const lines: string[] = [];
+    agent.on("line", (l: { text: string }) => lines.push(l.text));
+    live.emit("usage", { promptTokenCount: 18361 });
+    live.emit("usage", { promptTokenCount: 37642 });
+    await wait(10);
+    expect(live.sent).toEqual([]); // the context is ~18,800, far from the trim
+    expect(agent.contextTokens).toBe(18821);
+    expect(lines.some((t) => /billed 37642 for 2 generations/.test(t))).toBe(true);
+    live.emit("usage", { promptTokenCount: 57000 }); // three generations
+    await wait(10);
+    expect(agent.contextTokens).toBe(19000);
+    expect(live.sent).toEqual([]);
     agent.end();
   });
 
@@ -1196,7 +1215,7 @@ describe("call agent", () => {
     expect(live.sent[0]).toContain("- הלקוחה רוצה זום בפברואר");
     expect(live.sent[0]).toContain("לא לומר ללקוח שקיבלת סיכום");
     expect(live.sent[0]).not.toContain("סוכם על:"); // the summary has the days: not the line's older line
-    live.emit("usage", { promptTokenCount: 400 }); // trimmed
+    live.emit("usage", { promptTokenCount: 800 }); // trimmed
     fail = true;
     live.emit("usage", { promptTokenCount: 1050 }); // near it again
     await wait(30);

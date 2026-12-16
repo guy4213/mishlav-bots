@@ -1328,12 +1328,18 @@ export class CallAgent extends EventEmitter {
 
   /** Each turn's usage: the context nears the trim -> one reminder of what happened (again only after a trim). */
   _watchContext(md) {
-    const tokens = Number(md?.promptTokenCount) || 0;
-    if (!tokens) return;
-    // each turn's context, to find what grows it (16.12: calls of 1.5 minutes reached 57,000 tokens)
-    if (tokens !== this.contextTokens) {
+    const billed = Number(md?.promptTokenCount) || 0;
+    if (!billed) return;
+    // A turn with a tool call is two generations or more (the call, then the answer to its result), and its usage is
+    // their sum: the whole context counted twice or three times (16.12 16:35: 18,361 -> 37,642, text and audio both
+    // doubled). The context itself grows a few hundred tokens a turn, so N times the last one is N generations.
+    const last = this.contextTokens;
+    const gens = last && billed > last * 1.5 ? Math.round(billed / last) : 1;
+    const tokens = Math.round(billed / gens);
+    if (tokens !== last) {
       const parts = (Array.isArray(md.promptTokensDetails) ? md.promptTokensDetails : []).map((d) => `${String(d?.modality ?? '?').toLowerCase()} ${d?.tokenCount ?? 0}`);
-      this.emit('line', { who: 'note', text: `context: ${tokens} tokens${parts.length ? ` (${parts.join(', ')})` : ''}, ${tokens >= (this.contextTokens ?? 0) ? '+' : ''}${tokens - (this.contextTokens ?? 0)}` });
+      const sum = gens > 1 ? `; billed ${billed} for ${gens} generations` : '';
+      this.emit('line', { who: 'note', text: `context: ${tokens} tokens${parts.length ? ` (${parts.join(', ')})` : ''}, ${tokens >= last ? '+' : ''}${tokens - last}${sum}` });
       this.contextTokens = tokens;
     }
     // trimmed (to CONTEXT_TARGET_TOKENS: 48,000 < 0.9 x 55,000), or still far: armed again
