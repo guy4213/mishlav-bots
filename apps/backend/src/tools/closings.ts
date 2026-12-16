@@ -87,5 +87,6 @@ export const sayCatalogSent = (whenHe: string) =>
   `ואם צריך זמן לחשוב, אחזור ${whenHe}. מה מעדיפים?`;
 
 export const sayCallback = (t: Date, now: Date, tz: string) => `בסדר גמור, נדבר ${whenHe(t, now, tz)}. ${GOODBYE}`;
+// "כמו שסיכמנו": the time is the one the caller gave or agreed to (Guy, 16.12: "העברתי את הבקשה" sounded cold)
 export const sayHandedToRepAt = (t: Date, now: Date, tz: string) =>
-  `העברתי את הבקשה, נציג יחזור ${whenHe(t, now, tz)}. ${GOODBYE}`;
+  `מעולה, נציג יחזור ${whenHe(t, now, tz)}, כמו שסיכמנו. ${GOODBYE}`;

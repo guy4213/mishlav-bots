@@ -490,8 +490,8 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
       const p = toLocalParts(t, tz(ctx));
       return p.hour * 60 + p.minute;
     };
-    // asked for today ("עוד כמה דקות"): first asked for another day; today again after that - that hour on the next
-    // business day, and the closing says why (not left thinking the rep calls in five minutes: Guy, 16.12 15:20)
+    // asked for today ("עוד כמה דקות"): first asked for another day (said once - not again in the closing, 16.12
+    // 15:54); today again after that - that hour on the next business day
     if (dayMoved && !ctx.sentDays?.has(ASKED_TODAY)) {
       // today isn't possible: the caller says when tomorrow or another day suits them - the line doesn't pick the hour
       // ("עוד 10 דקות" became tomorrow at that hour, which may not suit them: Guy, 16.12)
@@ -503,11 +503,10 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
         message_he: "עוד לא נרשם. לומר ללקוח את המשפט שב-say_he, מילה במילה, ולחכות לתשובה. אחרי שענה – לקרוא שוב עם המועד שאמר, או עם asap אם לא משנה לו.",
       };
     }
-    const why = dayMoved || ctx.sentDays?.has(ASKED_TODAY) ? `${REP_NEXT_DAY_SAY}, אז ` : "";
     if (shift === 0 || (dayMoved && clock(at) === clock(r.scheduled))) {
       const check = checkTime(at, ctx, input);
       if (check) return check;
-      return { ok: true, status: "handed_to_rep", ...dayNote, ...fields(at), ...closing(why + sayHandedToRepAt(at, ctx.now(), tz(ctx))) };
+      return { ok: true, status: "handed_to_rep", ...dayNote, ...fields(at), ...closing(sayHandedToRepAt(at, ctx.now(), tz(ctx))) };
     }
     // the time is taken, even by a few minutes: the caller hears that and agrees to the new time first (Guy, 16.12)
     return alternative(REP_TAKEN_WHY, "taken", fields(at), at, ctx);
@@ -596,6 +595,9 @@ function checkTime(at: Date, ctx: ToolContext, input: { customer_said?: string }
   const exact = ctx.exactWords?.trim();
   if (!exact || !ctx.sentDays || ctx.sentDays.has(TIME_CHECKED) || ctx.sentDays.has(TIME_SAID + at.toISOString())) return null;
   if (input.customer_said && sameWords(exact, input.customer_said)) return null;
+  // the exact words have the same hour (ElevenLabs writes it in digits, "ב-11:30"): booked - asking again only added
+  // ~1 s before the goodbye (16.12 15:54: "בואנה, מחר ב-11:30" vs "אה, בואי נעשה מחר ב-11:30")
+  if (sameClock(exact, at, tz(ctx))) return null;
   ctx.sentDays.add(TIME_CHECKED);
   const when = whenHe(at, ctx.now(), tz(ctx));
   return {
@@ -610,6 +612,13 @@ function checkTime(at: Date, ctx: ToolContext, input: { customer_said?: string }
 }
 
 /** The same words, whatever the punctuation and spacing. */
+/** The words have this time of day in digits: "11:30", or "23:30" / "11:30" for the afternoon. */
+function sameClock(words: string, at: Date, zone: string): boolean {
+  const p = toLocalParts(at, zone);
+  const mm = String(p.minute).padStart(2, "0");
+  return [p.hour, p.hour % 12 || 12].some((h) => new RegExp(`(^|\\D)0?${h}:${mm}(\\D|$)`).test(words));
+}
+
 function sameWords(a: string, b: string): boolean {
   const norm = (t: string) => t.replace(/[^\p{L}\p{N}]+/gu, "");
   return norm(a) === norm(b);

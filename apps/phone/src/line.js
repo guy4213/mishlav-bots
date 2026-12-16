@@ -398,6 +398,7 @@ export class PhoneLine extends EventEmitter {
       denoiser,
       manualVad: e.manualVad,
       linkSending: () => this.fixed.linkSending(callVoice),
+      anotherDay: () => this.fixed.anotherDay(callVoice),
       overlap,
     });
     if (this.call?.id === callId) this.call.firstName = ctx.variables.first_name;

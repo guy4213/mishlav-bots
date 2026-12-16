@@ -111,7 +111,7 @@ describe("tools", () => {
   it("times are said in words, minutes kept (the bot said '15:00' for 'three ten')", async () => {
     const { post } = await setup(); // Sunday 2026-11-08 10:00
     const r = (await post("/tools/request_human", { reason: "wants_human", requested_time: "2026-11-08T15:10:00" })).json();
-    expect(r.say_he).toBe(`העברתי את הבקשה, נציג יחזור היום בשלוש ועשרה בצהריים. ${GOODBYE}`);
+    expect(r.say_he).toBe(`מעולה, נציג יחזור היום בשלוש ועשרה בצהריים, כמו שסיכמנו. ${GOODBYE}`);
     expect(timeHe(9, 45)).toBe("רבע לעשר בבוקר");
     expect(timeHe(12, 23)).toBe("שתים עשרה ועשרים ושלוש בצהריים");
     expect(timeHe(16, 15)).toBe("ארבע ורבע אחר הצהריים");
@@ -140,9 +140,9 @@ describe("tools", () => {
     // at the time the customer chose (FIXED_NOW = Sunday 2026-11-08 10:00)
     const at = (await post("/tools/request_human", { reason: "wants_human", requested_time: "2026-11-09T10:00:00" })).json();
     expect(at).toMatchObject({ closing: true, scheduled_time: "2026-11-09T10:00:00+02:00" });
-    expect(at.say_he).toBe(`העברתי את הבקשה, נציג יחזור מחר בעשר בבוקר. ${GOODBYE}`);
+    expect(at.say_he).toBe(`מעולה, נציג יחזור מחר בעשר בבוקר, כמו שסיכמנו. ${GOODBYE}`);
     const soon = (await post("/tools/request_human", { reason: "wants_human", in_minutes: 30 })).json();
-    expect(soon.say_he).toBe(`העברתי את הבקשה, נציג יחזור היום בעשר וחצי בבוקר. ${GOODBYE}`);
+    expect(soon.say_he).toBe(`מעולה, נציג יחזור היום בעשר וחצי בבוקר, כמו שסיכמנו. ${GOODBYE}`);
     // Friday: an alternative to propose first, not a goodbye
     const fri = (await post("/tools/request_human", { reason: "wants_human", requested_time: "2026-11-13T10:00:00" })).json();
     expect(fri).toMatchObject({ status: "alternative", reason: "non_working_day" });

@@ -3,7 +3,7 @@
 // real Zadarma calls: quiet-line fix, barge-in hold, silence check); opening and end_call as provider C's worker.
 import { EventEmitter } from 'node:events';
 import { Downsampler, FRAME_SAMPLES, PHONE_RATE, pcmBuffer, pcmView, rms } from './audio.js';
-import { SAY_LINK_SENDING } from './fixed-lines.js';
+import { SAY_ANOTHER_DAY, SAY_LINK_SENDING } from './fixed-lines.js';
 import { CONTEXT_TRIGGER_TOKENS } from './gemini-live.js';
 import { UsageMeter } from './usage.js';
 
@@ -118,6 +118,9 @@ const LOOK_REPLY_CUE_MS = 1000; // 15.12 20:13: 2.5 s of silence after "לא ה�
 const SLOW_ANSWER_MS = 2500;
 // No word from Gemini this long after a tool's answer: logged (once) - whether its turn is still open or not
 const TOOL_SILENT_NOTE_MS = 4000;
+// ...and this long, its turn still open and silent: told to answer the caller (16.12 15:53: it sat 10 s in an open turn
+// after "ask another day", and the cue on a closed turn never came - the caller said "הלו" first)
+const TOOL_SILENT_CUE_MS = 3000;
 // A caller's turn this long (from its first voice to its last) is a sentence the bot must answer (_answerLead);
 // shorter ones are left to the reply check (a "כן") or are a sound the bot rightly lets go (a cough, the car)
 const LEAD_SENTENCE_MS = 700;
@@ -316,7 +319,7 @@ const SENDS_LINK = new Set(['send_purchase_link', 'send_catalog', 'send_company_
 const waitsForAnswer = (fc) =>
   SENDS_LINK.has(fc.name) || fc.name === 'schedule_callback' || (fc.name === 'request_human' && fc.args?.reason !== 'other');
 // Tool answers after which the bot rightly waits in silence for the caller: no "answer the caller" cue (_answerTool)
-const QUIET_OK = new Set(['not_answered_yet', 'not_voicemail', 'caller_kept_talking', 'waiting_for_time']);
+const QUIET_OK = new Set(['not_answered_yet', 'not_voicemail', 'caller_kept_talking', 'waiting_for_time', 'asked_another_day']);
 // a link the bot sent before the caller answered its question: nothing is sent, the bot waits for the answer
 const NOT_ANSWERED_YET = {
   ok: false,
@@ -455,10 +458,10 @@ export class CallAgent extends EventEmitter {
   /**
    * @param {{ live: import('./gemini-live.js').GeminiLive, tools: import('./mishlav.js').ToolsClient,
    *           openAfterSilenceMs?: number, genderReminder?: string | null,
-   *           denoiser?: import('./denoise.js').Denoiser | null, linkSending?: () => Int16Array | null }} opts
+   *           denoiser?: import('./denoise.js').Denoiser | null, linkSending?: () => Int16Array | null, anotherDay?: () => Int16Array | null }} opts
    * linkSending: the fixed "אני שולחת עכשיו את הקישור…" in the bot's voice (fixed-lines.js), null while not ready
    */
-  constructor({ live, tools, openAfterSilenceMs = 4000, genderReminder = null, gender = 'unknown', genderRules = null, denoiser = null, manualVad = false, linkSending = () => null, wrapUpMs = WRAP_UP_MS, finalMs = FINAL_MS, memoryNoteTokens = MEMORY_NOTE_TOKENS, summarize = null, overlap = null }) {
+  constructor({ live, tools, openAfterSilenceMs = 4000, genderReminder = null, gender = 'unknown', genderRules = null, denoiser = null, manualVad = false, linkSending = () => null, anotherDay = () => null, wrapUpMs = WRAP_UP_MS, finalMs = FINAL_MS, memoryNoteTokens = MEMORY_NOTE_TOKENS, summarize = null, overlap = null }) {
     super();
     // the line marks the caller's turns (TURN_END_MS); off: Gemini's own detection
     this.manualVad = manualVad && typeof live.activityStart === 'function';
@@ -466,6 +469,7 @@ export class CallAgent extends EventEmitter {
     this.turnVoiceAt = 0; // the caller's last voice in this turn
     this.preroll = []; // the frames before a turn starts (TURN_PREROLL_FRAMES)
     this.linkSending = linkSending;
+    this.anotherDay = anotherDay; // the fixed "a rep calls from the next business day - when?" (fixed-lines.js)
     this.denoiser = denoiser; // the caller's noise filter (null: by volume, as before)
     // the caller's words over the bot, transcribed and judged by meaning (overlap-judge.js); null: cut by length
     this.overlap = overlap;
@@ -487,6 +491,7 @@ export class CallAgent extends EventEmitter {
     this.turnEndAt = 0; // the last activityEnd: the caller's turn ended (manualVad)
     // a tool's answer was sent and Gemini hasn't said a word since: { at, nudged, noted } (_answerTool)
     this.toolReply = null;
+    this.contextTokens = 0; // the last turn's context (_watchContext)
     this.turnStartAt = 0;
     this.inOpening = false; // the opening plays: a "הלו" over it doesn't cut it (OPENING_BARGE_MS)
     // the caller's sentence ended and Gemini hasn't answered it yet (no word, no tool): { at, span, nudged }
@@ -971,7 +976,7 @@ export class CallAgent extends EventEmitter {
         if (ACTS_ON_CALLER.has(fc.name)) this.emit('line', { who: 'note', text: args.customer_said ? `הבוט הבין: «${args.customer_said}»` : 'הבוט לא כתב מה הבין' });
         if (early(fc)) this.emit('line', { who: 'note', text: `${fc.name} not run: the bot asked a question and the caller hasn't answered yet` });
         if (held(fc) && !early(fc)) this.emit('line', { who: 'note', text: `${fc.name} not run: the caller went on talking meanwhile` });
-        const body =
+        let body =
           fc.name === GENDER_TOOL.name ? this._setGender(args.gender)
           : early(fc) ? NOT_ANSWERED_YET
           : held(fc) ? SAID_MORE
@@ -982,6 +987,7 @@ export class CallAgent extends EventEmitter {
           : forConfirm.has(fc.id) ? confirmEnd(args.reason)
           : await this._runTool(fc, await this._withExactWords(fc, args));
         const result = body.status ?? (body.ok ? 'ok' : body.error);
+        if (body.status === 'ask_another_day') body = this._sayAnotherDay(body);
         this.emit('line', { who: 'tool', text: `${fc.name}(${JSON.stringify(args)}) → ${result}` });
         // The link went out even if Gemini dropped the call meanwhile (the caller spoke during Texter's 6 s): kept, so
         // its second call for the same link gets no "sending" sentence again (9.12 19:28: said twice)
@@ -1195,6 +1201,33 @@ export class CallAgent extends EventEmitter {
   }
 
   /**
+   * A rep asked for today (ask_another_day): the line says the fixed "נציג חוזר רק מיום העסקים הבא. מתי נוח שיחזור –
+   * מחר, או ביום אחר?" at once - Gemini sat 18 s on it (16.12 15:53) - and Gemini only waits for the answer. Not ready:
+   * Gemini says it, as the server asked.
+   */
+  _sayAnotherDay(body) {
+    const audio = this.anotherDay();
+    if (!audio?.length) {
+      this.emit('line', { who: 'note', text: 'the fixed "next business day" sentence is not ready: the bot says it' });
+      return body;
+    }
+    this._answerStarts();
+    this.playText += SAY_ANOTHER_DAY;
+    this.saidSinceLead += SAY_ANOTHER_DAY;
+    this.agentSpoke = true;
+    this.lastAudioAt = performance.now();
+    for (let i = 0; i < audio.length; i += FRAME_SAMPLES) this._play(audio.subarray(i, i + FRAME_SAMPLES));
+    this.emit('line', { who: 'agent', text: SAY_ANOTHER_DAY });
+    return {
+      ok: true,
+      status: 'asked_another_day',
+      message_he:
+        `עוד לא נרשם. המשפט כבר נאמר ללקוח בקול: «${SAY_ANOTHER_DAY}». לא לומר כלום עכשיו – לחכות לתשובה שלו, ` +
+        'ואז לקרוא שוב עם המועד שאמר, או עם asap אם לא משנה לו.',
+    };
+  }
+
+  /**
    * The closing sentence of a closing action played to its end, and the caller said something short ("תודה", "ביי"):
    * Gemini's reply to it is not played and the line drops as usual. It asked "יש משהו נוסף שאוכל לעזור בו?" after
    * "יום נעים, להתראות." (26.11, 18:02).
@@ -1275,6 +1308,12 @@ export class CallAgent extends EventEmitter {
   _watchContext(md) {
     const tokens = Number(md?.promptTokenCount) || 0;
     if (!tokens) return;
+    // each turn's context, to find what grows it (16.12: calls of 1.5 minutes reached 57,000 tokens)
+    if (tokens !== this.contextTokens) {
+      const parts = (Array.isArray(md.promptTokensDetails) ? md.promptTokensDetails : []).map((d) => `${String(d?.modality ?? '?').toLowerCase()} ${d?.tokenCount ?? 0}`);
+      this.emit('line', { who: 'note', text: `context: ${tokens} tokens${parts.length ? ` (${parts.join(', ')})` : ''}, ${tokens >= (this.contextTokens ?? 0) ? '+' : ''}${tokens - (this.contextTokens ?? 0)}` });
+      this.contextTokens = tokens;
+    }
     // trimmed (to CONTEXT_TARGET_TOKENS: 48,000 < 0.9 x 55,000), or still far: armed again
     if (tokens < this.memoryNoteTokens * 0.9) this.memoryArmed = true;
     if (!this.memoryArmed || tokens < this.memoryNoteTokens || this.ended) return;
@@ -2048,6 +2087,13 @@ export class CallAgent extends EventEmitter {
     this._flushNotes(now);
     this._gateCheck(now);
     const tr = this.toolReply;
+    if (tr && !tr.nudged && !this.inTurn && now - tr.at >= TOOL_SILENT_CUE_MS) {
+      if (!this.toolsPending && !this.ending && !this.hangupState && !this.closing?.spoke) {
+        tr.nudged = true;
+        this.emit('line', { who: 'note', text: `Gemini silent ${Math.round(now - tr.at)}ms after the tool's answer, no word yet: told to answer the caller` });
+        this._cue(CUES.answerTool);
+      }
+    }
     if (tr && !tr.noted && now - tr.at >= TOOL_SILENT_NOTE_MS) {
       tr.noted = true;
       this.emit('line', { who: 'note', text: `no word from Gemini ${Math.round(now - tr.at)}ms after the tool's answer (${this.inTurn ? 'the caller is talking' : 'the caller is quiet'}${tr.nudged ? ', after the cue' : ''})` });

@@ -10,7 +10,7 @@ import { asksToSendLink, botNotHebrew, CallAgent, CUES, GENDER_TOOL, MEMORY_NOTE
 // @ts-expect-error plain JS module
 import { createDenoiser } from "../src/denoise.js";
 // @ts-expect-error plain JS module
-import { FixedLines, SAY_LINK_SENDING, saidTheSentence } from "../src/fixed-lines.js";
+import { FixedLines, SAY_ANOTHER_DAY, SAY_LINK_SENDING, saidTheSentence } from "../src/fixed-lines.js";
 // @ts-expect-error plain JS module
 import { buildSetup, DEFAULT_PHONE_MODEL } from "../src/gemini-live.js";
 // @ts-expect-error plain JS module
@@ -1474,6 +1474,44 @@ describe("call agent", () => {
     agent.end();
   });
 
+  it("no word from Gemini 3 s after a tool's answer, its turn still open: told to answer the caller, once (16.12 15:53)", async () => {
+    const live = new FakeLive();
+    const tools = { callTool: async () => ({ ok: true, status: "alternative", say_he: "נציג יכול לחזור מחר בעשר בבוקר, זה מתאים?", message_he: "x" }) };
+    const agent = new CallAgent({ live, tools, openAfterSilenceMs: 60_000 });
+    agent.start(new FakeRtp());
+    Object.assign(agent, { opened: true, agentSpoke: true });
+    const lines: string[] = [];
+    agent.on("line", (l: { text: string }) => lines.push(l.text));
+    live.emit("toolCall", [{ id: "1", name: "request_human", args: { reason: "pay_via_rep", requested_time: "2026-12-17T10:00:00" } }]);
+    await wait(20);
+    const before = live.sent.length;
+    await wait(3300);
+    expect(lines.some((t) => /no word yet: told to answer the caller/.test(t))).toBe(true);
+    expect(live.sent.length).toBe(before + 1);
+    await wait(1200);
+    expect(live.sent.length).toBe(before + 1); // once
+    agent.end();
+  });
+
+  it("a rep asked for today: the line says 'נציג חוזר רק מיום העסקים הבא…' at once, Gemini only waits (16.12 15:53: 18 s)", async () => {
+    const live = new FakeLive();
+    const clip = new Int16Array(8000 * 3).fill(2000);
+    const tools = { callTool: async () => ({ ok: true, status: "ask_another_day", say_he: SAY_ANOTHER_DAY, message_he: "x" }) };
+    const agent = new CallAgent({ live, tools, openAfterSilenceMs: 60_000, anotherDay: () => clip });
+    agent.start(new FakeRtp());
+    const lines: { who: string; text: string }[] = [];
+    agent.on("line", (l: { who: string; text: string }) => lines.push(l));
+    live.emit("toolCall", [{ id: "1", name: "request_human", args: { reason: "pay_via_rep", in_minutes: 10 } }]);
+    await wait(20);
+    expect(agent.queued).toBe(clip.length); // playing now
+    expect(lines.filter((l) => l.who === "agent").map((l) => l.text)).toEqual([SAY_ANOTHER_DAY]);
+    const out = JSON.parse((live.toolResponses.at(-1) as { response: { output: string } }).response.output);
+    expect(out).toMatchObject({ status: "asked_another_day" });
+    expect(out).not.toHaveProperty("say_he");
+    expect(agent.toolReply).toBeNull(); // the bot owes nothing: it waits for the caller
+    agent.end();
+  });
+
   describe("the fixed 'sending' sentence (the bot said it twice and didn't send, 26.11 16:34)", () => {
     const clip = new Int16Array(8000 * 3).fill(2000); // 3 s in the bot's voice (fixed-lines.js)
     const linkCall = [{ id: "1", name: "send_purchase_link", args: { day_id: "d", registration: "private" } }];
@@ -1690,13 +1728,13 @@ describe("call agent", () => {
   });
 
   describe("FixedLines: the sentence made once per voice, in that voice", () => {
-    /** A Live session that says `said` (its transcript) with 2 s of audio. */
-    const fakeSession = (said: string, made: string[]) => () => {
+    /** A Live session that says `said` (its transcript; null: what it was given) with 2 s of audio. */
+    const fakeSession = (said: string | null, made: string[]) => () => {
       const s = new FakeLive();
       s.sendText = (t: string) => {
         made.push(t);
         setTimeout(() => {
-          s.emit("outputTranscript", said);
+          s.emit("outputTranscript", said ?? t);
           s.emit("audio", Buffer.alloc(24000 * 2 * 2, 1));
           s.emit("turnComplete");
         }, 5);
@@ -1707,21 +1745,22 @@ describe("call agent", () => {
 
     it("made once, kept for every later call; a call asking meanwhile shares it", async () => {
       const made: string[] = [];
-      const lines = new FixedLines({ apiKey: "k", model: "m", connect: fakeSession(SAY_LINK_SENDING, made) });
+      const lines = new FixedLines({ apiKey: "k", model: "m", connect: fakeSession(null, made) });
       expect(lines.linkSending("Callirrhoe")).toBeNull();
       const [a, b] = await Promise.all([lines.prepare("Callirrhoe"), lines.prepare("Callirrhoe")]);
       expect(a).toBe(b);
       expect(a.length).toBe(16000); // 2 s at 8 kHz
       expect(lines.linkSending("Callirrhoe")).toBe(a);
+      expect(lines.anotherDay("Callirrhoe")?.length).toBe(16000); // the "next business day - when?" sentence too
       await lines.prepare("Callirrhoe");
-      expect(made).toEqual([SAY_LINK_SENDING]);
+      expect(made).toEqual([SAY_LINK_SENDING, SAY_ANOTHER_DAY]);
     });
 
     it("it said something else: not used (tried again, then nothing - the call goes on without it)", async () => {
       const made: string[] = [];
       const lines = new FixedLines({ apiKey: "k", model: "m", connect: fakeSession("בטח! אני שולחת לך את הקישור ועוד הרבה מילים נוספות שלא ביקשנו בכלל, רק רגע אחד קטן", made) });
       expect(await lines.prepare("Puck")).toBeNull();
-      expect(made).toHaveLength(3);
+      expect(made).toHaveLength(6); // 3 tries for each sentence
       expect(lines.linkSending("Puck")).toBeNull();
     });
 
