@@ -121,7 +121,10 @@ const TOOL_SILENT_NOTE_MS = 4000;
 // TURN_PREROLL_MS before it (the "כ" of "כן"), and ends after TURN_END_MS without one (Gemini's own was 500 ms).
 const TURN_PREROLL_FRAMES = 15; // 300 ms
 const TURN_END_MS = 500;
-const SILENCE_CHECK_MS = 6000; // quiet line this long -> the bot checks the line; the second time it says goodbye
+// A quiet line this long -> the bot checks the line ("are you there?"); this much more after it -> it says goodbye.
+// A customer often thinks a few seconds before answering: 6 s was too soon to ask (Guy, 16.12)
+const SILENCE_CHECK_MS = 12000;
+const SILENCE_GOODBYE_MS = 10000;
 // The callee said "הלו" and the bot hasn't said a word this long after: Gemini missed it (a "הלו" right at pick-up
 // is often clipped), so it gets the opening cue. Only before the bot's first word: mid-call it never comes again.
 const OPEN_AFTER_CALLER_MS = 800; // + the bot starting to speak: about 1.5 s after the "הלו" (was 2.4 s)
@@ -1968,7 +1971,7 @@ export class CallAgent extends EventEmitter {
       if (h.spokeAt ? now - this.quietSince >= HANGUP_GRACE_MS : now - h.at >= 6000) this._hangup('silence');
       return;
     }
-    if (now - this.quietSince < SILENCE_CHECK_MS) return;
+    if (now - this.quietSince < (this.silenceChecks === 0 ? SILENCE_CHECK_MS : SILENCE_GOODBYE_MS)) return;
     if (this.silenceChecks++ === 0) this._cue(CUES.silence);
     else {
       this._cue(CUES.hangup);

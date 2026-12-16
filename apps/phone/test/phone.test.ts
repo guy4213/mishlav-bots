@@ -654,6 +654,34 @@ describe("call agent", () => {
     agent.end();
   });
 
+  it("a quiet line: \"are you there?\" only after 12 s, the goodbye 10 s after that (16.12: asked after a few seconds)", async () => {
+    const live = new FakeLive();
+    const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true }) }, openAfterSilenceMs: 10 });
+    agent.start(new FakeRtp());
+    await wait(100);
+    expect(live.sent).toEqual([CUES.open]);
+    agent.agentSpoke = true;
+    agent.waitingSince = 0;
+    const quiet = (ms: number) => {
+      agent.quietSince = performance.now() - ms;
+      agent.lastVoice = performance.now() - ms;
+    };
+    quiet(11_000);
+    await wait(120);
+    expect(live.sent).toEqual([CUES.open]); // 11 s: still waiting for the customer
+    quiet(12_100);
+    await wait(120);
+    expect(live.sent).toEqual([CUES.open, CUES.silence]);
+    agent.waitingSince = 0;
+    quiet(9_000);
+    await wait(120);
+    expect(live.sent).toEqual([CUES.open, CUES.silence]);
+    quiet(10_100);
+    await wait(120);
+    expect(live.sent).toEqual([CUES.open, CUES.silence, CUES.hangup]);
+    agent.end();
+  });
+
   describe("Gemini ends its turn without a word after a tool's answer (15.12 20:08: 5 s until the caller's \"הלו\")", () => {
     const call = (body: Record<string, unknown>) => {
       const live = new FakeLive();
