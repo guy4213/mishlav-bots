@@ -5,8 +5,10 @@
 //   built on waiting for the answer (the link, the rep, the callback time, the goodbye), so every tool is BLOCKING -
 //   as 3.1 always does. BLOCKING is allowed only at the default (MINIMAL) thinking level: no thinkingConfig is sent.
 // - Speech language: without one, 4 Live's voices lean to an American accent, so the voice gets languageCode "he".
-//   If Google refuses it, the session is opened again without it (GeminiLive4.connect) - the call still starts.
-// - The caller's transcript: 4 Live's docs give inputAudioTranscription no language field, so none is sent.
+// - The caller's transcript is Hebrew (languageCodes, as 3.1). Without it (v3.34) the transcript made up sentences the
+//   caller never said, in the bot's own words (16.12 17:40: «מעולה, אני שולחת לך עכשיו קישור…» for 1.2 s of voice).
+// - Both are missing from 4 Live's docs: if Google refuses the setup, it is opened again without them
+//   (GeminiLive4.connect) - the call still starts.
 import { EventEmitter } from 'node:events';
 
 import { DEFAULT_VOICE } from './voices.js';
@@ -14,8 +16,9 @@ import { DEFAULT_VOICE } from './voices.js';
 export const LIVE4_MODEL = 'gemini-4-live';
 
 export const DEFAULT_SILENCE_MS = 500;
-// The bot's voice speaks Hebrew (speechConfig.languageCode).
+// The bot's voice speaks Hebrew (speechConfig.languageCode); the caller's speech is transcribed as Hebrew.
 export const SPEECH_LANGUAGE = 'he';
+export const LANGUAGE = 'he-IL';
 // The system instructions count toward these and always stay (google-genai SlidingWindow): ours are ~13,000 tokens,
 // so the old 20,000 -> 12,000 dropped the whole conversation 3 minutes into a call - the bot said its opening again
 // (11.12, 18:51). A 5-minute call is ~30,000 tokens with the instructions: a normal call is never cut now.
@@ -64,7 +67,7 @@ export function buildSetup4({
         },
       },
     }),
-    inputAudioTranscription: {},
+    inputAudioTranscription: { languageCodes: [LANGUAGE] },
     outputAudioTranscription: {},
     // Every turn is billed on the whole context: once it passes CONTEXT_TRIGGER_TOKENS, the oldest turns are dropped
     // down to CONTEXT_TARGET_TOKENS (the system instructions always stay, and count). Only a very long call gets there.
@@ -104,18 +107,24 @@ export class GeminiLive4 extends EventEmitter {
   }
 
   /**
-   * Connects and sends the setup. Resolves on setupComplete. The voice's Hebrew (speechConfig.languageCode) refused by
-   * Google: opened once more without it, so the call still starts ('setupRetry' says why, for the log).
+   * Connects and sends the setup. Resolves on setupComplete. The setup refused by Google: opened once more without the
+   * two Hebrew settings its docs don't list (the voice's languageCode, the transcript's languageCodes), so the call
+   * still starts ('setupRetry' says why, for the log).
    */
   async connect() {
     try {
       await this.#open();
     } catch (err) {
       const speech = this.setup.generationConfig?.speechConfig;
-      if (!speech?.languageCode || !/\((1007|1008)\)/.test(err.message)) throw err;
-      const { languageCode, ...rest } = speech;
-      this.setup = { ...this.setup, generationConfig: { ...this.setup.generationConfig, speechConfig: rest } };
-      this.emit('setupRetry', `the voice's language "${languageCode}" was refused (${err.message}) - opened without it`);
+      const heard = this.setup.inputAudioTranscription;
+      if ((!speech?.languageCode && !heard?.languageCodes) || !/\((1007|1008)\)/.test(err.message)) throw err;
+      const { languageCode, ...voiceOnly } = speech ?? {};
+      this.setup = {
+        ...this.setup,
+        generationConfig: { ...this.setup.generationConfig, speechConfig: voiceOnly },
+        inputAudioTranscription: {},
+      };
+      this.emit('setupRetry', `the Hebrew settings were refused (${err.message}) - opened without them (the voice's and the transcript's language)`);
       await this.#open();
     }
   }

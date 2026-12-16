@@ -46,9 +46,9 @@ describe("Gemini 4 Live's setup (gemini-live-4.js)", () => {
     expect(setup.generationConfig.speechConfig).toEqual({ voiceConfig: { prebuiltVoiceConfig: { voiceName: "Callirrhoe" } }, languageCode: "he" });
   });
 
-  it("the line's own turns, the transcripts as its docs give them, the same context trim", () => {
+  it("the line's own turns, the caller transcribed as Hebrew (as 3.1), the same context trim", () => {
     expect(setup.realtimeInputConfig).toEqual({ automaticActivityDetection: { disabled: true } });
-    expect(setup.inputAudioTranscription).toEqual({});
+    expect(setup.inputAudioTranscription).toEqual({ languageCodes: ["he-IL"] });
     expect(setup.outputAudioTranscription).toEqual({});
     expect(setup.contextWindowCompression).toEqual({ triggerTokens: 64000, slidingWindow: { targetTokens: 48000 } });
   });
@@ -56,7 +56,7 @@ describe("Gemini 4 Live's setup (gemini-live-4.js)", () => {
 
 /** A Live WebSocket stand-in: answers each setup as `answer` says, keeps every setup it got. */
 function fakeLive(answers: ("ok" | number)[]) {
-  const setups: { generationConfig: { speechConfig: Record<string, unknown> } }[] = [];
+  const setups: { generationConfig: { speechConfig: Record<string, unknown> }; inputAudioTranscription: unknown }[] = [];
   class FakeWs extends EventTarget {
     static OPEN = 1;
     readyState = 0;
@@ -83,7 +83,7 @@ function fakeLive(answers: ("ok" | number)[]) {
   return { FakeWs, setups };
 }
 
-describe("Gemini 4 Live's connection: the voice's Hebrew refused -> opened again without it", () => {
+describe("Gemini 4 Live's connection: the Hebrew settings refused -> opened again without them", () => {
   const withWs = async (ws: unknown, run: () => Promise<void>) => {
     const real = globalThis.WebSocket;
     (globalThis as { WebSocket: unknown }).WebSocket = ws;
@@ -103,9 +103,10 @@ describe("Gemini 4 Live's connection: the voice's Hebrew refused -> opened again
     });
     expect(setups).toHaveLength(1);
     expect(setups[0].generationConfig.speechConfig.languageCode).toBe("he");
+    expect(setups[0].inputAudioTranscription).toEqual({ languageCodes: ["he-IL"] });
   });
 
-  it("refused (1007): opened again without the language, and says why", async () => {
+  it("refused (1007): opened again without the two Hebrew settings, and says why", async () => {
     const { FakeWs, setups } = fakeLive([1007, "ok"]);
     const why: string[] = [];
     await withWs(FakeWs, async () => {
@@ -115,8 +116,9 @@ describe("Gemini 4 Live's connection: the voice's Hebrew refused -> opened again
       expect(live.ready).toBe(true);
     });
     expect(setups).toHaveLength(2);
-    expect(setups[1].generationConfig.speechConfig).not.toHaveProperty("languageCode");
-    expect(why[0]).toContain('"he" was refused');
+    expect(setups[1].generationConfig.speechConfig).toEqual({ voiceConfig: { prebuiltVoiceConfig: { voiceName: "Callirrhoe" } } });
+    expect(setups[1].inputAudioTranscription).toEqual({});
+    expect(why[0]).toContain("the Hebrew settings were refused");
   });
 
   it("refused again without it: the call fails as any failed connection (no third try)", async () => {
