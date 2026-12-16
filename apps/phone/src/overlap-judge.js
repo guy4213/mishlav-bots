@@ -13,9 +13,14 @@ const MIN_COMMIT_SAMPLES = 2400; // Scribe closes the session on a commit of und
 const KEEPALIVE_MS = 10000; // Scribe wants a message now and then, not a ping
 const TEXT_TIMEOUT_MS = 2000;
 const JUDGE_TIMEOUT_MS = 2000;
+// The first model hasn't answered this long: the second is asked too, and the first answer counts. Most answers take
+// 0.35-1 s; the slow ones (up to 2 s and beyond) made the judge fail 9 times in 2 days (16.12) - a timeout left no time
+// for the second model, and two failures put the line on "by length" for 30 minutes.
+const HEDGE_MS = 1000;
 
 // One after the other, not both at once: on the free tier (about 15 a minute) asking two models counts every moment
-// twice. The second is asked only if the first fails (a quota or overload answer comes back within ~0.3 s).
+// twice. The second is asked only if the first fails (a quota or overload answer comes back within ~0.3 s), or is slow
+// (HEDGE_MS).
 const MODELS = ['gemini-flash-lite-latest', 'gemini-3.1-flash-lite'];
 const GEMINI_URL = (model) => `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 const ASK =
@@ -38,7 +43,7 @@ const ASK =
 const OUTCOME = { ack: 'continue', echo: 'continue', unclear: 'later', question: 'stop', objection: 'stop', request: 'stop' };
 
 /** (args: { botSaid, callerSaid }) => Promise<'stop' | 'continue' | 'later'>; throws on failure / timeout (for all the models together). */
-export function geminiOverlapJudge({ apiKey, models = MODELS, timeoutMs = JUDGE_TIMEOUT_MS, fetchImpl = fetch }) {
+export function geminiOverlapJudge({ apiKey, models = MODELS, timeoutMs = JUDGE_TIMEOUT_MS, hedgeMs = HEDGE_MS, fetchImpl = fetch }) {
   const ask = async (model, text, ms) => {
     const res = await fetchImpl(GEMINI_URL(model), {
       method: 'POST',
@@ -65,16 +70,38 @@ export function geminiOverlapJudge({ apiKey, models = MODELS, timeoutMs = JUDGE_
     const text = ASK.replace('{bot}', botSaid || '(לא ידוע)').replace('{caller}', callerSaid);
     const deadline = Date.now() + timeoutMs;
     const errors = [];
-    for (const m of models) {
-      const left = deadline - Date.now();
-      if (left < 100) break;
-      try {
-        return await ask(m, text, left);
-      } catch (err) {
-        errors.push(`${m}: ${err.message}`);
-      }
-    }
-    throw new Error(errors.join(' / ') || 'no time left to ask');
+    return new Promise((resolve, reject) => {
+      let next = 0;
+      let asking = 0;
+      let settled = false;
+      let slow = null;
+      const finish = (fn, value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(slow);
+        fn(value);
+      };
+      // the next model, if there is one and time left; false if not
+      const askNext = () => {
+        const left = deadline - Date.now();
+        if (next >= models.length || left < 100) return false;
+        const m = models[next++];
+        asking++;
+        ask(m, text, left).then(
+          (decision) => finish(resolve, decision),
+          (err) => {
+            asking--;
+            errors.push(`${m}: ${err.message}`);
+            if (settled) return;
+            clearTimeout(slow);
+            if (!askNext() && !asking) finish(reject, new Error(errors.join(' / ') || 'no time left to ask'));
+          },
+        );
+        if (next < models.length) slow = setTimeout(askNext, hedgeMs);
+        return true;
+      };
+      if (!askNext()) finish(reject, new Error('no time left to ask'));
+    });
   };
 }
 

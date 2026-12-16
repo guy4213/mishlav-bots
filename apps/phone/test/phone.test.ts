@@ -729,6 +729,21 @@ describe("call agent", () => {
       agent.end();
     });
 
+    it("no word, no tool and no turn end 3 s after it (08:31: 25 s until \"הלו\"): told once to answer it", () => {
+      const { live, agent } = call();
+      turn(agent, 3000);
+      agent.leadReply!.at -= 2900;
+      agent._watch(performance.now());
+      expect(live.sent).toEqual([]); // 2.9 s: it may still be on its way
+      agent.leadReply!.at -= 200;
+      agent._watch(performance.now());
+      expect(live.sent).toEqual([CUES.lookReply]);
+      live.emit("turnComplete"); // its empty turn after all: not told again
+      agent._watch(performance.now());
+      expect(live.sent).toEqual([CUES.lookReply]);
+      agent.end();
+    });
+
     it("a short sound (a cough), an empty turn: left alone", () => {
       const { live, agent } = call();
       turn(agent, 900);
@@ -2504,12 +2519,56 @@ describe("call agent", () => {
       await frames(rtp, quiet, 500); // judging now: no answer yet
       while (rtp.nextFrame()); // the bot's sentence ends
       rtp.nextFrame();
-      await frames(rtp, quiet, 600);
+      await frames(rtp, quiet, 1300); // the echo's tail, then no transcript in time (TAIL_WORDS_MS): sent, as before
       expect(live.voiced / 8).toBeGreaterThan(250);
-      expect(lines.some((t) => /ended while the caller's words over it were being checked/.test(t))).toBe(true);
+      expect(lines.some((t) => /ended while the caller's words over it were being checked.*no transcript in time - sent/.test(t))).toBe(true);
       answer("איזה מלון?"); // late: ignored
       await wait(50);
       expect(lines.filter((t) => /bot stopped/.test(t))).toEqual([]);
+      agent.end();
+    });
+
+    it("a sound over the bot's end without words (16.12 08:30: 'עדיין איתי?'): not sent to Gemini", async () => {
+      let answer: (t: string) => void = () => {};
+      const stream = { ready: true, open() {}, close() {}, begin() {}, audio() {}, finish: () => new Promise<string>((r) => (answer = r)) };
+      const { live, agent, rtp, lines } = await setup({ stream, judge: async () => "continue" });
+      await frames(rtp, voice, 200);
+      while (rtp.nextFrame()); // the bot's sentence ends while it is checked
+      rtp.nextFrame();
+      await frames(rtp, quiet, 550); // the echo's tail: the bot is done
+      expect(live.voiced).toBe(0); // waits for its words
+      answer(""); // no words
+      await frames(rtp, quiet, 600);
+      expect(live.voiced).toBe(0);
+      expect(lines.some((t) => /being checked \(\d+ms\): no words \(a sound\) - not sent/.test(t))).toBe(true);
+      agent.end();
+    });
+
+    it("words over the bot's end: sent as soon as their transcript says so", async () => {
+      let answer: (t: string) => void = () => {};
+      const stream = { ready: true, open() {}, close() {}, begin() {}, audio() {}, finish: () => new Promise<string>((r) => (answer = r)) };
+      const { live, agent, rtp, lines } = await setup({ stream, judge: async () => "continue" });
+      await frames(rtp, voice, 200);
+      while (rtp.nextFrame());
+      rtp.nextFrame();
+      await frames(rtp, quiet, 550);
+      expect(live.voiced).toBe(0); // waits for its words
+      answer("כן");
+      await frames(rtp, quiet, 100);
+      expect(live.voiced / 8).toBeGreaterThan(150);
+      expect(lines.some((t) => /being checked \(\d+ms\): «כן» - sent/.test(t))).toBe(true);
+      agent.end();
+    });
+
+    it("a sound at the bot's end with no words (07:59 'Ja.' -> 'לא שמעתי'): not sent, even after the judge let it go", async () => {
+      const { overlap } = overlapOf("");
+      const { live, agent, rtp, lines } = await setup(overlap);
+      await frames(rtp, voice, 200);
+      while (rtp.nextFrame());
+      rtp.nextFrame();
+      await frames(rtp, quiet, 700);
+      expect(live.voiced).toBe(0);
+      expect(lines.some((t) => /over the bot's end \(\d+ms.*\): no words \(a sound\) - not sent/.test(t))).toBe(true);
       agent.end();
     });
 

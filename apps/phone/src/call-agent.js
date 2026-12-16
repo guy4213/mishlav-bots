@@ -124,7 +124,13 @@ const LEAD_SENTENCE_MS = 700;
 // Logged once each, to tell where a long silence comes from (16.12 08:31: 25 s, no line in the log): the caller's
 // turn still open this long (their voice keeps coming), or no word and no tool from Gemini this long after it ended
 const LONG_TURN_NOTE_MS = 8000;
-const LEAD_SILENT_NOTE_MS = 3000;
+// No word, no tool and no turn end from Gemini this long after the caller's sentence: it is told to answer (once). The
+// caller's own "הלו" got it going (16.12 08:01, 08:20, 08:31: 8-25 s of silence); its answers take ~1.3 s.
+const LEAD_SILENT_CUE_MS = 3000;
+// A sound around the bot's last words is sent to Gemini only once the transcription found words in it (16.12: "Ja." ->
+// "סליחה, לא שמעתי", "עדיין איתי?", an answer to "אני רוצה לדעת מה זה אומר" nobody said). Its words come 130-330 ms
+// after the sound; none this long - sent, as before.
+const TAIL_WORDS_MS = 700;
 // manualVad: the line, not Gemini, says when the caller talks. Gemini's own detection let a short "כן" / "לא" through
 // as nothing (no transcript, no reply) or as half a word it made a sentence of (1.12, 07:41-07:54); the line's own
 // check (a voice, louder than the echo) caught every one of them. A turn starts at the first such frame, with the
@@ -478,6 +484,7 @@ export class CallAgent extends EventEmitter {
     this.inOpening = false; // the opening plays: a "הלו" over it doesn't cut it (OPENING_BARGE_MS)
     // the caller's sentence ended and Gemini hasn't answered it yet (no word, no tool): { at, span, nudged }
     this.leadReply = null;
+    this.tail = null; // a sound around the bot's last words, waiting for its words (_tailCheck)
     this.turnCompletedAt = 0;
     this.genderReminder = genderReminder; // added to every tool answer the bot gets (not logged by the server)
     this.gender = gender; // as decided before the call; set_customer_gender may change it once
@@ -1183,17 +1190,17 @@ export class CallAgent extends EventEmitter {
    * Gemini ended its turn without a word, and without a tool, after the caller's sentence: told once to answer it.
    * Like _answerTool, only once its turn is over. Not while the caller talks, nor around the goodbye.
    */
-  _answerLead() {
+  _answerLead(what = 'ended its turn without a word') {
     const l = this.leadReply;
     if (!l || l.nudged || this.ended || this.ending || this.hangupState || this.closing || this.toolsPending > 0 || !this.opened || this._afterGoodbye()) return;
     const ms = Math.round(performance.now() - l.at);
     if (this.inTurn) {
-      this.emit('line', { who: 'note', text: `Gemini ended its turn without a word ${ms}ms after the caller's sentence (${Math.round(l.span)}ms) - the caller is talking again: no cue` });
+      this.emit('line', { who: 'note', text: `Gemini ${what} ${ms}ms after the caller's sentence (${Math.round(l.span)}ms) - the caller is talking again: no cue` });
       return;
     }
     l.nudged = true;
     if (this.reply) this.reply.cued = true; // the reply check doesn't cue it again
-    this.emit('line', { who: 'note', text: `Gemini ended its turn without a word ${ms}ms after the caller's sentence (${Math.round(l.span)}ms): told to answer it` });
+    this.emit('line', { who: 'note', text: `Gemini ${what} ${ms}ms after the caller's sentence (${Math.round(l.span)}ms): told to answer it` });
     this._cue(CUES.lookReply);
   }
 
@@ -1380,10 +1387,23 @@ export class CallAgent extends EventEmitter {
       // The bot finished while the caller's words over it were still being judged: they reach the bot, which answers
       // them (or goes on after a plain "כן") - never dropped
       const o = this.ov;
-      this._overlapDone();
-      this.emit('line', { who: 'note', text: `the bot ended while the caller's words over it were being checked (${Math.round(o.last - o.start + 20)}ms): sent` });
-      this._releaseHeld(o.start);
-      this._replyHeard(o.start, o.last);
+      const ms = Math.round(o.last - o.start + 20);
+      const note = `the bot ended while the caller's words over it were being checked (${ms}ms)`;
+      if (o.partial) {
+        // words were heard: they reach the bot, which answers them
+        this._overlapDone();
+        this.emit('line', { who: 'note', text: `${note}: «${o.partial}» - sent` });
+        this._releaseHeld(o.start);
+        this._replyHeard(o.start, o.last);
+      } else {
+        // no words yet: their transcription decides (_tailCheck)
+        if (o.state === 'listening') {
+          o.state = 'judging';
+          o.words = this.overlap.stream.finish(TAIL_WORDS_MS);
+        }
+        this.ov = null; // its judge, if asked, is ignored: the bot is done
+        this._tailCheck(this._heldFrom(o.start), o.start, o.last, o.words, note);
+      }
       Object.assign(this, { holding: false, held: [], seg: null, ans: null });
     }
     if (this.holding) {
@@ -1394,14 +1414,25 @@ export class CallAgent extends EventEmitter {
       const noEcho = this.lineLevels.length >= ECHO_LEVEL_MIN_FRAMES && this.echoLevel() < ECHO_PRESENT_RMS;
       if (a && now - a.last < ANSWER_MS && (noEcho || a.start >= this.botEndedAt - ANSWER_START_MS)) {
         const ms = Math.round(a.last - a.start + 20);
-        this.emit('line', { who: 'note', text: s ? `the caller talked over the bot's end (${ms}ms, ${this._levels()}): sent` : `a soft answer as the bot ended (${ms}ms): sent` });
-        this._releaseHeld(a.start);
-        this._replyHeard(a.start, a.last);
+        const note = s ? `the caller talked over the bot's end (${ms}ms, ${this._levels()})` : `a soft answer as the bot ended (${ms}ms)`;
+        const stream = this.overlap?.stream;
+        if (stream?.ready) {
+          // what Gemini would hear of it goes to the transcription first (_tailCheck)
+          const frames = this._heldFrom(a.start);
+          stream.begin();
+          for (const f of frames) stream.audio(f);
+          this._tailCheck(frames, a.start, a.last, stream.finish(TAIL_WORDS_MS), note);
+        } else {
+          this.emit('line', { who: 'note', text: `${note}: sent` });
+          this._releaseHeld(a.start);
+          this._replyHeard(a.start, a.last);
+        }
       } else if (s && now - s.last < ANSWER_MS) this.emit('line', { who: 'note', text: `voice over the bot from its start (${this._segMs()}ms, ${this._levels()}): echo / people around, not sent` });
       Object.assign(this, { holding: false, held: [], seg: null, ans: null });
     }
     // louder than the echo: the caller
     if (voiced && level >= this._answerLevel()) {
+      if (this.tail) this._sendTail(this.tail, 'they talk on'); // their words' start, before what comes now
       this._replyHeard(now, now);
       this.turnVoiceAt = now;
       this._turnStart();
@@ -1518,6 +1549,7 @@ export class CallAgent extends EventEmitter {
       if (now - o.last >= OVERLAP_GAP_MS) {
         o.state = 'judging';
         o.endAt = now;
+        o.words = stream.finish(o.partial ? FINAL_WAIT_MS : undefined);
         this._overlapJudge(o);
       }
     }
@@ -1568,7 +1600,7 @@ export class CallAgent extends EventEmitter {
       if (ms >= BARGE_MS) this._overlapStop(`caller talked ${ms}ms over the bot, ${why}: bot stopped (by length)`);
       else this._overlapGo(`caller said something short (${ms}ms) over the bot, ${why}; bot went on (by length)`);
     };
-    const final = await this.overlap.stream.finish(o.partial ? FINAL_WAIT_MS : undefined);
+    const final = await o.words;
     if (!current()) return;
     const text = final ?? o.partial ?? null; // the final transcript, or the words so far if it's late
     const wordsMs = Math.round(performance.now() - o.endAt);
@@ -1695,9 +1727,9 @@ export class CallAgent extends EventEmitter {
   }
 
   /** Sends what was held aside: all of it, or from PREROLL_MS before `from` (the caller's speech started). */
-  _releaseHeld(from) {
-    let held = this.held;
-    this.held = [];
+  _releaseHeld(from, frames) {
+    let held = frames ?? this.held;
+    if (!frames) this.held = [];
     if (from !== undefined) held = held.slice(-Math.ceil((performance.now() - from + PREROLL_MS) / 20));
     if (!held.length) return;
     if (this.manualVad) {
@@ -1708,6 +1740,37 @@ export class CallAgent extends EventEmitter {
     this._flushToAgent();
     for (const frame of held) this.inFrames.push(frame);
     this._flushToAgent();
+  }
+
+  /** The held frames from `from` (with the moment before it). */
+  _heldFrom(from) {
+    return this.held.slice(-Math.ceil((performance.now() - from + PREROLL_MS) / 20));
+  }
+
+  /**
+   * A sound around the bot's last words: sent to Gemini as the caller's turn only if the transcription found words in
+   * it. No words (a breath, a click, people around) - not sent: Gemini made words of such sounds and answered them
+   * (16.12 07:59 "Ja." -> "סליחה, לא שמעתי"; 08:30 "עדיין איתי?" while the caller thought). No transcript in time - sent.
+   */
+  _tailCheck(frames, start, last, words, note) {
+    const t = (this.tail = { frames, start, last, note });
+    const timeout = new Promise((r) => setTimeout(() => r(null), TAIL_WORDS_MS).unref?.());
+    Promise.race([words ?? Promise.resolve(null), timeout]).then((text) => {
+      if (this.tail !== t || this.ended) return;
+      if (text === '') {
+        this.tail = null;
+        this.emit('line', { who: 'note', text: `${note}: no words (a sound) - not sent` });
+        return;
+      }
+      this._sendTail(t, text == null ? 'no transcript in time' : `«${text}»`);
+    });
+  }
+
+  _sendTail(t, why) {
+    this.tail = null;
+    this.emit('line', { who: 'note', text: `${t.note}: ${why} - sent` });
+    this._releaseHeld(undefined, t.frames);
+    this._replyHeard(t.start, t.last);
   }
 
   _toAgent(frame) {
@@ -1930,12 +1993,14 @@ export class CallAgent extends EventEmitter {
       this.emit('line', { who: 'note', text: `no word from Gemini ${Math.round(now - tr.at)}ms after the tool's answer (${this.inTurn ? 'the caller is talking' : 'the caller is quiet'}${tr.nudged ? ', after the cue' : ''})` });
     }
     const lr = this.leadReply;
-    if (lr && !lr.noted && !this.inTurn && now - lr.at >= LEAD_SILENT_NOTE_MS && !this.toolsPending) {
+    if (lr && !lr.noted && !this.inTurn && now - lr.at >= LEAD_SILENT_CUE_MS && !this.toolsPending) {
       lr.noted = true;
       this.emit('line', {
         who: 'note',
         text: `no word and no tool from Gemini ${Math.round(now - lr.at)}ms after the caller's sentence (${Math.round(lr.span)}ms) ended (Gemini's turn ${this.geminiTurnOpen ? 'open' : 'not started'}${lr.nudged ? ', after the cue' : ''})`,
       });
+      // it hasn't started an answer: it waits, as it did for the caller's "הלו" - told to answer now
+      if (!this.geminiTurnOpen) this._answerLead('gave no answer');
     }
     if (this.inTurn && !this.longTurnNoted && now - this.turnStartAt >= LONG_TURN_NOTE_MS) {
       this.longTurnNoted = true;
@@ -2017,12 +2082,14 @@ export class CallAgent extends EventEmitter {
       r.cued = true;
       const heard = this.manualVad ? 'its turn was sent' : this.geminiActivityAt >= r.first - 1000 ? 'Gemini heard speech' : 'Gemini heard no speech';
       this.emit('line', { who: 'note', text: `the caller answered (${Math.round(r.ms)}ms) and the bot stayed silent ${Math.round(now - r.last)}ms (${heard}): reply cue` });
+      if (this.leadReply) this.leadReply.nudged = true; // one cue per silence
       this._cue(CUES.noReply);
     }
 
     if (looking && r && !r.cued && r.ms >= LOOK_REPLY_MIN_MS && now - r.last >= LOOK_REPLY_CUE_MS && !speaking && !this.toolsPending && this.agentSpoke && !this.hangupState && !this.ending) {
       r.cued = true;
       this.emit('line', { who: 'note', text: `the customer said something (${Math.round(r.ms)}ms) while looking at the list and the bot stayed silent ${Math.round(now - r.last)}ms: reply cue` });
+      if (this.leadReply) this.leadReply.nudged = true; // one cue per silence
       this._cue(CUES.lookReply);
     }
 

@@ -142,6 +142,31 @@ describe("the meaning of the caller's words over the bot (Gemini text)", () => {
     expect(once).toHaveLength(1); // the first answered: the second isn't asked
   });
 
+  it("the first model slow (16.12: timeouts): the second is asked too after 1 s, and the first answer counts", async () => {
+    const asked: string[] = [];
+    const fetchImpl = (async (url: string, init: { signal: AbortSignal }) => {
+      const m = url.match(/models\/([^:]+)/)![1];
+      asked.push(m);
+      const ms = m === "a" ? 5000 : 50;
+      await new Promise((r, j) => {
+        const t = setTimeout(r, ms);
+        init.signal.addEventListener("abort", () => (clearTimeout(t), j(new Error("The operation was aborted due to timeout"))));
+      });
+      return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: '{"kind":"question"}' }] } }] }) };
+    }) as unknown as typeof fetch;
+    const judge = geminiOverlapJudge({ apiKey: "g", models: ["a", "b"], hedgeMs: 100, timeoutMs: 1000, fetchImpl });
+    const t0 = Date.now();
+    expect(await judge({ botSaid: "", callerSaid: "איזה מלון?" })).toBe("stop");
+    expect(Date.now() - t0).toBeLessThan(400);
+    expect(asked).toEqual(["a", "b"]);
+  });
+
+  it("both fail: an error with both reasons", async () => {
+    const fetchImpl = (async () => ({ ok: false, status: 503, json: async () => ({}) })) as unknown as typeof fetch;
+    const judge = geminiOverlapJudge({ apiKey: "g", models: ["a", "b"], fetchImpl });
+    await expect(judge({ botSaid: "", callerSaid: "כן" })).rejects.toThrow(/a: Gemini answered HTTP 503 \/ b: Gemini answered HTTP 503/);
+  });
+
   it("listening and the bot's own echo go on; unclear words wait for the bot's end; a question, objection or request stops it", async () => {
     const decide = async (kind: string) => geminiOverlapJudge({ apiKey: "g", fetchImpl: fake(kind) })({ botSaid: "", callerSaid: "x" });
     for (const kind of ["ack", "echo"]) expect(await decide(kind)).toBe("continue");
