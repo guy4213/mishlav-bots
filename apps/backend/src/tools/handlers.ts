@@ -14,6 +14,7 @@ import {
   type Settings,
   type ToolInputSchemas,
   type ToolName,
+  toLocalParts,
 } from "@mishlav/shared";
 import type { z } from "zod";
 import { datesHe, FORMAT_HE, type KnowledgeBase, type StudyDay, timeRangeHe } from "../knowledge";
@@ -428,8 +429,8 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
     const at = taken ? firstFreeSlot(r.scheduled, bh, ctx.settings.callback.slot_minutes, 1, taken) : r.scheduled;
     const fields = { requested_time: r.requestedIso, ...scheduledFields(at, ctx) };
     // outside business hours etc.: the alternative is already a free time, so it isn't moved again when agreed
-    if (r.kind === "alternative") return alternative(r.why, r.reason, fields, at, ctx);
-    if (at.getTime() - r.scheduled.getTime() > CALLBACK_SHIFT_OK_MS) return alternative(CALLBACK_TAKEN_WHY, "taken", fields, at, ctx);
+    if (r.kind === "alternative") return alternative(r.why, r.reason, fields, at, ctx, false);
+    if (at.getTime() - r.scheduled.getTime() > CALLBACK_SHIFT_OK_MS) return alternative(CALLBACK_TAKEN_WHY, "taken", fields, at, ctx, false);
     const check = checkTime(at, ctx, input);
     if (check) return check;
     return { ok: true, status: "accepted", ...fields, ...closing(sayCallback(at, ctx.now(), tz(ctx))) };
@@ -482,7 +483,15 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
     if (r.kind === "alternative") return alternative(r.why, r.reason, fields(at), at, ctx);
     const dayMoved = rules.nextDayOnly && r.scheduled.getTime() < nextBusinessDayStart(ctx.now(), ctx.settings.business_hours).getTime();
     const shift = at.getTime() - r.scheduled.getTime();
-    if (shift === 0 || (!dayMoved && shift <= REP_SHIFT_OK_MS)) {
+    // only the day moved (an hour said for today, the rep calls from the next business day): booked at that hour on
+    // that day, said in the closing sentence. Asking "מחר ב-11:30, מתאים?" in its own words, the bot's voice said
+    // "אחת ורבע", and the caller's "לא" went round (16.12 10:11) - and today isn't possible anyway.
+    const clock = (t: Date) => {
+      const p = toLocalParts(t, tz(ctx));
+      return p.hour * 60 + p.minute;
+    };
+    const sameHour = dayMoved && clock(at) >= clock(r.scheduled) && (clock(at) - clock(r.scheduled)) * 60_000 <= REP_SHIFT_OK_MS;
+    if (shift === 0 || (!dayMoved && shift <= REP_SHIFT_OK_MS) || sameHour) {
       // a few minutes later than asked (the rep before is still on the phone): just booked, the sentence says when
       const check = checkTime(at, ctx, input);
       if (check) return check;
@@ -599,14 +608,18 @@ function sameWords(a: string, b: string): boolean {
 }
 
 /** A time to propose to the customer instead of the one asked for. */
-function alternative(why: string, reason: string, fields: Record<string, string>, at: Date, ctx: ToolContext): ToolResponse {
+function alternative(why: string, reason: string, fields: Record<string, string>, at: Date, ctx: ToolContext, rep = true): ToolResponse {
   ctx.sentDays?.add(TIME_SAID + at.toISOString()); // the customer agreeing to it is the check (checkTime)
   return {
     ok: true,
     status: "alternative",
     reason,
     ...fields,
-    message_he: `${why} המועד הקרוב האפשרי: ${whenHe(at, ctx.now(), tz(ctx))}. להציע אותו ללקוח, ואם מסכים – לקרוא שוב עם המועד הזה.`,
+    // the time in words, said as is: in its own words the bot wrote "ב-11:30" and its voice said "אחת ורבע" (16.12 10:11)
+    say_he: `${rep ? "נציג יכול לחזור" : "אפשר לדבר"} ${whenHe(at, ctx.now(), tz(ctx))}, זה מתאים?`,
+    message_he:
+      `עוד לא נרשם. ${why} לומר ללקוח את המשפט שב-say_he, מילה במילה, בלי לשנות ובלי לכתוב את השעה בספרות. ` +
+      "אם מסכים – לקרוא שוב עם המועד הזה. אם לא – לשאול מתי נוח לו.",
   };
 }
 

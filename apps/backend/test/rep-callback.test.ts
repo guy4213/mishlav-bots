@@ -22,11 +22,17 @@ type R = Record<string, unknown>;
 const ask = async (input: R, c: ToolContext) => (await toolHandlers.request_human(input as never, c)) as unknown as R;
 
 describe("a rep's callback time", () => {
-  it("today -> the same hour on the next business day, offered to the customer first", async () => {
+  it("today -> booked at the same hour on the next business day, said in the closing (16.12 10:11: no 'מתאים?')", async () => {
     const r = await ask({ reason: "wants_human", requested_time: "2026-12-13T14:00:00" }, ctx({}));
-    expect(r).toMatchObject({ status: "alternative", reason: "next_day_only", scheduled_time: "2026-12-14T14:00:00+02:00" });
-    expect(r.message_he).toContain("רק מיום העסקים הבא");
-    expect(r).not.toHaveProperty("closing");
+    expect(r).toMatchObject({ status: "handed_to_rep", closing: true, scheduled_time: "2026-12-14T14:00:00+02:00" });
+    expect(r.say_he).toContain("מחר בשתיים");
+  });
+
+  it("today, and that hour tomorrow is taken long after: offered first", async () => {
+    const busy = Array.from({ length: 8 }, (_, i) => local(12, 14, 14, i * 5));
+    const r = await ask({ reason: "wants_human", requested_time: "2026-12-13T14:00:00" }, ctx({ taken: busy }));
+    expect(r).toMatchObject({ status: "alternative", reason: "next_day_only", scheduled_time: "2026-12-14T14:40:00+02:00" });
+    expect(r.say_he).toMatch(/^נציג יכול לחזור מחר בשתיים וארבעים .*, זה מתאים\?$/); // the time in words, said as is
   });
 
   it("tomorrow at a free time: booked, the sentence says when", async () => {
