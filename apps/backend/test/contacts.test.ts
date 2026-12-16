@@ -299,7 +299,7 @@ describe("Supabase contacts: which record, when", () => {
     const { store, line, app, post } = await setup();
     const got = (await app.inject({ method: "GET", url: "/api/admin/model", headers: AUTH })).json();
     expect(got).toMatchObject({ ok: true, model: null, server_model: "gemini-3.1-flash-live-preview" });
-    expect(got.models).toEqual(["gemini-3.1-flash-live-preview", "gemini-3.8-live", "gemini-3.8-live-extended-thinking"]);
+    expect(got.models).toEqual(["gemini-3.1-flash-live-preview", "gemini-3.8-live", "gemini-3.8-live-extended-thinking", "gemini-4-live"]);
     expect(got.labels["gemini-3.8-live-extended-thinking"]).toContain("ניסיוני");
     const bad = await app.inject({ method: "POST", url: "/api/admin/model", headers: AUTH, payload: { model: "gemini-9" } });
     expect(bad.statusCode).toBe(400);
