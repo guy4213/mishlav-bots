@@ -8,9 +8,11 @@ import { join, resolve } from 'node:path';
 import { mp3, wav } from './audio.js';
 import { createDenoiser } from './denoise.js';
 import { CallAgent, GENDER_TOOL } from './call-agent.js';
+import { CallAgent4 } from './call-agent-4.js';
 import { geminiTalkSummarizer } from './talk-summary.js';
 import { FixedLines } from './fixed-lines.js';
 import { buildSetup, DEFAULT_PHONE_MODEL, DEFAULT_VOICE, GeminiLive, PHONE_MODELS, PHONE_VOICES } from './gemini-live.js';
+import { buildSetup4, GeminiLive4, LIVE4_MODEL } from './gemini-live-4.js';
 import { buildInstructions, loadToolDefinitions, ToolsClient } from './mishlav.js';
 import { dialable, maskNumber } from './numbers.js';
 import { usageLine } from './usage.js';
@@ -364,15 +366,17 @@ export class PhoneLine extends EventEmitter {
     const callModel = PHONE_MODELS.includes(model) ? model : e.model;
     this.callModels.set(callId, callModel);
     const customerGender = ctx.variables.customer_gender ?? 'unknown'; // as decided for this call
-    const setup = buildSetup({
-      model: callModel,
+    // Gemini 4 Live runs on its own files (gemini-live-4.js, call-agent-4.js), fully apart: every other model as before
+    const live4 = callModel === LIVE4_MODEL;
+    const setupFor = {
       voice: callVoice,
       instructions: buildInstructions(this.root, ctx.variables),
       // a gender unknown from the name stays neutral to the end: a word heard wrong made "עדן" a man (Guy, 16.12)
       tools: customerGender === 'unknown' ? this.toolDefs : [...this.toolDefs, GENDER_TOOL],
       temperature: e.temperature,
       manualVad: e.manualVad,
-    });
+    };
+    const setup = live4 ? buildSetup4(setupFor) : buildSetup({ model: callModel, ...setupFor });
     this.fixed.prepare(callVoice); // made while the phone rings, if this voice has none yet
     const denoiser = e.denoise ? await createDenoiser() : null;
     if (e.denoise && !denoiser) this.log('noise filter (RNNoise) did not load: this call works by volume', callId);
@@ -385,8 +389,9 @@ export class PhoneLine extends EventEmitter {
       log: (text) => this.log(text, callId),
       onTrouble: (why) => this.emit('alert', { key: 'overlap', text: `שיפוט מילים על הבוט עבר לשיטה הישנה (לפי אורך) לחצי שעה: ${why}` }),
     });
-    const agent = new CallAgent({
-      live: new GeminiLive({ apiKey: e.apiKey, setup }),
+    const Agent = live4 ? CallAgent4 : CallAgent;
+    const agent = new Agent({
+      live: live4 ? new GeminiLive4({ apiKey: e.apiKey, setup }) : new GeminiLive({ apiKey: e.apiKey, setup }),
       tools,
       openAfterSilenceMs: e.openAfterSilenceMs,
       genderReminder: GENDER_REMINDER[customerGender],
