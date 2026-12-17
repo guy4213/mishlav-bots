@@ -641,18 +641,35 @@ function resolveRequested(input: { requested_time?: string; in_minutes?: number 
  * back ("רק לוודא – … נכון?", 15.12) went round and round: "11 וחצי" was heard as 1:30, then 11:00, then 11:35 (the
  * slot moved) - each said back again. Now the line transcribes what the customer said with ElevenLabs (exactWords);
  * the same words as the bot's own (customer_said) - booked; others - the bot gets them once and calls again with the
- * time in them, saying nothing. Once per call; a time the server proposed (alternative) is ours - booked at once.
+ * time in them, saying nothing (the same time again: the caller confirms it, in the server's words). Once per call; a time the server proposed (alternative) is ours - booked at once.
  */
 const TIME_SAID = "#time:";
 const TIME_CHECKED = "#time-checked";
+const CHECKED_AT = "#time-checked-at:";
 function checkTime(at: Date, ctx: ToolContext, input: { customer_said?: string }): ToolResponse | null {
+  if (!ctx.sentDays || ctx.sentDays.has(TIME_SAID + at.toISOString())) return null;
+  // the exact words said another thing and the bot sent the same time again: the caller confirms it first, in words
+  // the server makes (17.12 23:06: "12:30" heard as 2:30, ElevenLabs «עשרה מטר וחצי» - the bot kept 2:30 and it was
+  // booked). Their "כן" books it (TIME_SAID); "לא, 12:30" - the bot calls again with that time, booked.
+  if (ctx.sentDays.has(CHECKED_AT + at.toISOString())) {
+    ctx.sentDays.add(TIME_SAID + at.toISOString());
+    return {
+      ok: true,
+      status: "confirm_time",
+      say_he: `רק לוודא – ${whenHe(at, ctx.now(), tz(ctx))}, נכון?`,
+      message_he:
+        "עוד לא נרשם. לומר ללקוח את המשפט שב-say_he, מילה במילה, בלי לכתוב את השעה בספרות, ולחכות לתשובה. " +
+        "אם אישר – לקרוא שוב עם אותו מועד. אם אמר מועד אחר – לקרוא שוב עם המועד שאמר.",
+    };
+  }
   const exact = ctx.exactWords?.trim();
-  if (!exact || !ctx.sentDays || ctx.sentDays.has(TIME_CHECKED) || ctx.sentDays.has(TIME_SAID + at.toISOString())) return null;
+  if (!exact || ctx.sentDays.has(TIME_CHECKED)) return null;
   if (input.customer_said && sameWords(exact, input.customer_said)) return null;
   // the exact words have the same hour (ElevenLabs writes it in digits, "ב-11:30"): booked - asking again only added
   // ~1 s before the goodbye (16.12 15:54: "בואנה, מחר ב-11:30" vs "אה, בואי נעשה מחר ב-11:30")
   if (sameClock(exact, at, tz(ctx))) return null;
   ctx.sentDays.add(TIME_CHECKED);
+  ctx.sentDays.add(CHECKED_AT + at.toISOString());
   const when = whenHe(at, ctx.now(), tz(ctx));
   return {
     ok: true,

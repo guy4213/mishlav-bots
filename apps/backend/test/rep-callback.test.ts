@@ -191,6 +191,29 @@ describe("the customer's time is checked against their exact words before it is 
     expect(await ask(fixed, c)).toMatchObject({ status: "handed_to_rep", closing: true, scheduled_time: "2026-12-14T11:30:00+02:00" });
   });
 
+  it("other words, and the bot sends the same time again: the caller confirms it in our words (17.12: 12:30 booked as 2:30)", async () => {
+    const c = onCall({}, "עשרה מטר וחצי.");
+    const heard = { reason: "wants_human", requested_time: "2026-12-14T14:30:00", customer_said: "אני אשתדל מ-2:30." };
+    expect(await ask(heard, c)).toMatchObject({ status: "check_time" });
+    const again = await ask(heard, c);
+    expect(again).toMatchObject({ status: "confirm_time", say_he: "רק לוודא – מחר בשתיים וחצי בצהריים, נכון?" });
+    expect(again).not.toHaveProperty("scheduled_time");
+    // "לא, שתים עשרה וחצי": that time is booked
+    const other = { ...onCall({}, "עשרה מטר וחצי."), sentDays: c.sentDays } as ToolContext;
+    expect(await ask({ ...heard, requested_time: "2026-12-14T12:30:00", customer_said: "לא, שתים עשרה וחצי" }, other)).toMatchObject({
+      status: "handed_to_rep",
+      scheduled_time: "2026-12-14T12:30:00+02:00",
+    });
+  });
+
+  it("confirmed ('כן'): the same time is booked", async () => {
+    const c = onCall({}, "עשרה מטר וחצי.");
+    const heard = { reason: "wants_human", requested_time: "2026-12-14T14:30:00", customer_said: "מ-2:30" };
+    await ask(heard, c);
+    await ask(heard, c);
+    expect(await ask(heard, c)).toMatchObject({ status: "handed_to_rep", scheduled_time: "2026-12-14T14:30:00+02:00" });
+  });
+
   it("the same words as the bot understood them: booked at once", async () => {
     const c = onCall({});
     const r = await ask({ reason: "wants_human", requested_time: "2026-12-14T11:30:00", customer_said: "מחר, באחת עשרה וחצי." }, c);
@@ -223,6 +246,7 @@ describe("the customer's time is checked against their exact words before it is 
     const c = onCall({});
     const input = { reason: "course_interest", requested_time: "2026-12-14T11:00:00" };
     expect(await ask(input, c)).toMatchObject({ status: "check_time" });
+    expect(await ask(input, c)).toMatchObject({ status: "confirm_time" });
     expect(await ask(input, c)).toMatchObject({ status: "handed_to_rep", scheduled_time: "2026-12-14T11:00:00+02:00" });
   });
 
@@ -230,6 +254,7 @@ describe("the customer's time is checked against their exact words before it is 
     const c = { ...onCall(null), botCallbacks: async () => [] } as ToolContext;
     const input = { requested_time: "2026-12-14T11:00:00" };
     expect(await toolHandlers.schedule_callback(input as never, c)).toMatchObject({ status: "check_time" });
+    expect(await toolHandlers.schedule_callback(input as never, c)).toMatchObject({ status: "confirm_time" });
     expect(await toolHandlers.schedule_callback(input as never, c)).toMatchObject({ status: "accepted", closing: true });
   });
 });
