@@ -41,7 +41,7 @@ describe("a rep's callback time", () => {
     expect(back.say_he).toMatch(/^רק לוודא – נציג יחזור מחר בשתיים .*, נכון\?$/);
     const r = await ask({ reason: "wants_human", requested_time: "2026-12-13T14:00:00" }, c);
     expect(r).toMatchObject({ status: "handed_to_rep", closing: true, scheduled_time: "2026-12-14T14:00:00+02:00" });
-    expect(r.say_he).toMatch(/^מעולה, נציג יחזור מחר בשתיים .*, כמו שסיכמנו\./); // the next business day was said already
+    expect(r.say_he).toBe("מעולה, נרשם. יום נעים, להתראות."); // the time was said back and agreed: not said again
   });
 
   it("a day without an hour ('ביום ראשון'): not booked, the caller is asked the hour (16.12: 09:00 was made up)", async () => {

@@ -22,6 +22,7 @@ import type { z } from "zod";
 import { datesHe, FORMAT_HE, type KnowledgeBase, type StudyDay, timeRangeHe } from "../knowledge";
 import { docTemplateValues, type LinkTemplateValues, linkTemplateValues, type WhatsAppDoc, type WhatsAppSender } from "../whatsapp";
 import {
+  SAY_BOOKED,
   SAY_COMPANY_FORM_FAILED,
   SAY_COMPANY_FORM_SENT,
   SAY_END_CALL,
@@ -437,7 +438,7 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
     if (at.getTime() > r.scheduled.getTime()) return alternative(CALLBACK_TAKEN_WHY, "taken", fields, at, ctx, false);
     const check = checkTime(at, ctx, false);
     if (check) return check;
-    return { ok: true, status: "accepted", ...fields, ...closing(sayCallback(at, ctx.now(), tz(ctx))), confirm_he: confirmHe(at, ctx, false) };
+    return { ok: true, status: "accepted", ...fields, ...closing(saidBack(at, ctx) ? SAY_BOOKED : sayCallback(at, ctx.now(), tz(ctx))), confirm_he: confirmHe(at, ctx, false) };
   },
 
   // The rep calls back the number on file, at the time the customer chose (none = as soon as possible).
@@ -503,7 +504,7 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
       if (r.kind === "alternative") return alternative(r.why, r.reason, fields(r.scheduled), r.scheduled, ctx);
       const check = checkTime(r.scheduled, ctx);
       if (check) return check;
-      return { ok: true, status: "handed_to_rep", ...dayNote, ...fields(r.scheduled), ...closing(sayHandedToRepAt(r.scheduled, ctx.now(), tz(ctx))), confirm_he: confirmHe(r.scheduled, ctx) };
+      return { ok: true, status: "handed_to_rep", ...dayNote, ...fields(r.scheduled), ...closing(saidBack(r.scheduled, ctx) ? SAY_BOOKED : sayHandedToRepAt(r.scheduled, ctx.now(), tz(ctx))), confirm_he: confirmHe(r.scheduled, ctx) };
     }
     // today ("עוד 5 דקות", also after 17:00): the caller says which day - checked before the hours, so it isn't
     // moved to tomorrow at 9:00 on its own (16.12 17:43)
@@ -541,7 +542,7 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
     if (shift === 0 || (dayMoved && clock(at) === clock(r.scheduled))) {
       const check = checkTime(at, ctx);
       if (check) return check;
-      return { ok: true, status: "handed_to_rep", ...dayNote, ...fields(at), ...closing(sayHandedToRepAt(at, ctx.now(), tz(ctx))), confirm_he: confirmHe(at, ctx) };
+      return { ok: true, status: "handed_to_rep", ...dayNote, ...fields(at), ...closing(saidBack(at, ctx) ? SAY_BOOKED : sayHandedToRepAt(at, ctx.now(), tz(ctx))), confirm_he: confirmHe(at, ctx) };
     }
     // the time is taken, even by a few minutes: the caller hears that and agrees to the new time first (Guy, 16.12)
     return alternative(REP_TAKEN_WHY, "taken", fields(at), at, ctx);
@@ -671,6 +672,7 @@ function exactClock(asked: Date, ctx: ToolContext): Date | null {
  * another time: said back once too. A time the server proposed (alternative, "זה מתאים?") is booked when agreed.
  */
 const TIME_SAID = "#time:";
+const saidBack = (at: Date, ctx: ToolContext) => !!ctx.sentDays?.has(TIME_SAID + at.toISOString());
 const confirmHe = (at: Date, ctx: ToolContext, rep = true) => `רק לוודא – ${rep ? "נציג יחזור" : "נדבר"} ${whenHe(at, ctx.now(), tz(ctx))}, נכון?`;
 function checkTime(at: Date, ctx: ToolContext, rep = true): ToolResponse | null {
   if (!ctx.sentDays || ctx.sentDays.has(TIME_SAID + at.toISOString())) return null;

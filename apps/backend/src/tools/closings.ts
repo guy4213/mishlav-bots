@@ -13,6 +13,8 @@ export const GOODBYE = "יום נעים, להתראות.";
 // עכשיו את הקישור…" in the bot's voice (apps/phone/src/fixed-lines.js) - the model says nothing before the tool;
 // the tool answers once Texter confirmed it (SAY_LINK_SENT) or failed (SAY_LINK_FAILED)
 // no "אליך": written the same for a man and a woman, said differently - a fixed sentence can't know which (28.11)
+/** The time was already said back and agreed ("רק לוודא – … נכון?" / "זה מתאים?"): not said again (Guy, 17.12). */
+export const SAY_BOOKED = `מעולה, נרשם. ${GOODBYE}`;
 export const SAY_LINK_SENT = `הקישור נשלח בוואטסאפ. ${GOODBYE}`;
 export const SAY_LINK_FAILED = `הייתה תקלה בשליחת הקישור, נציג יחזור עם הקישור בהקדם. ${GOODBYE}`;
 // the customer asked for the link again and again without saying who pays (Guy, 9.12: don't lose the lead)

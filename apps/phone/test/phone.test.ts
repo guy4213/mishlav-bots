@@ -1311,6 +1311,24 @@ describe("call agent", () => {
     });
   });
 
+  it("the closing sentence played but its transcript lost the goodbye: still the goodbye - no second one (17.12 23:56)", async () => {
+    const live = new FakeLive();
+    const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true, status: "handed_to_rep", closing: true, say_he: "מעולה, נרשם. יום נעים, להתראות." }) }, openAfterSilenceMs: 0 });
+    const reasons: string[] = [];
+    agent.on("hangup", (r: string) => reasons.push(r));
+    const rtp = new FakeRtp();
+    agent.start(rtp);
+    live.emit("toolCall", [{ id: "1", name: "request_human", args: { reason: "pay_via_rep", requested_time: "2026-12-23T12:15:00" } }]);
+    await wait(10);
+    live.emit("outputTranscript", "מעולה, נרשם.");
+    live.emit("audio", Buffer.alloc(4800, 1));
+    live.emit("turnComplete");
+    while (rtp.nextFrame());
+    await wait(2500);
+    expect(reasons).toEqual(["closing"]);
+    agent.end();
+  });
+
   describe("a booked time's closing not heard: no hang-up, the time is said back (Guy, 17.12)", () => {
     const CONFIRM = "רק לוודא – נציג יחזור ביום שני בשתים עשרה וחצי בצהריים, נכון?";
     const booked = async () => {

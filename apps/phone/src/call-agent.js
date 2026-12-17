@@ -197,6 +197,13 @@ const ASKED_AFTER_GOODBYE_MS = 1000;
 // voice after it ("מה? לא שמעתי") - the line doesn't drop: the bot says the time back as a question and waits (Guy,
 // 17.12: a garbled time at the end can't be left as is).
 const RECONFIRM_TALK_MS = 300;
+// the bot's turn is the closing sentence (its first words), whatever its transcript lost at the end
+const lettersOf = (t) => t.replace(/[^\p{L}\p{N}]+/gu, '');
+const saysClosing = (said, say) => {
+  const a = lettersOf(said);
+  const head = lettersOf(say).slice(0, Math.min(10, a.length));
+  return head.length >= 6 && a.includes(head);
+};
 const reconfirmCue = (confirm) =>
   `(הודעת מערכת: הלקוח לא שמע את משפט הסיום. לומר לו עכשיו את המשפט הזה, מילה במילה: "${confirm}" ולחכות לתשובה. ` +
   'אם אישר – לומר "מעולה, יום נעים, להתראות." אם אמר מועד אחר – לקרוא שוב לאותו כלי עם המועד שאמר.)';
@@ -886,6 +893,11 @@ export class CallAgent extends EventEmitter {
       // study day, and the line hung up mid-call (9.12, 22:41).
       // the answer to a question asked after the goodbye: the line drops after it, goodbye or not
       if (this.turnHadAudio && this.closing?.reopened && !this.closing.spoke) this.closing.spoke = true;
+      // the closing sentence of a closing action played, but its transcript lost the goodbye at its end: still said -
+      // the caller's "כן כן" got a second goodbye (17.12 23:56). The time was agreed before it (confirm_time).
+      if (this.turnHadAudio && !this.ending && !this.confirmingTime && this.closing?.say && !this.closing.spoke && !this.closing.reopened && saysClosing(this.turnText, this.closing.say)) {
+        this.closing = { ...this.closing, spoke: true };
+      }
       if (this.turnHadAudio && !this.ending && !this.confirmingTime && this.turnText.includes(GOODBYE_WORD) && !this.closing?.spoke) {
         if (!this.closing) this.emit('line', { who: 'note', text: 'goodbye said without end_call: hanging up when the line is quiet' });
         this.closing = { ...(this.closing ?? { doneAt: 0, voiced: 0 }), spoke: true };
@@ -1048,7 +1060,7 @@ export class CallAgent extends EventEmitter {
         for (const v of [forBot?.message_he, forBot?.customer_gender_he]) if (typeof v === 'string') this.prose.push(instructionProse(v));
         if (SENDS_LINK.has(fc.name)) this._linkDelivered(fc, body);
         if (fc.name === 'end_call' && body.ok) endCall = { voicemail: args.reason === 'voicemail' };
-        if (body.ok && body.closing) closing = { confirm: body.confirm_he ?? null };
+        if (body.ok && body.closing) closing = { confirm: body.confirm_he ?? null, say: typeof body.say_he === 'string' ? body.say_he : null };
         if (body.ok && body.wait_s > 0) {
           this.lookingUntil = performance.now() + Math.min(body.wait_s, 180) * 1000;
           this.emit('line', { who: 'note', text: `the customer may look in silence for ${body.wait_s}s` });
@@ -1064,7 +1076,7 @@ export class CallAgent extends EventEmitter {
     this.waitingSince = this.toolAnsweredAt = performance.now();
     // the bot owes an answer to it (not to end_call: the line hangs up)
     this.toolReply = owes && !endCall ? { at: this.toolAnsweredAt, nudged: false, noted: false } : null;
-    if (closing && !endCall) this.closing = { spoke: false, doneAt: 0, voiced: 0, confirm: closing.confirm };
+    if (closing && !endCall) this.closing = { spoke: false, doneAt: 0, voiced: 0, confirm: closing.confirm, say: closing.say };
     if (endCall) {
       const saidGoodbye = this.answeredSinceLead || this.saidSinceLead.includes(GOODBYE_WORD) || !!this.closing?.spoke;
       const mute = !endCall.voicemail && saidGoodbye;
