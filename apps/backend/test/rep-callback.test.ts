@@ -27,7 +27,8 @@ describe("a rep's callback time", () => {
     const r = await ask({ reason: "wants_human", in_minutes: 10 }, c);
     expect(r).toMatchObject({ status: "ask_another_day", say_he: "נציג חוזר רק מיום העסקים הבא. מתי נוח שיחזור – מחר, או ביום אחר?" });
     expect(r).not.toHaveProperty("scheduled_time");
-    // they say tomorrow at 15:00: booked
+    // they say tomorrow at 15:00: said back, then booked
+    expect(await ask({ reason: "wants_human", requested_time: "2026-12-14T15:00:00" }, c)).toMatchObject({ status: "confirm_time" });
     const ok = await ask({ reason: "wants_human", requested_time: "2026-12-14T15:00:00" }, c);
     expect(ok).toMatchObject({ status: "handed_to_rep", closing: true, scheduled_time: "2026-12-14T15:00:00+02:00" });
   });
@@ -35,6 +36,9 @@ describe("a rep's callback time", () => {
   it("today again after being asked: that hour on the next business day, the closing says why", async () => {
     const c = { ...ctx({}), sentDays: new Set<string>() } as ToolContext;
     await ask({ reason: "wants_human", requested_time: "2026-12-13T14:00:00" }, c);
+    const back = await ask({ reason: "wants_human", requested_time: "2026-12-13T14:00:00" }, c);
+    expect(back).toMatchObject({ status: "confirm_time", requested_time: "2026-12-14T14:00:00+02:00" });
+    expect(back.say_he).toMatch(/^רק לוודא – נציג יחזור מחר בשתיים .*, נכון\?$/);
     const r = await ask({ reason: "wants_human", requested_time: "2026-12-13T14:00:00" }, c);
     expect(r).toMatchObject({ status: "handed_to_rep", closing: true, scheduled_time: "2026-12-14T14:00:00+02:00" });
     expect(r.say_he).toMatch(/^מעולה, נציג יחזור מחר בשתיים .*, כמו שסיכמנו\./); // the next business day was said already
@@ -175,96 +179,60 @@ describe("the bot's callback time", () => {
 });
 
 // Guy, 16.12: no saying back - the time the bot heard is checked against the customer's exact words (ElevenLabs)
-describe("the customer's time is checked against their exact words before it is booked", () => {
-  const onCall = (rules: Partial<RepRules> | null, exactWords: string | null = "מחר באחת עשרה וחצי") =>
+describe("every callback time is said back before it is booked (Guy, 17.12)", () => {
+  const onCall = (rules: Partial<RepRules> | null, exactWords: string | null = null) =>
     ({ ...ctx(rules), sentDays: new Set<string>(), exactWords }) as ToolContext;
 
-  it("other words than the bot's: not booked, the bot gets them once - then its next call is booked", async () => {
+  it("said back in our words, the time in words; 'כן' books it, with the closing and its question for a cut", async () => {
     const c = onCall({});
-    const heard = { reason: "wants_human", requested_time: "2026-12-14T13:30:00", customer_said: "מחר באחת וחצי" };
-    const first = await ask(heard, c);
-    expect(first).toMatchObject({ ok: true, status: "check_time", when_he: "מחר באחת וחצי בצהריים", exact_words: "מחר באחת עשרה וחצי" });
-    expect(first.message_he).toContain("«מחר באחת עשרה וחצי»");
+    const input = { reason: "wants_human", requested_time: "2026-12-14T11:30:00" };
+    const first = await ask(input, c);
+    expect(first).toMatchObject({ status: "confirm_time", requested_time: "2026-12-14T11:30:00+02:00", say_he: "רק לוודא – נציג יחזור מחר באחת עשרה וחצי בבוקר, נכון?" });
     expect(first).not.toHaveProperty("closing");
-    expect(first).not.toHaveProperty("say_he"); // nothing is said back to the customer
-    const fixed = { ...heard, requested_time: "2026-12-14T11:30:00" };
-    expect(await ask(fixed, c)).toMatchObject({ status: "handed_to_rep", closing: true, scheduled_time: "2026-12-14T11:30:00+02:00" });
+    expect(first).not.toHaveProperty("scheduled_time");
+    const ok = await ask(input, c);
+    expect(ok).toMatchObject({ status: "handed_to_rep", closing: true, scheduled_time: "2026-12-14T11:30:00+02:00", confirm_he: first.say_he });
   });
 
-  it("other words, and the bot sends the same time again: the caller confirms it in our words (17.12: 12:30 booked as 2:30)", async () => {
-    const c = onCall({}, "עשרה מטר וחצי.");
-    const heard = { reason: "wants_human", requested_time: "2026-12-14T14:30:00", customer_said: "אני אשתדל מ-2:30." };
-    expect(await ask(heard, c)).toMatchObject({ status: "check_time" });
-    const again = await ask(heard, c);
-    expect(again).toMatchObject({ status: "confirm_time", say_he: "רק לוודא – מחר בשתיים וחצי בצהריים, נכון?" });
-    expect(again).not.toHaveProperty("scheduled_time");
-    // "לא, שתים עשרה וחצי": that time is booked
-    const other = { ...onCall({}, "עשרה מטר וחצי."), sentDays: c.sentDays } as ToolContext;
-    expect(await ask({ ...heard, requested_time: "2026-12-14T12:30:00", customer_said: "לא, שתים עשרה וחצי" }, other)).toMatchObject({
-      status: "handed_to_rep",
-      scheduled_time: "2026-12-14T12:30:00+02:00",
-    });
-  });
-
-  it("ElevenLabs heard one clear time ('12:30'), the bot another (2:30): ElevenLabs' time is booked at once", async () => {
-    const c = onCall({}, "תחזרו אליי בבקשה ב-12:30 בצהריים מחר.");
-    const r = await ask({ reason: "wants_human", requested_time: "2026-12-14T14:30:00", customer_said: "ב-2:30" }, c);
-    expect(r).toMatchObject({ status: "handed_to_rep", scheduled_time: "2026-12-14T12:30:00+02:00", requested_time: "2026-12-14T12:30:00+02:00" });
-    // "ב-2:30": 14:30 (in business hours), not 02:30; two times in the words: no fix, checked as before
-    expect(await ask({ reason: "wants_human", requested_time: "2026-12-14T11:00:00" }, onCall({}, "מחר ב-2:30"))).toMatchObject({ scheduled_time: "2026-12-14T14:30:00+02:00" });
-    expect(await ask({ reason: "wants_human", requested_time: "2026-12-14T11:00:00", customer_said: "x" }, onCall({}, "בין 12:00 ל-14:00"))).toMatchObject({ status: "check_time" });
-  });
-
-  it("confirmed ('כן'): the same time is booked", async () => {
-    const c = onCall({}, "עשרה מטר וחצי.");
-    const heard = { reason: "wants_human", requested_time: "2026-12-14T14:30:00", customer_said: "מ-2:30" };
-    await ask(heard, c);
-    await ask(heard, c);
-    expect(await ask(heard, c)).toMatchObject({ status: "handed_to_rep", scheduled_time: "2026-12-14T14:30:00+02:00" });
-  });
-
-  it("the same words as the bot understood them: booked at once", async () => {
+  it("'לא, בשתיים': the new time is said back too, then booked", async () => {
     const c = onCall({});
-    const r = await ask({ reason: "wants_human", requested_time: "2026-12-14T11:30:00", customer_said: "מחר, באחת עשרה וחצי." }, c);
-    expect(r).toMatchObject({ status: "handed_to_rep", scheduled_time: "2026-12-14T11:30:00+02:00" });
+    await ask({ reason: "wants_human", requested_time: "2026-12-14T11:30:00" }, c);
+    const other = { reason: "wants_human", requested_time: "2026-12-14T14:00:00" };
+    expect(await ask(other, c)).toMatchObject({ status: "confirm_time", say_he: "רק לוודא – נציג יחזור מחר בשתיים בצהריים, נכון?" });
+    expect(await ask(other, c)).toMatchObject({ status: "handed_to_rep", scheduled_time: "2026-12-14T14:00:00+02:00" });
   });
 
-  it("other words, but the same hour in digits: booked at once (16.12 15:54: asking again only added a delay)", async () => {
-    const c = onCall({}, "אה, בואי נעשה מחר ב-11:30 בבוקר, זה אפשרי?");
-    const r = await ask({ reason: "wants_human", requested_time: "2026-12-14T11:30:00", customer_said: "בואנה, מחר ב-11:30" }, c);
-    expect(r).toMatchObject({ status: "handed_to_rep", scheduled_time: "2026-12-14T11:30:00+02:00" });
-    // afternoon, said "4:30": the same hour too; "1:30" is not 11:30
-    expect(await ask({ reason: "wants_human", requested_time: "2026-12-14T16:30:00", customer_said: "x" }, onCall({}, "מחר ב-4:30"))).toMatchObject({ status: "handed_to_rep" });
-    // "1:30" is not 11:30: ElevenLabs' time wins (13:30, in business hours)
-    expect(await ask({ reason: "wants_human", requested_time: "2026-12-14T11:30:00", customer_said: "x" }, onCall({}, "מחר ב-1:30"))).toMatchObject({ scheduled_time: "2026-12-14T13:30:00+02:00" });
+  it("ElevenLabs heard one clear time ('12:30'), the bot another (2:30): ElevenLabs' time is said back", async () => {
+    const c = onCall({}, "תחזרו אליי בבקשה ב-12:30 בצהריים מחר.");
+    const r = await ask({ reason: "wants_human", requested_time: "2026-12-14T14:30:00" }, c);
+    expect(r).toMatchObject({ status: "confirm_time", requested_time: "2026-12-14T12:30:00+02:00" });
+    expect(r.say_he).toContain("בשתים עשרה וחצי");
+    // "ב-2:30": 14:30 (in business hours), not 02:30; "1:30" is 13:30; two times in the words: the bot's time
+    expect(await ask({ reason: "wants_human", requested_time: "2026-12-14T11:00:00" }, onCall({}, "מחר ב-2:30"))).toMatchObject({ requested_time: "2026-12-14T14:30:00+02:00" });
+    expect(await ask({ reason: "wants_human", requested_time: "2026-12-14T11:30:00" }, onCall({}, "מחר ב-1:30"))).toMatchObject({ requested_time: "2026-12-14T13:30:00+02:00" });
+    expect(await ask({ reason: "wants_human", requested_time: "2026-12-14T11:00:00" }, onCall({}, "בין 12:00 ל-14:00"))).toMatchObject({ requested_time: "2026-12-14T11:00:00+02:00" });
   });
 
-  it("no exact words (no transcription on the call): booked as the bot heard it - never said back", async () => {
-    const r = await ask({ reason: "wants_human", requested_time: "2026-12-14T11:00:00" }, onCall({}, null));
-    expect(r).toMatchObject({ status: "handed_to_rep", scheduled_time: "2026-12-14T11:00:00+02:00" });
-  });
-
-  it("a time the server proposed (outside business hours): ours - booked at once", async () => {
-    const c = onCall({ taken: [local(12, 15, 9)] }, "כן, מתאים");
+  it("a time the server proposed (outside business hours): its 'זה מתאים?' was the check - booked when agreed", async () => {
+    const c = onCall({ taken: [local(12, 15, 9)] });
     c.sentDays?.add("#rep-asked-hours"); // the reps' hours were said already
     const alt = await ask({ reason: "wants_human", requested_time: "2026-12-14T20:00:00" }, c);
     expect(alt).toMatchObject({ status: "alternative", scheduled_time: "2026-12-15T09:05:00+02:00" });
     expect(await ask({ reason: "wants_human", requested_time: "2026-12-15T09:05:00" }, c)).toMatchObject({ status: "handed_to_rep" });
   });
 
-  it("another course with a time: checked the same way, then noted (the call goes on)", async () => {
+  it("another course with a time: said back the same way, then noted (the call goes on)", async () => {
     const c = onCall({});
     const input = { reason: "course_interest", requested_time: "2026-12-14T11:00:00" };
-    expect(await ask(input, c)).toMatchObject({ status: "check_time" });
     expect(await ask(input, c)).toMatchObject({ status: "confirm_time" });
     expect(await ask(input, c)).toMatchObject({ status: "handed_to_rep", scheduled_time: "2026-12-14T11:00:00+02:00" });
   });
 
-  it("a callback from the bot: checked the same way", async () => {
+  it("a callback from the bot: said back the same way ('נדבר')", async () => {
     const c = { ...onCall(null), botCallbacks: async () => [] } as ToolContext;
     const input = { requested_time: "2026-12-14T11:00:00" };
-    expect(await toolHandlers.schedule_callback(input as never, c)).toMatchObject({ status: "check_time" });
-    expect(await toolHandlers.schedule_callback(input as never, c)).toMatchObject({ status: "confirm_time" });
+    const back = await toolHandlers.schedule_callback(input as never, c);
+    expect(back).toMatchObject({ status: "confirm_time", say_he: "רק לוודא – נדבר מחר באחת עשרה בבוקר, נכון?" });
     expect(await toolHandlers.schedule_callback(input as never, c)).toMatchObject({ status: "accepted", closing: true });
   });
 });

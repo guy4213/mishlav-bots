@@ -435,9 +435,9 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
     // outside business hours etc.: the alternative is already a free time, so it isn't moved again when agreed
     if (r.kind === "alternative") return alternative(r.why, r.reason, fields, at, ctx, false);
     if (at.getTime() > r.scheduled.getTime()) return alternative(CALLBACK_TAKEN_WHY, "taken", fields, at, ctx, false);
-    const check = checkTime(at, ctx, input);
+    const check = checkTime(at, ctx, false);
     if (check) return check;
-    return { ok: true, status: "accepted", ...fields, ...closing(sayCallback(at, ctx.now(), tz(ctx))) };
+    return { ok: true, status: "accepted", ...fields, ...closing(sayCallback(at, ctx.now(), tz(ctx))), confirm_he: confirmHe(at, ctx, false) };
   },
 
   // The rep calls back the number on file, at the time the customer chose (none = as soon as possible).
@@ -501,9 +501,9 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
     const fields = (at: Date) => ({ requested_time: r.requestedIso, ...scheduledFields(at, ctx) });
     if (!rules) {
       if (r.kind === "alternative") return alternative(r.why, r.reason, fields(r.scheduled), r.scheduled, ctx);
-      const check = checkTime(r.scheduled, ctx, input);
+      const check = checkTime(r.scheduled, ctx);
       if (check) return check;
-      return { ok: true, status: "handed_to_rep", ...dayNote, ...fields(r.scheduled), ...closing(sayHandedToRepAt(r.scheduled, ctx.now(), tz(ctx))) };
+      return { ok: true, status: "handed_to_rep", ...dayNote, ...fields(r.scheduled), ...closing(sayHandedToRepAt(r.scheduled, ctx.now(), tz(ctx))), confirm_he: confirmHe(r.scheduled, ctx) };
     }
     // today ("עוד 5 דקות", also after 17:00): the caller says which day - checked before the hours, so it isn't
     // moved to tomorrow at 9:00 on its own (16.12 17:43)
@@ -539,9 +539,9 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
       return askAnotherDay();
     }
     if (shift === 0 || (dayMoved && clock(at) === clock(r.scheduled))) {
-      const check = checkTime(at, ctx, input);
+      const check = checkTime(at, ctx);
       if (check) return check;
-      return { ok: true, status: "handed_to_rep", ...dayNote, ...fields(at), ...closing(sayHandedToRepAt(at, ctx.now(), tz(ctx))) };
+      return { ok: true, status: "handed_to_rep", ...dayNote, ...fields(at), ...closing(sayHandedToRepAt(at, ctx.now(), tz(ctx))), confirm_he: confirmHe(at, ctx) };
     }
     // the time is taken, even by a few minutes: the caller hears that and agrees to the new time first (Guy, 16.12)
     return alternative(REP_TAKEN_WHY, "taken", fields(at), at, ctx);
@@ -665,62 +665,25 @@ function exactClock(asked: Date, ctx: ToolContext): Date | null {
 }
 
 /**
- * The time the bot heard is checked against the customer's exact words before it is booked (Guy, 16.12). Saying it
- * back ("רק לוודא – … נכון?", 15.12) went round and round: "11 וחצי" was heard as 1:30, then 11:00, then 11:35 (the
- * slot moved) - each said back again. Now the line transcribes what the customer said with ElevenLabs (exactWords);
- * the same words as the bot's own (customer_said) - booked; others - the bot gets them once and calls again with the
- * time in them, saying nothing (the same time again: the caller confirms it, in the server's words). Once per call; a time the server proposed (alternative) is ours - booked at once.
+ * Every callback time is said back before it is booked (Guy, 17.12): "רק לוודא – נציג יחזור ביום שני בשתים עשרה וחצי,
+ * נכון?" - in the server's words, the time in words (its voice once said "אחת ורבע" for 11:30). The time is the
+ * caller's exact words' (ElevenLabs, exactClock) when they have one. "כן": the same time again is booked (TIME_SAID);
+ * another time: said back once too. A time the server proposed (alternative, "זה מתאים?") is booked when agreed.
  */
 const TIME_SAID = "#time:";
-const TIME_CHECKED = "#time-checked";
-const CHECKED_AT = "#time-checked-at:";
-function checkTime(at: Date, ctx: ToolContext, input: { customer_said?: string }): ToolResponse | null {
+const confirmHe = (at: Date, ctx: ToolContext, rep = true) => `רק לוודא – ${rep ? "נציג יחזור" : "נדבר"} ${whenHe(at, ctx.now(), tz(ctx))}, נכון?`;
+function checkTime(at: Date, ctx: ToolContext, rep = true): ToolResponse | null {
   if (!ctx.sentDays || ctx.sentDays.has(TIME_SAID + at.toISOString())) return null;
-  // the exact words said another thing and the bot sent the same time again: the caller confirms it first, in words
-  // the server makes (17.12 23:06: "12:30" heard as 2:30, ElevenLabs «עשרה מטר וחצי» - the bot kept 2:30 and it was
-  // booked). Their "כן" books it (TIME_SAID); "לא, 12:30" - the bot calls again with that time, booked.
-  if (ctx.sentDays.has(CHECKED_AT + at.toISOString())) {
-    ctx.sentDays.add(TIME_SAID + at.toISOString());
-    return {
-      ok: true,
-      status: "confirm_time",
-      say_he: `רק לוודא – ${whenHe(at, ctx.now(), tz(ctx))}, נכון?`,
-      message_he:
-        "עוד לא נרשם. לומר ללקוח את המשפט שב-say_he, מילה במילה, בלי לכתוב את השעה בספרות, ולחכות לתשובה. " +
-        "אם אישר – לקרוא שוב עם אותו מועד. אם אמר מועד אחר – לקרוא שוב עם המועד שאמר.",
-    };
-  }
-  const exact = ctx.exactWords?.trim();
-  if (!exact || ctx.sentDays.has(TIME_CHECKED)) return null;
-  if (input.customer_said && sameWords(exact, input.customer_said)) return null;
-  // the exact words have the same hour (ElevenLabs writes it in digits, "ב-11:30"): booked - asking again only added
-  // ~1 s before the goodbye (16.12 15:54: "בואנה, מחר ב-11:30" vs "אה, בואי נעשה מחר ב-11:30")
-  if (sameClock(exact, at, tz(ctx))) return null;
-  ctx.sentDays.add(TIME_CHECKED);
-  ctx.sentDays.add(CHECKED_AT + at.toISOString());
-  const when = whenHe(at, ctx.now(), tz(ctx));
+  ctx.sentDays.add(TIME_SAID + at.toISOString());
   return {
     ok: true,
-    status: "check_time",
-    when_he: when,
-    exact_words: exact,
+    status: "confirm_time",
+    requested_time: formatLocalIso(at, tz(ctx)), // the time said back (ElevenLabs' when it was clear): agreed - this one
+    say_he: confirmHe(at, ctx, rep),
     message_he:
-      `עוד לא נרשם. מה שהלקוח אמר, בתמלול מדויק: «${exact}». המועד שהבנת: ${when}. ` +
-      "לקרוא שוב לאותו כלי עכשיו, בלי לומר שום דבר, עם המועד לפי התמלול. אותו מועד, או שאין בתמלול מועד – אותו מועד ששלחת.",
+      "עוד לא נרשם. לומר ללקוח את המשפט שב-say_he, מילה במילה, בלי לכתוב את השעה בספרות, ולחכות לתשובה. " +
+      "אם אישר – לקרוא שוב לאותו כלי עם requested_time שבתשובה הזו. אם אמר מועד אחר – לקרוא שוב עם המועד שאמר.",
   };
-}
-
-/** The same words, whatever the punctuation and spacing. */
-/** The words have this time of day in digits: "11:30", or "23:30" / "11:30" for the afternoon. */
-function sameClock(words: string, at: Date, zone: string): boolean {
-  const p = toLocalParts(at, zone);
-  const mm = String(p.minute).padStart(2, "0");
-  return [p.hour, p.hour % 12 || 12].some((h) => new RegExp(`(^|\\D)0?${h}:${mm}(\\D|$)`).test(words));
-}
-
-function sameWords(a: string, b: string): boolean {
-  const norm = (t: string) => t.replace(/[^\p{L}\p{N}]+/gu, "");
-  return norm(a) === norm(b);
 }
 
 /** A time to propose to the customer instead of the one asked for. */
@@ -758,7 +721,7 @@ function courseInterest(
   const base = asked ?? asapBase(ctx, rules);
   const at = rules ? repCallbackTime(base, ctx.now(), ctx.settings.business_hours, rules) : base;
   // a time the customer gave is checked against their exact words, as for any rep (checkTime)
-  const check = asked ? checkTime(at, ctx, input) : null;
+  const check = asked ? checkTime(at, ctx) : null;
   if (check) return check;
   const when = asked ? ` ${whenHe(at, ctx.now(), tz(ctx))}` : "";
   return {

@@ -193,6 +193,13 @@ const SAID_MORE_MS = 400;
 // After the goodbye: a question (this much of the caller's voice) gets one answer before the line drops (Guy, 9.12);
 // a "תודה" / "ביי" doesn't. Talk on the line holds the hang-up this long at most (a room with several people, 30.11).
 const ASKED_AFTER_GOODBYE_MS = 1000;
+// After a booked time's closing sentence (confirm_he in the tool answer): the caller cutting it, or this much of their
+// voice after it ("מה? לא שמעתי") - the line doesn't drop: the bot says the time back as a question and waits (Guy,
+// 17.12: a garbled time at the end can't be left as is).
+const RECONFIRM_TALK_MS = 300;
+const reconfirmCue = (confirm) =>
+  `(הודעת מערכת: הלקוח לא שמע את משפט הסיום. לומר לו עכשיו את המשפט הזה, מילה במילה: "${confirm}" ולחכות לתשובה. ` +
+  'אם אישר – לומר "מעולה, יום נעים, להתראות." אם אמר מועד אחר – לקרוא שוב לאותו כלי עם המועד שאמר.)';
 const CLOSE_WAIT_MAX_MS = 6000;
 // Every fixed closing sentence ends with "יום נעים, להתראות." (apps/backend/src/tools/closings.ts): once the bot
 // said it since the caller last spoke, the reply to end_call is not played (it repeated the goodbye).
@@ -591,7 +598,8 @@ export class CallAgent extends EventEmitter {
     // in a test the model said the goodbye again. Words in the same turn as end_call (a filler) don't count.
     this.answeredSinceLead = false;
     this.saidSinceLead = ''; // the bot's words since the caller last spoke
-    this.closing = null; // after a closing action: { spoke, doneAt, voiced }
+    this.closing = null; // after a closing action: { spoke, doneAt, voiced, confirm }
+    this.reconfirm = null; // the closing was cut / not heard: the time said back as a question at the caller's turn end
     this.callerVoiceAt = 0; // last time the caller really talked (100 ms of voice)
     this.turnHadAudio = false;
     this.opened = false;
@@ -1040,7 +1048,7 @@ export class CallAgent extends EventEmitter {
         for (const v of [forBot?.message_he, forBot?.customer_gender_he]) if (typeof v === 'string') this.prose.push(instructionProse(v));
         if (SENDS_LINK.has(fc.name)) this._linkDelivered(fc, body);
         if (fc.name === 'end_call' && body.ok) endCall = { voicemail: args.reason === 'voicemail' };
-        if (body.ok && body.closing) closing = true;
+        if (body.ok && body.closing) closing = { confirm: body.confirm_he ?? null };
         if (body.ok && body.wait_s > 0) {
           this.lookingUntil = performance.now() + Math.min(body.wait_s, 180) * 1000;
           this.emit('line', { who: 'note', text: `the customer may look in silence for ${body.wait_s}s` });
@@ -1056,7 +1064,7 @@ export class CallAgent extends EventEmitter {
     this.waitingSince = this.toolAnsweredAt = performance.now();
     // the bot owes an answer to it (not to end_call: the line hangs up)
     this.toolReply = owes && !endCall ? { at: this.toolAnsweredAt, nudged: false, noted: false } : null;
-    if (closing && !endCall) this.closing = { spoke: false, doneAt: 0, voiced: 0 };
+    if (closing && !endCall) this.closing = { spoke: false, doneAt: 0, voiced: 0, confirm: closing.confirm };
     if (endCall) {
       const saidGoodbye = this.answeredSinceLead || this.saidSinceLead.includes(GOODBYE_WORD) || !!this.closing?.spoke;
       const mute = !endCall.voicemail && saidGoodbye;
@@ -1263,6 +1271,24 @@ export class CallAgent extends EventEmitter {
    * Gemini's reply to it is not played and the line drops as usual. It asked "יש משהו נוסף שאוכל לעזור בו?" after
    * "יום נעים, להתראות." (26.11, 18:02).
    */
+  /** The booked time's closing sentence wasn't heard: no hang-up, the time is said back at the caller's turn end. */
+  _closingNotHeard(why) {
+    const confirm = this.closing?.confirm;
+    if (!confirm) return;
+    this.closing = null;
+    this.reconfirm = confirm;
+    this.emit('line', { who: 'note', text: `${why}: no hang-up - the time is said back as a question` });
+  }
+
+  /** Sends the time said back (reconfirm) once the caller's turn is over. */
+  _sendReconfirm() {
+    if (!this.reconfirm || this.inTurn) return;
+    const confirm = this.reconfirm;
+    this.reconfirm = null;
+    this.confirmingTime = true; // no hang-up on its goodbye words before the caller answers
+    this._cue(reconfirmCue(confirm));
+  }
+
   _afterGoodbye() {
     if (!this.closing?.doneAt) return false;
     if (!this.closing.muteNoted) {
@@ -1631,6 +1657,7 @@ export class CallAgent extends EventEmitter {
     this.inTurn = false;
     this.turnEndAt = now;
     this.awaitingReply = true;
+    this._sendReconfirm();
     const span = this.turnVoiceAt - this.turnStartAt;
     this.leadReply = span >= LEAD_SENTENCE_MS ? { at: now, span, nudged: false, noted: false } : null;
     // Gemini has the caller's words and answers them: the "הלו" needs no opening cue (it opened twice otherwise -
@@ -1651,6 +1678,7 @@ export class CallAgent extends EventEmitter {
    * caller. If Gemini is still sending it, the rest is dropped until that turn ends.
    */
   _cutIn() {
+    this._closingNotHeard('the caller cut in on the closing sentence');
     const stillSending = this.agentTurnActive;
     // what the caller heard of it: the transcript shows only that
     // Only when it is known AND part of it was heard: the opening made while ringing has no text here, and "heard
@@ -2212,6 +2240,8 @@ export class CallAgent extends EventEmitter {
       return;
     }
 
+    // the closing wasn't heard: its time is said back once the caller stopped
+    if (this.reconfirm && !this.inTurn && now - this.callerTalkAt >= TURN_END_MS) this._sendReconfirm();
     const c = this.closing;
     if (c?.spoke) {
       if (this.queued > 0 || this.agentTurnActive || this.toolsPending > 0) c.doneAt = 0;
@@ -2220,7 +2250,9 @@ export class CallAgent extends EventEmitter {
           c.doneAt = now;
           c.talkMs = this.callerTalkMs;
         }
-        if (!c.reopened && this.callerTalkMs - c.talkMs >= ASKED_AFTER_GOODBYE_MS) {
+        if (c.confirm && this.callerTalkMs - c.talkMs >= RECONFIRM_TALK_MS) {
+          this._closingNotHeard('the caller spoke after the closing sentence');
+        } else if (!c.reopened && this.callerTalkMs - c.talkMs >= ASKED_AFTER_GOODBYE_MS) {
           // a question after the goodbye: the bot answers it, once, then the line drops (its next answer)
           c.reopened = true;
           c.spoke = false;

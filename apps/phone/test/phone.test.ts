@@ -1311,6 +1311,62 @@ describe("call agent", () => {
     });
   });
 
+  describe("a booked time's closing not heard: no hang-up, the time is said back (Guy, 17.12)", () => {
+    const CONFIRM = "רק לוודא – נציג יחזור ביום שני בשתים עשרה וחצי בצהריים, נכון?";
+    const booked = async () => {
+      const live = new FakeLive();
+      const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true, status: "handed_to_rep", closing: true, confirm_he: CONFIRM }) }, openAfterSilenceMs: 0 });
+      const reasons: string[] = [];
+      agent.on("hangup", (r: string) => reasons.push(r));
+      const rtp = new FakeRtp();
+      agent.start(rtp);
+      live.emit("toolCall", [{ id: "1", name: "request_human", args: { reason: "pay_via_rep", requested_time: "2026-12-21T12:30:00" } }]);
+      await wait(10);
+      return { live, agent, rtp, reasons };
+    };
+    const voice = new Int16Array(160).fill(3000);
+
+    it("'מה?' (0.4 s) after the closing: the line holds and the bot says the time back", async () => {
+      const { live, agent, rtp, reasons } = await booked();
+      live.emit("outputTranscript", "מעולה, נציג יחזור ביום שני בשתים עשרה וחצי בצהריים, כמו שסיכמנו. יום נעים, להתראות.");
+      live.emit("audio", Buffer.alloc(4800, 1));
+      live.emit("turnComplete");
+      while (rtp.nextFrame());
+      await wait(600); // past the echo tail
+      for (let i = 0; i < 20; i++) {
+        rtp.emit("audio", voice); // "מה? לא שמעתי"
+        await wait(20);
+      }
+      await wait(2500);
+      expect(reasons).toEqual([]);
+      expect(live.sent.at(-1)).toContain(CONFIRM);
+      agent.end();
+    });
+
+    it("a closing without a time (the link): a short word after it still drops the line", async () => {
+      const live = new FakeLive();
+      const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true, status: "sent", closing: true }) }, openAfterSilenceMs: 0 });
+      const reasons: string[] = [];
+      agent.on("hangup", (r: string) => reasons.push(r));
+      const rtp = new FakeRtp();
+      agent.start(rtp);
+      live.emit("toolCall", [{ id: "1", name: "send_purchase_link", args: { day_id: "x", registration: "private" } }]);
+      await wait(10);
+      live.emit("outputTranscript", "הקישור נשלח בוואטסאפ. יום נעים, להתראות.");
+      live.emit("audio", Buffer.alloc(4800, 1));
+      live.emit("turnComplete");
+      while (rtp.nextFrame());
+      await wait(600);
+      for (let i = 0; i < 20; i++) {
+        rtp.emit("audio", voice);
+        await wait(20);
+      }
+      await wait(2500);
+      expect(reasons).toEqual(["closing"]);
+      agent.end();
+    });
+  });
+
   it("after the goodbye, its reply to a short word isn't played (it asked 'יש משהו נוסף?', 26.11 18:02)", async () => {
     const live = new FakeLive();
     const agent = new CallAgent({ live, tools: { callTool: async () => ({ ok: true, status: "sent", closing: true }) }, openAfterSilenceMs: 0 });

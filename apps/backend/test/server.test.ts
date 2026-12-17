@@ -117,14 +117,15 @@ describe("tools", () => {
     expect(timeHe(16, 15)).toBe("ארבע ורבע אחר הצהריים");
   });
 
-  it("the caller's exact words from the line (exact_words): not refused by the strict fields, and the time is checked once", async () => {
+  it("the caller's exact words from the line (exact_words): not refused by the strict fields; the time is said back once, then booked", async () => {
     const { post } = await setup(); // Sunday 2026-11-08 10:00
     const call = { ...AUTH, "x-call-id": "call-exact" };
-    const heard = { reason: "wants_human", requested_time: "2026-11-09T13:30:00", customer_said: "מחר באחת וחצי", exact_words: "מחר באחת עשרה וחצי" };
+    const heard = { reason: "wants_human", requested_time: "2026-11-09T13:30:00", customer_said: "מחר באחת וחצי", exact_words: "מחר ב-11:30" };
     const first = (await post("/tools/request_human", heard, call)).json();
-    expect(first).toMatchObject({ ok: true, status: "check_time", exact_words: "מחר באחת עשרה וחצי" });
-    const fixed = (await post("/tools/request_human", { ...heard, requested_time: "2026-11-09T11:30:00" }, call)).json();
-    expect(fixed).toMatchObject({ ok: true, status: "handed_to_rep", scheduled_time: "2026-11-09T11:30:00+02:00" });
+    expect(first).toMatchObject({ ok: true, status: "confirm_time", say_he: "רק לוודא – נציג יחזור מחר באחת עשרה וחצי בבוקר, נכון?" });
+    expect(first.requested_time).toBe("2026-11-09T11:30:00+02:00"); // ElevenLabs' time, the one said back
+    const yes = (await post("/tools/request_human", { ...heard, requested_time: first.requested_time, exact_words: "כן" }, call)).json();
+    expect(yes).toMatchObject({ ok: true, status: "handed_to_rep", scheduled_time: "2026-11-09T11:30:00+02:00" });
   });
 
   it("request_human returns the fixed answer", async () => {
