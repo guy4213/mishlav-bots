@@ -424,7 +424,7 @@ const daysFirst = (fc, unsaid) => ({
 // Ending the call on the customer's word alone (not interested, wrong number, remove me) is checked with them once
 // first: the bot may have heard wrong, and the call can't be taken back (30.11: "No, para mí no." became "wrong number"
 // and the bot hung up). The tool's description tells the bot not to confirm before, so it asks once.
-const CONFIRM_END = { not_interested: 'אין עניין כרגע', wrong_number: 'הגעתי למספר הלא נכון', do_not_call: 'להסיר אותך מרשימת הפניות שלנו' };
+const CONFIRM_END = { not_interested: 'אין עניין כרגע', wrong_number: 'הגעתי למספר הלא נכון', do_not_call: 'להסיר את המספר הזה מרשימת הפניות שלנו' };
 const confirmEnd = (reason) => ({
   ok: false,
   error: 'confirm_first',
