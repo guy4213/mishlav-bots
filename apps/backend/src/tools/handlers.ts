@@ -609,10 +609,12 @@ type Resolved =
 function resolveRequested(input: { requested_time?: string; in_minutes?: number }, ctx: ToolContext): Resolved {
   const { settings, now } = ctx;
   const zone = tz(ctx);
-  const requested =
+  const asked =
     input.in_minutes !== undefined
       ? new Date(now().getTime() + input.in_minutes * 60_000) // our clock, not the model's
       : parseRequestedTime(input.requested_time ?? "", zone);
+  const fixed = input.in_minutes === undefined && asked ? exactClock(asked, ctx) : null;
+  const requested = fixed ?? asked;
   if (!requested) {
     return {
       kind: "response",
@@ -630,10 +632,36 @@ function resolveRequested(input: { requested_time?: string; in_minutes?: number 
       },
     };
   }
-  const requestedIso = input.requested_time ?? formatLocalIso(requested, zone);
+  const requestedIso = fixed ? formatLocalIso(fixed, zone) : (input.requested_time ?? formatLocalIso(requested, zone));
   if (r.status === "accepted") return { kind: "accepted", scheduled: r.scheduled, requestedIso };
   // the real reason: "in 10 minutes" at 12:13 was once refused as "outside business hours"
   return { kind: "alternative", scheduled: r.scheduled, requestedIso, why: ALTERNATIVE_WHY[r.reason](hoursHe(settings.business_hours)), reason: r.reason };
+}
+
+/**
+ * ElevenLabs heard one clear time in digits ("ב-12:30") and the bot sent another (2:30, 17.12 23:06): ElevenLabs'
+ * time, on the bot's day. "2:30" is 14:30 or 02:30 - the one in business hours, else the one nearest the bot's hour.
+ * null: no fix (no exact words, no time in them or more than one, the same time).
+ */
+function exactClock(asked: Date, ctx: ToolContext): Date | null {
+  const exact = ctx.exactWords?.trim();
+  if (!exact) return null;
+  const clocks = [...new Set([...exact.matchAll(/(?:^|\D)(\d{1,2}):(\d{2})(?!\d)/g)].map((m) => `${Number(m[1])}:${m[2]}`))];
+  if (clocks.length !== 1) return null;
+  const [h, m] = clocks[0]!.split(":").map(Number) as [number, number];
+  if (h > 23 || m > 59) return null;
+  const zone = tz(ctx);
+  const p = toLocalParts(asked, zone);
+  const bh = ctx.settings.business_hours;
+  const mins = (hhmm: string) => {
+    const [a, b] = hhmm.split(":").map(Number);
+    return a! * 60 + b!;
+  };
+  const open = (hour: number) => hour * 60 + m >= mins(bh.open) && hour * 60 + m < mins(bh.close);
+  const hours = h >= 13 ? [h] : [h % 12, (h % 12) + 12];
+  const hour = hours.find(open) ?? hours.reduce((a, b) => (Math.abs(b - p.hour) < Math.abs(a - p.hour) ? b : a));
+  if (hour === p.hour && m === p.minute) return null;
+  return fromLocal(p.year, p.month, p.day, hour, m, zone);
 }
 
 /**

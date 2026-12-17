@@ -206,6 +206,15 @@ describe("the customer's time is checked against their exact words before it is 
     });
   });
 
+  it("ElevenLabs heard one clear time ('12:30'), the bot another (2:30): ElevenLabs' time is booked at once", async () => {
+    const c = onCall({}, "תחזרו אליי בבקשה ב-12:30 בצהריים מחר.");
+    const r = await ask({ reason: "wants_human", requested_time: "2026-12-14T14:30:00", customer_said: "ב-2:30" }, c);
+    expect(r).toMatchObject({ status: "handed_to_rep", scheduled_time: "2026-12-14T12:30:00+02:00", requested_time: "2026-12-14T12:30:00+02:00" });
+    // "ב-2:30": 14:30 (in business hours), not 02:30; two times in the words: no fix, checked as before
+    expect(await ask({ reason: "wants_human", requested_time: "2026-12-14T11:00:00" }, onCall({}, "מחר ב-2:30"))).toMatchObject({ scheduled_time: "2026-12-14T14:30:00+02:00" });
+    expect(await ask({ reason: "wants_human", requested_time: "2026-12-14T11:00:00", customer_said: "x" }, onCall({}, "בין 12:00 ל-14:00"))).toMatchObject({ status: "check_time" });
+  });
+
   it("confirmed ('כן'): the same time is booked", async () => {
     const c = onCall({}, "עשרה מטר וחצי.");
     const heard = { reason: "wants_human", requested_time: "2026-12-14T14:30:00", customer_said: "מ-2:30" };
@@ -226,7 +235,8 @@ describe("the customer's time is checked against their exact words before it is 
     expect(r).toMatchObject({ status: "handed_to_rep", scheduled_time: "2026-12-14T11:30:00+02:00" });
     // afternoon, said "4:30": the same hour too; "1:30" is not 11:30
     expect(await ask({ reason: "wants_human", requested_time: "2026-12-14T16:30:00", customer_said: "x" }, onCall({}, "מחר ב-4:30"))).toMatchObject({ status: "handed_to_rep" });
-    expect(await ask({ reason: "wants_human", requested_time: "2026-12-14T11:30:00", customer_said: "x" }, onCall({}, "מחר ב-1:30"))).toMatchObject({ status: "check_time" });
+    // "1:30" is not 11:30: ElevenLabs' time wins (13:30, in business hours)
+    expect(await ask({ reason: "wants_human", requested_time: "2026-12-14T11:30:00", customer_said: "x" }, onCall({}, "מחר ב-1:30"))).toMatchObject({ scheduled_time: "2026-12-14T13:30:00+02:00" });
   });
 
   it("no exact words (no transcription on the call): booked as the bot heard it - never said back", async () => {
