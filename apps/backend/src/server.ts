@@ -14,7 +14,7 @@ import type { ScenarioRunner } from "./sentence-test";
 import type { SentenceWriter } from "./sentence-writer";
 import { refreshSentences, registerSentenceRoutes } from "./routes/sentences";
 import { applyHours, fileHours, type HoursOverride } from "./business-hours";
-import { runDailyReport, sendReportTest } from "./daily-report";
+import { REPORT_TEMPLATE, runDailyReport, sendReportTest } from "./daily-report";
 import { Dialer, parseOnlyNumbers } from "./dialer";
 import { cachedDoNotCallCheck, type DoNotCallCheck } from "./notes-dnc";
 import type { GenderClassifier } from "./gender";
@@ -333,7 +333,9 @@ export async function buildServer(config: AppConfig, opts: BuildOptions = {}): P
     reports: opts.reports,
     whatsapp,
     bh: config.settings.business_hours,
-    template: config.settings.whatsapp.report_template,
+    // the test tries the template's name even before it is set (Guy, 27.12: to see whether Texter approved it);
+    // the 08:00 report stays off until report_template is set
+    template: config.settings.whatsapp.report_template || REPORT_TEMPLATE,
     xlsx: contactsXlsx,
     now,
     log: (text: string) => serverLog.push("server", text),

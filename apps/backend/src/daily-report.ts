@@ -44,6 +44,9 @@ export function reportCounts(rows: ContactRecord[]) {
   };
 }
 
+/** The template submitted to Texter (Guy, 26.12): the settings' test uses it before report_template is set. */
+export const REPORT_TEMPLATE = "mishlav_daily_report";
+
 export interface DailyReportDeps {
   admin: Pick<AdminStore, "activityIds" | "contactsExport"> & Pick<ContactStore, "adminSettings">;
   reports: ReportStore;

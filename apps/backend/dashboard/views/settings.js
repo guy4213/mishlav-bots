@@ -140,7 +140,7 @@ async function alertsCard(el, s, list, users = []) {
       <p class="small muted" style="margin:0">כל בוקר ב-8:00 (בימי עבודה): הלקוחות של יום העבודה הקודם, עם קובץ האקסל. ביום בלי שיחות לא נשלח כלום.</p>
       <div class="row"><button class="btn primary sm" id="stAlertSave">שמירה</button>
         <span class="row" style="gap:6px;margin-inline-start:auto"><select id="stTestKind" style="width:auto" aria-label="מה לשלוח לבדיקה"><option value="alert">התראה</option><option value="report">דוח בוקר</option></select><button class="btn sm" id="stAlertTest">שליחת בדיקה</button></span></div>
-      <p class="small muted" style="margin:0">"דוח בוקר" לבדיקה נשלח רק אליך, עם יום העבודה האחרון – גם אם לא היו בו שיחות.</p>
+      <p class="small muted" style="margin:0">"דוח בוקר" לבדיקה נשלח רק אליך, עם יום העבודה האחרון – גם אם לא היו בו שיחות. אם טקסטר עוד לא אישר את התבנית, תופיע כאן ההודעה שלו.</p>
       <div class="small">${list.length ? list.map((a) => `<div>🔴 ${esc(a.text)} <span class="muted">(מ-${esc(fmtDateTime(a.since))})</span></div>`).join("") : "אין התראות פתוחות."}</div>
     </div>`;
   saver(el, "stAlertSave", () => ({
