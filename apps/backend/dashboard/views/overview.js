@@ -83,7 +83,7 @@ function dialerCard() {
       <dt>שיחות היום</dt><dd class="num">${d.calls_today}${d.daily_limit ? ` / ${d.daily_limit} (מגבלה יומית)` : ""}</dd>
       ${d.reason ? `<dt>סיבה</dt><dd>${esc(d.reason)}</dd>` : ""}
       ${d.changed_at ? `<dt>שונה</dt><dd>${esc(fmtDateTime(d.changed_at))}</dd>` : ""}
-      ${d.next_due ? `<dt>הבא בתור</dt><dd><a href="#" data-contact="${esc(d.next_due.gold_record_id)}" class="ltr">${esc(d.next_due.gold_record_id)}</a>${d.next_due.next_call_at ? ` · ${esc(fmtRel(d.next_due.next_call_at))}` : ""}</dd>` : ""}
+      ${d.next_due ? `<dt>הבא בתור</dt><dd><a href="#" data-contact="${esc(d.next_due.gold_record_id)}">${esc(d.next_due.name || "לקוח בלי שם")}</a>${d.next_due.next_call_at ? ` · ${esc(fmtRel(d.next_due.next_call_at))}` : ""}</dd>` : ""}
       ${d.only_numbers ? `<dt>הגבלה</dt><dd>רק מספרים ב-<code>DIALER_ONLY_NUMBERS</code></dd>` : ""}
       ${d.last_error ? `<dt>תקלה אחרונה</dt><dd style="color:var(--danger)">${esc(d.last_error.message)} <span class="faint">(${esc(fmtRel(d.last_error.at))})</span></dd>` : ""}
       ${d.failures ? `<dt>תקלות ברצף</dt><dd>${d.failures} / 3</dd>` : ""}

@@ -31,7 +31,8 @@ import { z } from "zod";
 import type { ServerResponse } from "node:http";
 import type { Alerts } from "../alerts";
 import type { Changes } from "../changes";
-import { type AdminStore, type CallOrigin, type ContactRecord, type ContactStore, dialNumber, toE164 } from "../contacts";
+import { type AdminSettings, type AdminStore, type CallOrigin, type ContactRecord, type ContactStore, dialNumber, toE164 } from "../contacts";
+import { checkHours, WEEKDAYS } from "../business-hours";
 import writeXlsxFile from "write-excel-file/node";
 import type { Dialer } from "../dialer";
 import type { TestDialer } from "../test-dialer";
@@ -74,6 +75,10 @@ export interface AdminRouteDeps {
   now?: () => Date;
   /** the push channel: contact updates on this server */
   changes?: Changes;
+  /** settings.yaml's business hours (business-hours.ts): the dashboard's hours go back to them */
+  fileHours?: { open: string; close: string; days: readonly string[] };
+  /** after the admins' settings were saved (the business hours apply at once) */
+  onSettings?: (s: AdminSettings) => void;
   /** the dashboard's users: the test dialer shows whose phone its contacts are on (by name) */
   users?: UserStore;
 }
@@ -427,13 +432,29 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRoute
       overlap_long_ms: z.number().int().min(300).max(5000),
       alert_phone: z.string().trim().max(20).nullable(),
       report_phones: z.string().trim().max(200).nullable(),
+      // the business hours (27.12): all three together; null - back to settings.yaml's
+      business_hours: z.strictObject({ open: z.string(), close: z.string(), days: z.array(z.string()).max(7) }).nullable(),
     })
     .partial();
   app.post("/api/admin/settings", async (req, reply) => {
     if (!deps.contacts?.setAdminSettings) return reply.code(409).send(noSupabase);
     const parsed = SettingsBody.safeParse(req.body ?? {});
     if (!parsed.success) return reply.code(400).send({ ok: false, error: "invalid_params", details: z.prettifyError(parsed.error) });
-    const patch = { ...parsed.data };
+    const { business_hours: hours, ...rest } = parsed.data;
+    const patch: Partial<AdminSettings> = { ...rest };
+    if (hours !== undefined) {
+      if (hours) {
+        const why = checkHours(hours.open, hours.close, hours.days, deps.settings?.dialing.midday ?? "13:00");
+        if (why) return reply.code(400).send({ ok: false, error: "invalid_hours", details: why });
+      }
+      const same = (a: string[], b: readonly string[]) => a.length === b.length && a.every((d) => b.includes(d));
+      const file = deps.fileHours;
+      // the file's own hours: kept as null, so a change in settings.yaml still holds
+      const isFile = !hours || (file && hours.open === file.open && hours.close === file.close && same(hours.days, file.days));
+      patch.biz_open = isFile ? null : hours!.open;
+      patch.biz_close = isFile ? null : hours!.close;
+      patch.biz_days = isFile ? null : WEEKDAYS.filter((d) => hours!.days.includes(d)).join(",");
+    }
     if (patch.alert_phone !== undefined) {
       const phone = patch.alert_phone ? toE164(patch.alert_phone) : null;
       if (patch.alert_phone && !phone) return reply.code(400).send({ ok: false, error: "invalid_phone", details: "מספר טלפון לא תקין" });
@@ -447,10 +468,35 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRoute
       patch.report_phones = phones.length ? [...new Set(phones)].join(",") : null;
     }
     try {
-      return { ok: true, settings: await deps.contacts.setAdminSettings(patch) };
+      const settings = await deps.contacts.setAdminSettings(patch);
+      deps.onSettings?.(settings); // the hours: on this server at once
+      return { ok: true, settings };
     } catch (err) {
       return supabaseError(reply, err);
     }
+  });
+
+  // ---- how the bot works (27.12): what is set now, for the settings screen (admins only)
+  app.get("/api/admin/rules", async () => {
+    const st = deps.settings;
+    if (!st) return { ok: true, rules: null };
+    const bh = st.business_hours;
+    return {
+      ok: true,
+      rules: {
+        hours: { open: bh.open, close: bh.close, days: bh.days, timezone: bh.timezone, from_file: deps.fileHours ?? null },
+        holidays: bh.holidays,
+        half_days: bh.half_days,
+        midday: st.dialing.midday,
+        no_answer_retry: st.dialing.no_answer_retry,
+        no_answer_streak_max: st.dialing.no_answer_streak_max,
+        max_total_calls: st.dialing.max_total_calls,
+        ring_timeout_s: st.dialing.ring_timeout_s,
+        pause_between_calls_s: st.dialing.pause_between_calls_s,
+        daily_limit: deps.dialer?.status().daily_limit ?? null,
+        report_time: st.whatsapp.report_time,
+      },
+    };
   });
 
   // ---- the system's alerts (admins only): the red bar at the top, and a test of the WhatsApp alert

@@ -13,6 +13,7 @@ import { type AdminStore, ContactEvents, type ContactStore, type DialerStore, ty
 import type { ScenarioRunner } from "./sentence-test";
 import type { SentenceWriter } from "./sentence-writer";
 import { refreshSentences, registerSentenceRoutes } from "./routes/sentences";
+import { applyHours, fileHours, type HoursOverride } from "./business-hours";
 import { runDailyReport, sendReportTest } from "./daily-report";
 import { Dialer, parseOnlyNumbers } from "./dialer";
 import { cachedDoNotCallCheck, type DoNotCallCheck } from "./notes-dnc";
@@ -420,7 +421,20 @@ export async function buildServer(config: AppConfig, opts: BuildOptions = {}): P
     now,
     log: (text) => serverLog.push("server", text),
   });
+  // the business hours from the dashboard (business-hours.ts): on the shared settings, refreshed every minute
+  const fileBH = fileHours(config.settings.business_hours);
+  const syncHours = (o: Partial<HoursOverride> | null | undefined) => applyHours(config.settings.business_hours, fileBH, o);
+  if (opts.contacts?.adminSettings) {
+    const contacts = opts.contacts;
+    const refresh = () => void contacts.adminSettings!().then(syncHours, () => {}); // Supabase down: the last hours hold
+    const timer = setInterval(refresh, 60 * 1000);
+    timer.unref();
+    app.addHook("onReady", async () => refresh());
+    app.addHook("onClose", async () => clearInterval(timer));
+  }
   await registerAdminRoutes(app, {
+    fileHours: fileBH,
+    onSettings: syncHours,
     alerts,
     dialer,
     contacts: opts.contacts,

@@ -95,6 +95,14 @@ class FakeStore implements ContactStore, AdminStore {
   tasks: RepTask[] = [{ ...TASK }];
   asked: unknown[][] = [];
   failTools = false;
+  admin: Record<string, unknown> = { rep_next_day_only: true, biz_open: null, biz_close: null, biz_days: null };
+  async adminSettings() {
+    return { ...this.admin } as never;
+  }
+  async setAdminSettings(patch: object) {
+    Object.assign(this.admin, patch);
+    return { ...this.admin } as never;
+  }
   async list() {
     return [CONTACT];
   }
@@ -708,5 +716,40 @@ describe("dashboard static files", () => {
     for (const url of ["/dashboard/../src/main.ts", "/dashboard/index.html.bak", "/dashboard/views/../../.env", "/dashboard/x/y/z.js"]) {
       expect((await app.inject({ method: "GET", url })).statusCode, url).toBe(401);
     }
+  });
+});
+
+describe("the business hours from the settings (Guy, 27.12)", () => {
+  it("saved: on the one settings object the dialer and the bot read, at once; the file's own hours kept as null", async () => {
+    const { config, store, get, post } = await setup();
+    const bh = config.settings.business_hours;
+    const file = { open: bh.open, close: bh.close, days: [...bh.days] };
+    const r = await post("/api/admin/settings", { business_hours: { open: "10:00", close: "18:00", days: ["sun", "mon", "tue", "wed", "thu", "fri"] } });
+    expect(r.statusCode).toBe(200);
+    expect(store.admin).toMatchObject({ biz_open: "10:00", biz_close: "18:00", biz_days: "sun,mon,tue,wed,thu,fri" });
+    expect([bh.open, bh.close, bh.days]).toEqual(["10:00", "18:00", ["sun", "mon", "tue", "wed", "thu", "fri"]]);
+    const rules = (await get("/api/admin/rules")).json().rules;
+    expect(rules.hours).toMatchObject({ open: "10:00", close: "18:00", from_file: file });
+
+    // wrong: nothing saved
+    for (const [hours, why] of [
+      [{ open: "17:00", close: "09:00", days: ["sun"] }, "אחרי שעת ההתחלה"],
+      [{ open: "14:00", close: "18:00", days: ["sun"] }, "13:00"],
+      [{ open: "09:00", close: "17:00", days: [] }, "לפחות יום אחד"],
+      [{ open: "9", close: "17:00", days: ["sun"] }, "HH:MM"],
+    ] as const) {
+      const bad = await post("/api/admin/settings", { business_hours: hours });
+      expect(bad.statusCode).toBe(400);
+      expect(bad.json().details).toContain(why);
+    }
+    expect(bh.open).toBe("10:00");
+
+    // back to the file's: null in the database, the file's hours on the settings
+    await post("/api/admin/settings", { business_hours: null });
+    expect(store.admin).toMatchObject({ biz_open: null, biz_close: null, biz_days: null });
+    expect([bh.open, bh.close, bh.days]).toEqual([file.open, file.close, file.days]);
+    // the same hours as the file's, sent: kept as null too
+    await post("/api/admin/settings", { business_hours: file });
+    expect(store.admin.biz_open).toBeNull();
   });
 });

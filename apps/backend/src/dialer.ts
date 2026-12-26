@@ -30,7 +30,7 @@ export interface DialerStatus {
   /** the dialer's call in progress (a manual call on the line shows as in_call with current_call null) */
   current_call: { call_id: string; gold_record_id: string; name: string | null; started_at: string } | null;
   /** the next contact in the queue (due now, or the first one whose time is ahead) */
-  next_due: { gold_record_id: string; next_call_at: string | null } | null;
+  next_due: { gold_record_id: string; name: string | null; next_call_at: string | null } | null;
   /** dialer calls since midnight (business time zone) */
   calls_today: number;
   last_error: { message: string; at: string } | null;
@@ -86,6 +86,8 @@ export class Dialer {
   private state: DialerState = "stopped";
   private current: DialerStatus["current_call"] = null;
   private next: QueuedContact | null = null;
+  /** the next one's name, for the dashboard ("הבא בתור": a name, not a record id) - read once per contact */
+  private nextName: { id: string; name: string | null } | null = null;
   private callsToday = 0;
   private countedDay: string | null = null;
   private lastError: DialerStatus["last_error"] = null;
@@ -137,7 +139,7 @@ export class Dialer {
       changed_at: this.control?.changed_at ?? null,
       reason: this.control?.reason ?? null,
       current_call: this.current,
-      next_due: this.next && { gold_record_id: this.next.gold_record_id, next_call_at: this.next.next_call_at },
+      next_due: this.next && { gold_record_id: this.next.gold_record_id, name: this.nextName?.id === this.next.gold_record_id ? this.nextName.name : null, next_call_at: this.next.next_call_at },
       calls_today: this.callsToday,
       daily_limit: this.control?.daily_limit ?? null,
       last_error: this.lastError,
@@ -326,6 +328,8 @@ export class Dialer {
     try {
       const courses = this.deps.settings.dialing.requested_courses;
       this.next = (await this.deps.store.nextDue(now, [...this.skipped], courses)) ?? (await this.deps.store.nextScheduled(now, courses));
+      const id = this.next?.gold_record_id;
+      if (id && this.nextName?.id !== id) this.nextName = { id, name: (await this.deps.store.get(id))?.full_name ?? null };
     } catch {
       // shown again on the next tick
     }

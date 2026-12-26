@@ -313,7 +313,7 @@ input[readonly] { background: var(--surface-2); color: var(--text-2); }
 .ldot.warn { background: var(--warning); }
 .ldot.bad { background: var(--danger); }
 .ldot.live { background: var(--live); animation: pulse 1.4s ease-in-out infinite; }
-.dialer-ctl { display: inline-flex; align-items: center; gap: 6px; }
+.dialer-ctl { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; max-width: 100%; }
 
 /* ---------------------------------------------------------------- tables */
 .table-wrap { overflow: auto; max-height: calc(100vh - 230px); border-radius: 0 0 var(--radius) var(--radius); }
@@ -478,6 +478,15 @@ pre.json { direction: ltr; text-align: left; background: var(--surface-2); borde
   .app { grid-template-columns: minmax(0, 1fr); }
   .sidebar { position: fixed; inset-block: 0; inset-inline-start: 0; width: 272px; transform: translateX(105%); transition: transform 0.2s ease; box-shadow: var(--shadow-lg); }
   .sidebar.open { transform: none; }
+  /* closed, the menu is off the screen: hidden too, so a phone does not widen the page to it (the keyboard opening) */
+  .sidebar:not(.open) { visibility: hidden; transition: transform 0.2s ease, visibility 0s linear 0.2s; }
+  html, body { overflow-x: hidden; }
+  /* the top's pills and the dialer's button (wider once it is on: its state + "עצור"): down a line, never wider than the phone */
+  .topbar-status > span { flex-wrap: wrap; max-width: 100%; }
+  .topbar-status .pill { max-width: 100%; white-space: normal; height: auto; min-height: 34px; }
+  /* under 16px a phone's browser zooms the page in when a box is tapped */
+  input[type="text"], input[type="search"], input[type="password"], input[type="tel"], input[type="url"], input[type="number"],
+  input[type="date"], input[type="time"], select, textarea { font-size: 16px; }
   .only-mobile { display: inline-grid !important; }
   .topbar { padding: 8px 12px; flex-wrap: wrap; gap: 8px; }
   .topbar-status { order: 3; width: 100%; justify-content: flex-start; margin: 0; }
@@ -539,3 +548,6 @@ pre.json { direction: ltr; text-align: left; background: var(--surface-2); borde
 .ver-row.on { background: var(--success-bg); }
 .ver-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .report-who { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); max-height: 220px; overflow-y: auto; }
+.day-picks { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.day-pick { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 999px; cursor: pointer; font-weight: 500; }
+.day-pick:has(input:checked) { background: var(--primary-weak); border-color: var(--primary); color: var(--primary); }

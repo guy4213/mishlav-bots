@@ -269,7 +269,7 @@ describe("dialer", () => {
     await dialer.tick();
     expect(line.dialed).toEqual([]);
     expect(dialer.status().state).toBe("outside_hours");
-    expect(dialer.status().next_due).toEqual({ gold_record_id: "a", next_call_at: null });
+    expect(dialer.status().next_due).toEqual({ gold_record_id: "a", name: "לקוח a", next_call_at: null }); // a name on the dashboard, not the record id
   });
 
   it("a due callback goes before a retry and a new contact; a callback not yet due waits", async () => {

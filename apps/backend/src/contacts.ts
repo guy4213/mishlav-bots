@@ -120,8 +120,13 @@ export interface AdminSettings {
   alert_phone: string | null;
   /** who gets the morning report on WhatsApp: +972... numbers, comma-separated; null: nobody */
   report_phones: string | null;
+  /** the business hours from the dashboard (business-hours.ts); null: settings.yaml */
+  biz_open: string | null;
+  biz_close: string | null;
+  /** comma-separated weekdays: sun,mon,... */
+  biz_days: string | null;
 }
-export const ADMIN_SETTINGS_FIELDS = "rep_next_day_only,rep_slot_minutes,rep_parallel,overlap_judge,overlap_long_ms,alert_phone,report_phones";
+export const ADMIN_SETTINGS_FIELDS = "rep_next_day_only,rep_slot_minutes,rep_parallel,overlap_judge,overlap_long_ms,alert_phone,report_phones,biz_open,biz_close,biz_days";
 
 /** A version of the bot's fixed sentences (sentences.ts): only the changed ones. */
 export interface SentenceVersion {

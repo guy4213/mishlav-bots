@@ -54,7 +54,7 @@ function statusCard(r) {
         <span class="small muted">${s.calls_today ? `${s.calls_today} שיחות בדיקה היום` : ""}</span>
       </div>
       ${s.current_call ? `<div class="banner ok small"><div>בשיחה עכשיו: <b>${esc(s.current_call.name ?? s.current_call.gold_record_id)}</b> · <a href="#" data-call="${esc(s.current_call.call_id)}">פתח את השיחה</a></div></div>` : ""}
-      ${s.next_due ? `<div class="small muted">הבא בתור: ${esc(s.next_due.gold_record_id)}${s.next_due.next_call_at ? ` · ${esc(fmtDateTime(s.next_due.next_call_at))} (${esc(fmtRel(s.next_due.next_call_at))})` : ""}</div>` : ""}
+      ${s.next_due ? `<div class="small muted">הבא בתור: ${esc(s.next_due.name || s.next_due.gold_record_id)}${s.next_due.next_call_at ? ` · ${esc(fmtDateTime(s.next_due.next_call_at))} (${esc(fmtRel(s.next_due.next_call_at))})` : ""}</div>` : ""}
       ${s.last_error ? `<div class="banner bad small"><div>${esc(s.last_error.message)}</div></div>` : ""}
       ${STEPS}
     </div>`;

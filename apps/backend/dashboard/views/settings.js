@@ -91,6 +91,45 @@ function reportWho(s, users) {
   return people.map((u) => `<label class="switch full"><input type="checkbox" data-report="${esc(u.phone)}" ${chosen.includes(u.phone) ? "checked" : ""}> ${u.label}</label>`).join("");
 }
 
+/**
+ * How the bot works (Guy, 27.12): what is set now - the days and hours it calls in (admins change them here), and the
+ * rest of its rules as they are (settings.yaml).
+ */
+const DAY_HE = { sun: "ראשון", mon: "שני", tue: "שלישי", wed: "רביעי", thu: "חמישי", fri: "שישי", sat: "שבת" };
+function rulesCard(el, r) {
+  if (!r) { el.innerHTML = ""; el.hidden = true; return; }
+  const h = r.hours;
+  const ymd = (d) => d.split("-").reverse().slice(0, 2).map(Number).join(".");
+  const retry = r.no_answer_retry.map((x, i) => `${i + 1}. ${x.after_hours ? `אחרי ${x.after_hours} שעות (באותו יום אם עוד פתוח)` : x.business_days === 1 ? "ביום העבודה הבא" : `אחרי ${x.business_days} ימי עבודה`}`).join(" · ");
+  const fromFile = h.from_file && h.open === h.from_file.open && h.close === h.from_file.close && h.days.join() === h.from_file.days.join();
+  el.innerHTML = `<div class="card-head"><h2>איך הבוט עובד</h2><span class="sub">מה מוגדר עכשיו</span></div><div class="card-body stack">
+      <div class="field">ימים שהבוט מחייג בהם
+        <div class="day-picks">${Object.entries(DAY_HE).map(([d, he]) => `<label class="day-pick"><input type="checkbox" data-day="${d}" ${h.days.includes(d) ? "checked" : ""}> ${he}</label>`).join("")}</div></div>
+      <div class="row" style="gap:12px">
+        <label class="field" style="flex:1">משעה <input type="time" id="stOpen" value="${esc(h.open)}"></label>
+        <label class="field" style="flex:1">עד שעה <input type="time" id="stClose" value="${esc(h.close)}"></label>
+      </div>
+      <p class="small muted" style="margin:0">חל על החייגן, על הניסיונות החוזרים, על מועדי החזרה של נציג ועל מה שהבוט אומר ללקוח על שעות הפעילות – מהדקה הקרובה.${fromFile ? "" : ` ברירת המחדל: ${h.from_file ? `${h.from_file.days.map((d) => DAY_HE[d]).join(", ")} · ${h.from_file.open}–${h.from_file.close}` : ""}.`}</p>
+      <div class="row"><button class="btn primary sm" id="stHoursSave">שמירת שעות</button>${fromFile ? "" : '<button class="btn sm" id="stHoursReset">חזרה לברירת המחדל</button>'}</div>
+      <dl class="kv">
+        <dt>חגים (לא מחייגים)</dt><dd>${r.holidays.length ? esc(r.holidays.map(ymd).join(", ")) : "אין"}</dd>
+        <dt>ערבי חג</dt><dd>${r.half_days.length ? esc(r.half_days.map((x) => `${ymd(x.date)} עד ${x.close}`).join(", ")) : "אין"}</dd>
+        <dt>מגבלה יומית</dt><dd>${r.daily_limit ? `${r.daily_limit} חיוגים ביום (כולל ניסיונות חוזרים)` : "בלי מגבלה"}</dd>
+        <dt>לקוח לא ענה</dt><dd>${esc(retry)}</dd>
+        <dt>מתי מפסיקים</dt><dd>אחרי ${r.no_answer_streak_max} פעמים ברצף בלי מענה, או ${r.max_total_calls} שיחות בסך הכול</dd>
+        <dt>צלצול</dt><dd>עד ${r.ring_timeout_s} שניות, ואז נחשב "לא ענה"</dd>
+        <dt>בין שיחה לשיחה</dt><dd>${r.pause_between_calls_s} שניות</dd>
+        <dt>דוח הבוקר</dt><dd>${esc(r.report_time)} בימי עבודה</dd>
+      </dl>
+    </div>`;
+  const reload = async () => rulesCard(el, (await get("/api/admin/rules")).rules);
+  saver(el, "stHoursSave", () => ({
+    business_hours: { open: el.querySelector("#stOpen").value, close: el.querySelector("#stClose").value, days: [...el.querySelectorAll("input[data-day]:checked")].map((i) => i.dataset.day) },
+  }), reload);
+  const reset = el.querySelector("#stHoursReset");
+  if (reset) saver(el, "stHoursReset", () => ({ business_hours: null }), reload);
+}
+
 async function alertsCard(el, s, list, users = []) {
   const local = (p) => String(p ?? "").replace(/^\+972/, "0");
   el.innerHTML = `<div class="card-head"><h2>התראות</h2></div><div class="card-body stack">
@@ -236,7 +275,7 @@ export default {
   icon: "settings",
   async mount(root) {
     root.innerHTML = `<div class="grid cols-2">
-        <div class="stack"><div class="card" id="stRep">${loadingState(3)}</div><div class="card" id="stOverlap"></div><div class="card" id="stAlerts"></div></div>
+        <div class="stack"><div class="card" id="stRules"></div><div class="card" id="stRep">${loadingState(3)}</div><div class="card" id="stOverlap"></div><div class="card" id="stAlerts"></div></div>
         <div class="stack"><div class="card" id="stBalances"></div><div class="card" id="stLimit"></div><div class="card" id="stVoice"></div><div class="card" id="stModel"></div></div>
       </div>`;
     const $r = (id) => root.querySelector(`#${id}`);
@@ -258,6 +297,7 @@ export default {
     try {
       users = (await get("/api/admin/users")).users ?? [];
     } catch {}
+    get("/api/admin/rules").then((r) => rulesCard($r("stRules"), r.rules), (e) => ($r("stRules").innerHTML = errorState(e.message)));
     repCard($r("stRep"), s);
     overlapCard($r("stOverlap"), s);
     alertsCard($r("stAlerts"), s, a.alerts, users);
