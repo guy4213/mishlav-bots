@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { findRepoRoot, fromLocal, loadSettings } from "@mishlav/shared";
 import { describe, expect, it } from "vitest";
 import type { ContactRecord } from "../src/contacts";
-import { dayLabel, reportCounts, reportDay, runDailyReport } from "../src/daily-report";
+import { dayLabel, reportCounts, reportDay, runDailyReport, sendReportTest } from "../src/daily-report";
 import type { LinkTemplateValues } from "../src/whatsapp";
 
 const settings = loadSettings(join(findRepoRoot(__dirname), "config", "settings.yaml"));
@@ -86,6 +86,14 @@ describe("the morning report (Guy, 26.12)", () => {
       document: { url: "https://storage.example/bot-2026-12-24.xlsx?token=x", filename: "bot-2026-12-24.xlsx" },
     });
     expect(finished).toEqual([["2026-12-24", { contacts: 2, sent_to: 2, error: null }]]);
+  });
+
+  it("a test from the settings: now, to the admin only, also on a day without activity; not the day's report", async () => {
+    const t = setup({ ids: [], now: at(2026, 12, 27, 7, 0) }); // before 08:00 too
+    expect(await sendReportTest(t.deps, "+972500000000")).toEqual({ day: "חמישי 24.12", contacts: 0 });
+    expect(t.sent).toEqual([{ to: "+972500000000", values: { template: "mishlav_daily_report", body: ["חמישי 24.12", "0", "0", "0", "0", "0"], document: { url: "https://storage.example/bot-2026-12-24-test.xlsx?token=x", filename: "bot-2026-12-24-test.xlsx" } } }]);
+    expect(t.finished).toEqual([]);
+    await expect(sendReportTest(setup({ template: "" }).deps, "+972500000000")).rejects.toThrow("report_template");
   });
 
   it("never an empty message, never twice, nothing before it is set up", async () => {

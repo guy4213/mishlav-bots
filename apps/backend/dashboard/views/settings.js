@@ -99,19 +99,30 @@ async function alertsCard(el, s, list, users = []) {
       <div class="field">דוח הבוקר – מי מקבל אותו בוואטסאפ
         <div class="report-who">${reportWho(s, users)}</div></div>
       <p class="small muted" style="margin:0">כל בוקר ב-8:00 (בימי עבודה): הלקוחות של יום העבודה הקודם, עם קובץ האקסל. ביום בלי שיחות לא נשלח כלום.</p>
-      <div class="row"><button class="btn primary sm" id="stAlertSave">שמירה</button><button class="btn sm" id="stAlertTest">שליחת התראת בדיקה</button></div>
+      <div class="row"><button class="btn primary sm" id="stAlertSave">שמירה</button>
+        <span class="row" style="gap:6px;margin-inline-start:auto"><select id="stTestKind" style="width:auto" aria-label="מה לשלוח לבדיקה"><option value="alert">התראה</option><option value="report">דוח בוקר</option></select><button class="btn sm" id="stAlertTest">שליחת בדיקה</button></span></div>
+      <p class="small muted" style="margin:0">"דוח בוקר" לבדיקה נשלח רק אליך, עם יום העבודה האחרון – גם אם לא היו בו שיחות.</p>
       <div class="small">${list.length ? list.map((a) => `<div>🔴 ${esc(a.text)} <span class="muted">(מ-${esc(fmtDateTime(a.since))})</span></div>`).join("") : "אין התראות פתוחות."}</div>
     </div>`;
   saver(el, "stAlertSave", () => ({
     alert_phone: el.querySelector("#stPhone").value.trim() || null,
     report_phones: [...el.querySelectorAll("input[data-report]:checked")].map((i) => i.dataset.report).join(",") || null,
   }));
-  el.querySelector("#stAlertTest").onclick = async () => {
+  el.querySelector("#stAlertTest").onclick = async (e) => {
+    const report = el.querySelector("#stTestKind").value === "report";
+    e.target.disabled = true;
     try {
-      await post("/api/admin/alerts/test", {});
-      toast("נשלחה התראת בדיקה (אם התבנית מאושרת והמספר שמור)", "ok");
+      if (report) {
+        const r = await post("/api/admin/report/test", {});
+        toast(`נשלח אליך דוח בוקר לבדיקה – ${r.day}, ${r.contacts} אנשי קשר`, "ok");
+      } else {
+        await post("/api/admin/alerts/test", {});
+        toast("נשלחה התראת בדיקה (אם התבנית מאושרת והמספר שמור)", "ok");
+      }
     } catch (err) {
       toast(err.message, "bad");
+    } finally {
+      e.target.disabled = false;
     }
   };
 }

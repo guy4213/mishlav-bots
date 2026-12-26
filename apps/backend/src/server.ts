@@ -13,7 +13,7 @@ import { type AdminStore, ContactEvents, type ContactStore, type DialerStore, ty
 import type { ScenarioRunner } from "./sentence-test";
 import type { SentenceWriter } from "./sentence-writer";
 import { refreshSentences, registerSentenceRoutes } from "./routes/sentences";
-import { runDailyReport } from "./daily-report";
+import { runDailyReport, sendReportTest } from "./daily-report";
 import { Dialer, parseOnlyNumbers } from "./dialer";
 import { cachedDoNotCallCheck, type DoNotCallCheck } from "./notes-dnc";
 import type { GenderClassifier } from "./gender";
@@ -327,6 +327,27 @@ export async function buildServer(config: AppConfig, opts: BuildOptions = {}): P
     app.addHook("onClose", async () => stop());
   }
   // the morning report: checked every 5 minutes; due at report_time on a business day, sent once (daily_reports)
+  const reportDeps = opts.reports && admin && opts.contacts && {
+    admin: { activityIds: admin.activityIds?.bind(admin), contactsExport: admin.contactsExport?.bind(admin), adminSettings: opts.contacts.adminSettings?.bind(opts.contacts) },
+    reports: opts.reports,
+    whatsapp,
+    bh: config.settings.business_hours,
+    template: config.settings.whatsapp.report_template,
+    xlsx: contactsXlsx,
+    now,
+    log: (text: string) => serverLog.push("server", text),
+  };
+  // a test of the morning report, to the admin who asked (the settings' "שליחת בדיקה")
+  app.post("/api/admin/report/test", async (req, reply) => {
+    if (!reportDeps) return reply.code(409).send({ ok: false, error: "unavailable" });
+    const phone = (req.principal as Principal | null)?.user?.phone;
+    if (!phone) return reply.code(400).send({ ok: false, error: "no_phone", details: "אין טלפון למשתמש המחובר" });
+    try {
+      return { ok: true, ...(await sendReportTest(reportDeps, phone)) };
+    } catch (err) {
+      return reply.code(502).send({ ok: false, error: "send_failed", details: (err as Error).message });
+    }
+  });
   if (opts.reports && admin && opts.contacts && config.settings.whatsapp.report_template) {
     const deps = {
       admin: { activityIds: admin.activityIds?.bind(admin), contactsExport: admin.contactsExport?.bind(admin), adminSettings: opts.contacts.adminSettings?.bind(opts.contacts) },

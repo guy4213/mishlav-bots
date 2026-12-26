@@ -98,3 +98,30 @@ export async function runDailyReport(d: DailyReportDeps): Promise<"not_due" | "n
     throw err;
   }
 }
+
+/**
+ * A test of the morning report (Guy, 26.12): the last business day's report now, to one phone (the admin who asked),
+ * also on a day without activity (zeros and an empty file) - to see the template and the file arrive. Not counted
+ * as the day's report.
+ */
+export async function sendReportTest(d: Omit<DailyReportDeps, "sendAt">, to: string): Promise<{ day: string; contacts: number }> {
+  if (!d.template) throw new Error("התבנית של דוח הבוקר עוד לא הוגדרה (report_template) – אחרי שטקסטר מאשר");
+  const p = toLocalParts(d.now(), d.bh.timezone);
+  let day: Day | null = null;
+  for (let i = 1; i <= 30 && !day; i++) {
+    const x = addDays(p, -i);
+    if (!("closed" in dayWindow(x, d.bh))) day = { year: x.year, month: x.month, day: x.day };
+  }
+  if (!day) throw new Error("לא נמצא יום עבודה קודם");
+  const tz = d.bh.timezone;
+  const next = addDays(day, 1);
+  const ids = await d.admin.activityIds!(fromLocal(day.year, day.month, day.day, 0, 0, tz), fromLocal(next.year, next.month, next.day, 0, 0, tz));
+  const rows = ids.length ? await d.admin.contactsExport!({ ids }) : [];
+  const filename = `bot-${key(day)}-test.xlsx`;
+  const url = await d.reports.saveReportFile(filename, await d.xlsx(rows));
+  const n = reportCounts(rows);
+  const r = await d.whatsapp.sendLink(to, { template: d.template, body: [dayLabel(day), n.contacts, n.answered, n.links, n.rep, n.removed].map(String), document: { url, filename } });
+  d.log(`morning report test ${key(day)}: ${rows.length} contacts${r.ok ? "" : ` - ${r.error}`}`);
+  if (!r.ok) throw new Error(r.error);
+  return { day: dayLabel(day), contacts: rows.length };
+}
