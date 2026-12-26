@@ -7,6 +7,7 @@ import { $, closeDrawer, confirmDialog, DIALER_STATE_HE, esc, fmtDateTime, fmtDu
 import calls, { openCall } from "./views/calls.js";
 import contacts from "./views/contacts.js";
 import gold from "./views/gold.js";
+import sentences from "./views/sentences.js";
 import logs from "./views/logs.js";
 import overview from "./views/overview.js";
 import reps from "./views/reps.js";
@@ -21,10 +22,10 @@ import users from "./views/users.js";
 const VIEWS = [
   { group: "עבודה", items: [overview, contacts, calls, reps, studyDays] },
   { group: "בדיקות", items: [selfTest, testing, testDialer, results] },
-  { group: "מערכת", items: [settings, users, logs, gold] },
+  { group: "מערכת", items: [sentences, settings, users, logs, gold] },
 ];
 // who sees a screen (default: everyone)
-const ONLY = { settings: "admin", testing: "admin", "test-dialer": "admin", results: "admin", users: "admin", logs: "admin", gold: "admin", "self-test": "mishlav" };
+const ONLY = { sentences: "admin", settings: "admin", testing: "admin", "test-dialer": "admin", results: "admin", users: "admin", logs: "admin", gold: "admin", "self-test": "mishlav" };
 const allowed = (v) => !ONLY[v.id] || ONLY[v.id] === session.role;
 let ALL = VIEWS.flatMap((g) => g.items);
 // old bookmarks (#tab=phone) from the previous dashboard
@@ -217,6 +218,7 @@ function renderUser() {
   box.innerHTML = `<div class="user-name">${esc(u?.name ?? "סיסמת השרת")}</div>
     <div class="user-sub">${esc(ROLE_HE[session.role] ?? session.role)}${u ? ` · <span class="ltr">${esc(u.phone.replace(/^\+972/, "0"))}</span>` : ""}</div>
     ${session.server ? `<div class="user-sub" id="serverVersion" title="${esc(session.server.commit ? `commit ${session.server.commit}` : "")}">גרסה ${esc(session.server.version)} · עלתה ${esc(fmtDateTime(session.server.started_at))}</div>` : ""}
+    ${session.sentences ? `<div class="user-sub">משפטים: גרסה ${esc(session.sentences.version)}${session.sentences.by ? ` · ${esc(session.sentences.by)}` : ""}</div>` : ""}
     <div class="row user-actions">${u ? `<button class="btn sm" id="pwBtn">החלפת סיסמה</button>` : ""}<button class="btn sm" id="logoutBtn">יציאה</button></div>
     ${isAdmin() ? `<button class="btn sm view-as-btn" id="viewAsBtn" title="לראות בדיוק מה שאנשי משלב רואים">${icon("eye")} צפייה כמו משלב</button>` : ""}`;
   $("logoutBtn").onclick = async () => { await logout(); location.reload(); };

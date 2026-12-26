@@ -26,6 +26,8 @@ import { LogOnlyWhatsApp } from "../apps/backend/src/whatsapp";
 import { agentPrompt } from "./lib/elevenlabs";
 import { api, scriptEnv, type ScriptEnv } from "./lib/env";
 import { loadScenarios, type Scenario } from "./lib/scenarios";
+import { loadLogs, loadManualInputs } from "./lib/data";
+import { buildReport } from "./lib/report";
 
 const { values } = parseArgs({
   options: {
@@ -34,6 +36,8 @@ const { values } = parseArgs({
     // flash = provider A's brain (REST) · live / live-extended = provider C's Gemini Live models (via apps/voice-worker/live_text.py)
     // openai = a logic check with an OpenAI model (default gpt-5.6-terra, OPENAI_API_KEY): not one of the providers
     engine: { type: "string", default: "flash" },
+    // the dashboard's check of new fixed sentences (apps/backend/src/sentence-test.ts): each scenario's result as JSON
+    json: { type: "string" },
   },
 });
 
@@ -356,6 +360,24 @@ async function main() {
   }
   if (switches.length) md.push("## English in bot lines", "", ...switches.map((s) => `- ${s}`), "");
   writeFileSync(join(runDir, "transcripts.md"), md.join("\n"), "utf8");
+  if (values.json) {
+    const report = buildReport({
+      logs: loadLogs(runDir),
+      scenarios,
+      manual: loadManualInputs(undefined),
+      settings: config.settings,
+      providers: ["SIM"],
+      includeSim: true,
+      manualFileGiven: false,
+      logDir: runDir,
+    });
+    const results = scenarios.map((sc) => {
+      const r = report.results.find((x) => x.scenario?.id === sc.id);
+      return { id: sc.id, name: sc.guide_he?.title ?? sc.name, pass: r?.understanding === "PASS", reasons: r ? r.reasons : ["השיחה לא רצה"] };
+    });
+    writeFileSync(values.json, JSON.stringify({ results, transcripts: join(runDir, "transcripts.md") }), "utf8");
+    return;
+  }
 
   // the same scoring as the dashboard, on the isolated logs
   const score = spawnSync(

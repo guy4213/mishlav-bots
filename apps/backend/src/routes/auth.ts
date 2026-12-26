@@ -14,6 +14,7 @@
  *   POST /api/admin/users/:id/password     {password} -> a new password (their sessions end)
  * Without Supabase: login and users answer 409 no_users (TOOLS_SECRET still works).
  */
+import { activeSentences } from "../sentences";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import type { Principal } from "../access";
@@ -93,7 +94,7 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDe
   app.get("/auth/me", async (req) => {
     const p = req.principal as Principal;
     // the version is for us: not for Mishlav's users (nor for an admin viewing as them)
-    return { ok: true, role: p.role, via: p.via, user: p.user, viewing_as: !!p.viewingAs, ...(p.role === "admin" && deps.server && { server: deps.server }) };
+    return { ok: true, role: p.role, via: p.via, user: p.user, viewing_as: !!p.viewingAs, ...(p.role === "admin" && deps.server && { server: deps.server }), ...(p.role === "admin" && { sentences: activeSentences.info() }) };
   });
 
   app.post("/auth/password", async (req, reply) => {

@@ -123,6 +123,21 @@ export interface AdminSettings {
 }
 export const ADMIN_SETTINGS_FIELDS = "rep_next_day_only,rep_slot_minutes,rep_parallel,overlap_judge,overlap_long_ms,alert_phone,report_phones";
 
+/** A version of the bot's fixed sentences (sentences.ts): only the changed ones. */
+export interface SentenceVersion {
+  id: number;
+  created_at: string;
+  created_by: string;
+  note: string;
+  sentences: Record<string, unknown>;
+}
+/** The versions of the bot's fixed sentences (Supabase bot_sentence_versions): the latest is the active one. */
+export interface SentenceStore {
+  /** newest first */
+  sentenceVersions(limit: number): Promise<SentenceVersion[]>;
+  addSentenceVersion(v: { created_by: string; note: string; sentences: Record<string, unknown> }): Promise<SentenceVersion>;
+}
+
 /** The morning report's bookkeeping (daily-report.ts). */
 export interface ReportStore {
   /** true for the one that claims the day first: two servers, or a restart, never send it twice */
@@ -478,7 +493,7 @@ function callRow(r: Omit<CallRow, "full_name"> & { contacts?: Embedded<{ full_na
   return { ...call, full_name: one(contacts)?.full_name ?? null };
 }
 
-export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, LogStore, StudyDayStore, UserStore, ReportStore {
+export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, LogStore, StudyDayStore, UserStore, ReportStore, SentenceStore {
   private readonly base: string;
   constructor(
     url: string,
@@ -791,6 +806,16 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
       "content-type": "application/json",
     })) as { signedURL?: string } | null;
     return r?.signedURL ? `${this.storage}${r.signedURL.startsWith("/") ? "" : "/"}${r.signedURL}` : null;
+  }
+
+  sentenceVersions(limit: number) {
+    return this.req<SentenceVersion[]>("GET", `/bot_sentence_versions?select=*&order=id.desc&limit=${limit}`);
+  }
+
+  async addSentenceVersion(v: { created_by: string; note: string; sentences: Record<string, unknown> }) {
+    const rows = await this.req<SentenceVersion[]>("POST", "/bot_sentence_versions", v, { prefer: "return=representation" });
+    if (!rows[0]) throw new Error("bot_sentence_versions: no row back");
+    return rows[0];
   }
 
   async claimReport(day: string) {

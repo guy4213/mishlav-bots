@@ -94,9 +94,11 @@ export function missingPhoneEnv(e) {
  * Events: 'log' ({ seq, ts, call_id, text }), 'call' (status() when a call starts), 'ended' ({ call_id, reason }).
  */
 export class PhoneLine extends EventEmitter {
-  constructor({ root, env, answer = true, record, incoming = {} }) {
+  constructor({ root, env, answer = true, record, incoming = {}, rulesFor }) {
     super();
     this.root = root;
+    // the address rules of a gender with the dashboard's fixed sentences (backend sentences.ts); default: the files
+    this.rulesFor = rulesFor ?? ((g) => addressRules(root, g));
     this.env = env;
     this.answer = answer; // answer incoming calls
     this.record = record ?? env.record ?? false;
@@ -399,7 +401,7 @@ export class PhoneLine extends EventEmitter {
       // near the context's trim: a summary of the call so far, so the bot goes on without a break (talk-summary.js)
       summarize: geminiTalkSummarizer({ apiKey: e.apiKey }),
       // the whole rules of the other gender, for a caller who speaks of themselves that way (set_customer_gender)
-      genderRules: Object.fromEntries(['male', 'female'].map((g) => [g, { reminder: GENDER_REMINDER[g], rules: addressRules(this.root, g) }])),
+      genderRules: Object.fromEntries(['male', 'female'].map((g) => [g, { reminder: GENDER_REMINDER[g], rules: this.rulesFor(g) }])),
       denoiser,
       manualVad: e.manualVad,
       linkSending: () => this.fixed.linkSending(callVoice),

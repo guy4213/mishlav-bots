@@ -22,13 +22,9 @@ import type { z } from "zod";
 import { datesHe, FORMAT_HE, type KnowledgeBase, type StudyDay, timeRangeHe } from "../knowledge";
 import { docTemplateValues, type LinkTemplateValues, linkTemplateValues, type WhatsAppDoc, type WhatsAppSender } from "../whatsapp";
 import {
-  SAY_BOOKED,
   SAY_COMPANY_FORM_FAILED,
-  SAY_COMPANY_FORM_SENT,
   SAY_END_CALL,
-  SAY_HANDED_TO_REP,
   SAY_LINK_FAILED,
-  SAY_LINK_SENT,
   SAY_LINK_SENT_UNANSWERED,
   SAY_LINKS_PARTLY_SENT,
   SAY_LINKS_SENT,
@@ -40,6 +36,8 @@ import {
   repHoursHe,
   whenHe,
 } from "./closings";
+import { activeSentences } from "../sentences";
+
 
 export interface ToolContext {
   knowledge: KnowledgeBase;
@@ -293,7 +291,7 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
         status: "already_sent",
         day_id: days[0]!.id,
         day_he: dayHe,
-        ...closing(days.length > 1 ? SAY_LINKS_SENT : SAY_LINK_SENT),
+        ...closing(days.length > 1 ? SAY_LINKS_SENT : activeSentences.closing("link_sent")),
         message_he: `הקישור ליום הזה כבר נשלח בשיחה הזו - לא לשלוח שוב ולא לשאול שוב אם לשלוח. ${CLOSE_NEXT}`,
       };
     }
@@ -309,7 +307,7 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
         day_ids: sentIds,
         day_he: sentHe,
         whatsapp: { sent: false, provider: whatsapp.provider },
-        ...closing(unanswered ? SAY_LINK_SENT_UNANSWERED : todo.length > 1 ? SAY_LINKS_SENT : SAY_LINK_SENT),
+        ...closing(unanswered ? SAY_LINK_SENT_UNANSWERED : todo.length > 1 ? SAY_LINKS_SENT : activeSentences.closing("link_sent")),
       };
     }
     // While Texter works (~3 s per link) the phone line plays "אני שולחת עכשיו את הקישור… רק רגע" itself
@@ -355,7 +353,7 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
       day_ids: sent,
       day_he: sentHe,
       whatsapp: { sent: true, provider },
-      ...closing(unanswered ? SAY_LINK_SENT_UNANSWERED : sent.length > 1 ? SAY_LINKS_SENT : SAY_LINK_SENT),
+      ...closing(unanswered ? SAY_LINK_SENT_UNANSWERED : sent.length > 1 ? SAY_LINKS_SENT : activeSentences.closing("link_sent")),
     };
   },
 
@@ -410,7 +408,7 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
     const chosen = [input.day_id, ...(input.more_day_ids ?? [])].flatMap((id) => (id ? [ctx.knowledge.days.get(id)].filter((d) => !!d) : []));
     const dayNote = chosen.length ? { day_he: [...new Set(chosen.map((d) => dayNoteHe(d!)))].join(" + ") } : {};
     if (ctx.sentDays?.has(COMPANY_FORM_SENT)) {
-      return { ok: true, status: "already_sent", form_sent: true, ...dayNote, ...closing(SAY_COMPANY_FORM_SENT) };
+      return { ok: true, status: "already_sent", form_sent: true, ...dayNote, ...closing(activeSentences.closing("company_form")) };
     }
     const r = await sendDoc(ctx.settings.whatsapp.company_form, ctx);
     if (r.sent) ctx.sentDays?.add(COMPANY_FORM_SENT);
@@ -420,7 +418,7 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
       form_sent: r.sent,
       ...(r.sent ? {} : { form_error: r.error }),
       ...dayNote,
-      ...closing(r.sent ? SAY_COMPANY_FORM_SENT : SAY_COMPANY_FORM_FAILED),
+      ...closing(r.sent ? activeSentences.closing("company_form") : SAY_COMPANY_FORM_FAILED),
     };
   },
 
@@ -438,7 +436,7 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
     if (at.getTime() > r.scheduled.getTime()) return alternative(CALLBACK_TAKEN_WHY, "taken", fields, at, ctx, false);
     const check = checkTime(at, ctx, false);
     if (check) return check;
-    return { ok: true, status: "accepted", ...fields, ...closing(saidBack(at, ctx) ? SAY_BOOKED : sayCallback(at, ctx.now(), tz(ctx))), confirm_he: confirmHe(at, ctx, false) };
+    return { ok: true, status: "accepted", ...fields, ...closing(saidBack(at, ctx) ? activeSentences.closing("booked") : sayCallback(at, ctx.now(), tz(ctx))), confirm_he: confirmHe(at, ctx, false) };
   },
 
   // The rep calls back the number on file, at the time the customer chose (none = as soon as possible).
@@ -462,7 +460,7 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
     if (input.asap) {
       // the first free time (from the next business day when that rule is on); the sentence stays "בהקדם"
       const at = rules ? repCallbackTime(asapBase(ctx, rules), ctx.now(), ctx.settings.business_hours, rules) : null;
-      return { ok: true, status: "handed_to_rep", ...dayNote, ...(at ? scheduledFields(at, ctx) : {}), ...closing(SAY_HANDED_TO_REP) };
+      return { ok: true, status: "handed_to_rep", ...dayNote, ...(at ? scheduledFields(at, ctx) : {}), ...closing(activeSentences.closing("handed_to_rep")) };
     }
     if (input.day_only !== undefined) {
       // a day without an hour ("ביום ראשון"): the caller says the hour - not one Gemini makes up (16.12: 09:00)
@@ -504,7 +502,7 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
       if (r.kind === "alternative") return alternative(r.why, r.reason, fields(r.scheduled), r.scheduled, ctx);
       const check = checkTime(r.scheduled, ctx);
       if (check) return check;
-      return { ok: true, status: "handed_to_rep", ...dayNote, ...fields(r.scheduled), ...closing(saidBack(r.scheduled, ctx) ? SAY_BOOKED : sayHandedToRepAt(r.scheduled, ctx.now(), tz(ctx))), confirm_he: confirmHe(r.scheduled, ctx) };
+      return { ok: true, status: "handed_to_rep", ...dayNote, ...fields(r.scheduled), ...closing(saidBack(r.scheduled, ctx) ? activeSentences.closing("booked") : sayHandedToRepAt(r.scheduled, ctx.now(), tz(ctx))), confirm_he: confirmHe(r.scheduled, ctx) };
     }
     // today ("עוד 5 דקות", also after 17:00): the caller says which day - checked before the hours, so it isn't
     // moved to tomorrow at 9:00 on its own (16.12 17:43)
@@ -542,7 +540,7 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
     if (shift === 0 || (dayMoved && clock(at) === clock(r.scheduled))) {
       const check = checkTime(at, ctx);
       if (check) return check;
-      return { ok: true, status: "handed_to_rep", ...dayNote, ...fields(at), ...closing(saidBack(at, ctx) ? SAY_BOOKED : sayHandedToRepAt(at, ctx.now(), tz(ctx))), confirm_he: confirmHe(at, ctx) };
+      return { ok: true, status: "handed_to_rep", ...dayNote, ...fields(at), ...closing(saidBack(at, ctx) ? activeSentences.closing("booked") : sayHandedToRepAt(at, ctx.now(), tz(ctx))), confirm_he: confirmHe(at, ctx) };
     }
     // the time is taken, even by a few minutes: the caller hears that and agrees to the new time first (Guy, 16.12)
     return alternative(REP_TAKEN_WHY, "taken", fields(at), at, ctx);
@@ -552,7 +550,7 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
   // this answer is where the closing sentence gets said: the customer must never be dropped in silence.
   end_call(input) {
     if (input.reason === "voicemail") return { ok: true, status: "ending", message_he: "משיבון – לא לומר דבר." };
-    return { ok: true, status: "ending", say_he: SAY_END_CALL[input.reason ?? "completed"], message_he: END_CALL_SAY_GOODBYE };
+    return { ok: true, status: "ending", say_he: endCallSentence(input.reason ?? "completed"), message_he: END_CALL_SAY_GOODBYE };
   },
 };
 
@@ -769,4 +767,9 @@ export function hoursHe(bh: { days: readonly string[]; open: string; close: stri
   const d = bh.days.map((x) => DAY_HE[x] ?? x);
   const days = d.length > 2 ? `${d[0]}–${d[d.length - 1]}` : d.join(", ");
   return `${days} ${bh.open}–${bh.close}`;
+}
+
+/** end_call's sentence: the dashboard's version for the editable ones (sentences.ts), else the original. */
+function endCallSentence(reason: keyof typeof SAY_END_CALL): string {
+  return reason === "completed" ? SAY_END_CALL.completed : activeSentences.closing(reason);
 }

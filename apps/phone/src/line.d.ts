@@ -84,7 +84,7 @@ export interface CallEnded {
 }
 
 export class PhoneLine extends EventEmitter {
-  constructor(opts: { root: string; env: PhoneEnv; answer?: boolean; record?: boolean; incoming?: CallOptions });
+  constructor(opts: { root: string; env: PhoneEnv; answer?: boolean; record?: boolean; incoming?: CallOptions; rulesFor?: (gender: "male" | "female" | "unknown") => string });
   recent: PhoneLogLine[];
   log(text: string, callId?: string | null): void;
   status(): PhoneStatus;

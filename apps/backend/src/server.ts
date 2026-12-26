@@ -9,7 +9,10 @@ import { mayCall, type Principal, VIEW_AS_HEADER, viewAs } from "./access";
 import { presentedSecret, secretMatches } from "./auth";
 import type { AppConfig } from "./config";
 import { CALL_ONLY_UPDATES, Changes } from "./changes";
-import { type AdminStore, ContactEvents, type ContactStore, type DialerStore, type ReportStore } from "./contacts";
+import { type AdminStore, ContactEvents, type ContactStore, type DialerStore, type ReportStore, type SentenceStore } from "./contacts";
+import type { ScenarioRunner } from "./sentence-test";
+import type { SentenceWriter } from "./sentence-writer";
+import { refreshSentences, registerSentenceRoutes } from "./routes/sentences";
 import { runDailyReport } from "./daily-report";
 import { Dialer, parseOnlyNumbers } from "./dialer";
 import { cachedDoNotCallCheck, type DoNotCallCheck } from "./notes-dnc";
@@ -79,6 +82,9 @@ export interface BuildOptions {
   alertChecks?: boolean;
   /** the morning report (daily-report.ts): the real server only (main.ts) - a test or the lab never sends it */
   reports?: ReportStore;
+  /** the bot's fixed sentences edited in the dashboard (sentences.ts): their versions, the AI that words them, the
+   * scenario run that checks them. None: the original sentences (tests, the lab, a text run) */
+  sentences?: { store: SentenceStore; writer?: SentenceWriter; runner?: ScenarioRunner };
 }
 
 /** Paths without a login: health check, the dashboard's static files (no data), logging in / out, and the Gold API
@@ -376,6 +382,23 @@ export async function buildServer(config: AppConfig, opts: BuildOptions = {}): P
   await registerDashboardRoutes(app, { config, sessions, now, env: opts.env, manualInputsPath: opts.manualInputsPath });
   await registerPhoneRoutes(app, phone, { alerts, contacts, settings: config.settings, transcriptsDir, knowledge: () => knowledge, now });
   await registerAuthRoutes(app, { users, now, log: (text) => serverLog.push("server", text), server: serverVersion(config.repoRoot, now(), opts.env ?? process.env) });
+  // the bot's fixed sentences: the latest version at start and every minute (another server may have changed them)
+  if (opts.sentences) {
+    const store = opts.sentences.store;
+    const load = () => void refreshSentences(store).catch((err) => serverLog.push("error", `could not read the fixed sentences: ${(err as Error).message}`));
+    const timer = setInterval(load, 60 * 1000);
+    timer.unref();
+    app.addHook("onReady", async () => load());
+    app.addHook("onClose", async () => clearInterval(timer));
+  }
+  await registerSentenceRoutes(app, {
+    store: opts.sentences?.store,
+    writer: opts.sentences?.writer,
+    runner: opts.sentences?.runner,
+    addressDir: join(config.repoRoot, "config", "address"),
+    now,
+    log: (text) => serverLog.push("server", text),
+  });
   await registerAdminRoutes(app, {
     alerts,
     dialer,

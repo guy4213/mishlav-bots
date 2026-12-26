@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { type AppConfig, loadAppConfig } from "./config";
 import { contactStoreFromEnv } from "./contacts";
-import { geminiGenderClassifier } from "./gender";
+import { addressRulesHe, type Gender, geminiGenderClassifier } from "./gender";
 import { geminiTranscriptImprover } from "./better-transcript";
 import { geminiDoNotCallCheck } from "./notes-dnc";
 import { geminiCallSummarizer } from "./call-summary";
@@ -12,6 +12,8 @@ import { geminiNotesSummarizer } from "./notes";
 import { startKeepAlive } from "./keepalive";
 import type { PhoneHolder } from "./routes/phone";
 import { buildServer } from "./server";
+import { textRunRunner } from "./sentence-test";
+import { geminiSentenceWriter } from "./sentence-writer";
 
 /** NGROK_AUTHTOKEN, else the token saved by `ngrok config add-authtoken` (v2 or v3 config). */
 function ngrokAuthtoken(): string | undefined {
@@ -82,7 +84,8 @@ async function startPhoneLine(config: AppConfig, holder: PhoneHolder): Promise<v
     holder.reason = `חסר במשתני הסביבה: ${missing.join(", ")}`;
     return;
   }
-  const line = new PhoneLine({ root: config.repoRoot, env });
+  // a caller who turns out the other gender gets its rules with the dashboard's fixed sentences (sentences.ts)
+  const line = new PhoneLine({ root: config.repoRoot, env, rulesFor: (g: Gender) => addressRulesHe(join(config.repoRoot, "config", "address"), g) });
   line.on("log", ({ text }) => console.log(`[phone] ${text}`));
   holder.onLine?.(line); // incoming calls are kept in the call history (routes/phone.ts)
   const attempt = async () => {
@@ -136,6 +139,13 @@ async function main() {
     alertChecks: true,
     // the morning report's bookkeeping and its Excel (daily-report.ts): the same Supabase
     reports: contacts,
+    // the bot's fixed sentences edited in the dashboard (sentences.ts): versions in Supabase, worded by Gemini,
+    // checked by a text run of every scenario
+    sentences: contacts && {
+      store: contacts,
+      writer: googleKey ? geminiSentenceWriter({ apiKey: googleKey, root: config.repoRoot }) : undefined,
+      runner: textRunRunner(config.repoRoot),
+    },
   });
   await app.listen({ port: config.port, host: config.host });
   // in the background: registration takes a few seconds and must not hold the server (or Render's port check)

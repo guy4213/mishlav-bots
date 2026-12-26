@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { activeSentences, applyToAddressRules } from "./sentences";
 import { join } from "node:path";
 
 /**
@@ -140,7 +141,8 @@ export function genderFactHe(firstName: string, gender: Gender, spoken?: string)
 export function addressRulesHe(addressDir: string | undefined, gender: Gender): string {
   if (!addressDir) return "";
   try {
-    return readFileSync(join(addressDir, `${gender}.md`), "utf8").trimEnd();
+    // the fixed sentences: the version activated in the dashboard (sentences.ts), else the file's own
+    return applyToAddressRules(readFileSync(join(addressDir, `${gender}.md`), "utf8").trimEnd(), gender, activeSentences.overrides);
   } catch {
     return "";
   }
