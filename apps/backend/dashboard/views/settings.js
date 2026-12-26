@@ -36,7 +36,7 @@ const int = (el, id, min, max, what) => {
 function repCard(el, s) {
   el.innerHTML = `<div class="card-head"><h2>חזרה של נציג</h2></div><div class="card-body stack">
       <label class="switch full"><input type="checkbox" id="stNextDay" ${s.rep_next_day_only ? "checked" : ""}> נציג חוזר ללקוח רק מיום העסקים הבא</label>
-      <p class="small muted">עד שה-CRM של משלב יתעדכן במהלך היום (היום הוא מתעדכן רק בסוף יום העסקים). לקוח שמבקש היום – הבוט מציע לו את אותה שעה ביום העסקים הבא.</p>
+      <p class="small muted">עד שה-CRM של מישלב יתעדכן במהלך היום (היום הוא מתעדכן רק בסוף יום העסקים). לקוח שמבקש היום – הבוט מציע לו את אותה שעה ביום העסקים הבא.</p>
       <div class="grid cols-2">
         <label class="field">דקות לכל חזרה <input type="number" id="stSlot" min="1" max="120" value="${s.rep_slot_minutes}"></label>
         <label class="field">כמה נציגים חוזרים באותו זמן <input type="number" id="stParallel" min="1" max="20" value="${s.rep_parallel}"></label>
@@ -77,18 +77,35 @@ function balancesCard(el, balances) {
     </div>`;
 }
 
-async function alertsCard(el, s, list) {
+/**
+ * The morning report's receivers, chosen from the dashboard's users (Guy, 26.12): a box each, by name. A phone saved
+ * before that is no user's stays as its own box, so nothing is dropped unseen.
+ */
+function reportWho(s, users) {
+  const local = (p) => String(p ?? "").replace(/^\+972/, "0");
+  const chosen = String(s.report_phones ?? "").split(",").filter(Boolean);
+  const ROLE = { admin: "צוות הפרויקט", mishlav: "מישלב" };
+  const people = users.filter((u) => u.active !== false && u.phone).map((u) => ({ phone: u.phone, label: `${esc(u.name)} <span class="muted small">· ${ROLE[u.role] ?? ""}</span>` }));
+  for (const p of chosen) if (!people.some((u) => u.phone === p)) people.push({ phone: p, label: `<span class="ltr">${esc(local(p))}</span> <span class="muted small">· לא משתמש בדשבורד</span>` });
+  if (!people.length) return `<span class="small muted">אין משתמשים – מוסיפים במסך "משתמשים".</span>`;
+  return people.map((u) => `<label class="switch full"><input type="checkbox" data-report="${esc(u.phone)}" ${chosen.includes(u.phone) ? "checked" : ""}> ${u.label}</label>`).join("");
+}
+
+async function alertsCard(el, s, list, users = []) {
   const local = (p) => String(p ?? "").replace(/^\+972/, "0");
   el.innerHTML = `<div class="card-head"><h2>התראות</h2></div><div class="card-body stack">
       <p class="small muted">כל שעה המערכת בודקת את היתרה ב-ElevenLabs ובזדרמה, ומתריעה גם כשוואטסאפ ללקוח לא נשלח או ששיפוט המילים על הבוט עבר לשיטה הישנה. ההתראה מופיעה כפס אדום למעלה, ונשלחת בוואטסאפ למספר הזה (אחרי שהתבנית אושרה ב-Texter).</p>
       <label class="field">מספר וואטסאפ להתראות <input type="tel" id="stPhone" class="ltr" maxlength="20" placeholder="050-1234567" value="${esc(local(s.alert_phone))}"></label>
-      <label class="field">דוח הבוקר – מי מקבל אותו בוואטסאפ (כמה מספרים: מופרדים בפסיק)
-        <input type="text" id="stReport" class="ltr" maxlength="200" placeholder="050-1234567, 052-7654321" value="${esc(String(s.report_phones ?? "").split(",").filter(Boolean).map(local).join(", "))}"></label>
+      <div class="field">דוח הבוקר – מי מקבל אותו בוואטסאפ
+        <div class="report-who">${reportWho(s, users)}</div></div>
       <p class="small muted" style="margin:0">כל בוקר ב-8:00 (בימי עבודה): הלקוחות של יום העבודה הקודם, עם קובץ האקסל. ביום בלי שיחות לא נשלח כלום.</p>
       <div class="row"><button class="btn primary sm" id="stAlertSave">שמירה</button><button class="btn sm" id="stAlertTest">שליחת התראת בדיקה</button></div>
       <div class="small">${list.length ? list.map((a) => `<div>🔴 ${esc(a.text)} <span class="muted">(מ-${esc(fmtDateTime(a.since))})</span></div>`).join("") : "אין התראות פתוחות."}</div>
     </div>`;
-  saver(el, "stAlertSave", () => ({ alert_phone: el.querySelector("#stPhone").value.trim() || null, report_phones: el.querySelector("#stReport").value.trim() || null }));
+  saver(el, "stAlertSave", () => ({
+    alert_phone: el.querySelector("#stPhone").value.trim() || null,
+    report_phones: [...el.querySelectorAll("input[data-report]:checked")].map((i) => i.dataset.report).join(",") || null,
+  }));
   el.querySelector("#stAlertTest").onclick = async () => {
     try {
       await post("/api/admin/alerts/test", {});
@@ -226,9 +243,13 @@ export default {
     try {
       a = await get("/api/admin/alerts");
     } catch {}
+    let users = [];
+    try {
+      users = (await get("/api/admin/users")).users ?? [];
+    } catch {}
     repCard($r("stRep"), s);
     overlapCard($r("stOverlap"), s);
-    alertsCard($r("stAlerts"), s, a.alerts);
+    alertsCard($r("stAlerts"), s, a.alerts, users);
     balancesCard($r("stBalances"), a.balances);
   },
 };

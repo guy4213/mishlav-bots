@@ -1,10 +1,10 @@
-// משתמשים (admins only): who may log in to the dashboard - a phone + a password each, role "משלב" or "צוות הפרויקט".
+// משתמשים (admins only): who may log in to the dashboard - a phone + a password each, role "מישלב" or "צוות הפרויקט".
 // Add, rename, change role, block / unblock, set a new password. Never deleted: blocking keeps the history. A blocked
 // user, a new role or a new password take effect within a minute on every server (apps/backend/src/users.ts).
 import { get, post, session } from "../api.js";
 import { chip, confirmDialog, emptyState, errorState, esc, fmtDateTime, icon, loadingState, openDrawer, toast } from "../ui.js";
 
-const ROLE_HE = { mishlav: "משלב", admin: "צוות הפרויקט" };
+const ROLE_HE = { mishlav: "מישלב", admin: "צוות הפרויקט" };
 const ROLE_TEXT = {
   mishlav: "רואים: סקירה, שיחות והקלטות, אנשי קשר, משימות לנציגים, ימי עיון (גם עריכה), ושיחת בדיקה למספר שלהם בלבד.",
   admin: "הכול: גם לוגים, הפעלת וכיבוי החיוג, קול הבוט, בדיקות, גולד והמשתמשים.",
@@ -53,7 +53,7 @@ export default {
 };
 
 function table() {
-  if (!users.length) return emptyState("עוד אין משתמשים", "הוסף את עובדי משלב בכפתור \"משתמש חדש\".", "users");
+  if (!users.length) return emptyState("עוד אין משתמשים", "הוסף את עובדי מישלב בכפתור \"משתמש חדש\".", "users");
   return `<div class="table-wrap"><table class="data"><thead><tr>
       <th>שם</th><th>טלפון</th><th>הרשאה</th><th>מצב</th><th>כניסה אחרונה</th>
     </tr></thead><tbody>${users
@@ -80,7 +80,7 @@ function openForm(user, reload) {
       <label class="field full" data-f="phone">מספר טלפון (איתו נכנסים, ואליו שיחת הבדיקה)<input type="tel" name="phone" class="ltr" inputmode="tel" value="${esc(localPhone(user?.phone))}" ${editing ? "readonly" : ""} placeholder="0501234567"></label>
       <div class="field full" data-f="role">הרשאה
         <div class="seg" id="usRole">
-          <button type="button" data-v="mishlav" class="${role === "mishlav" ? "on" : ""}" ${me ? "disabled" : ""}>משלב</button>
+          <button type="button" data-v="mishlav" class="${role === "mishlav" ? "on" : ""}" ${me ? "disabled" : ""}>מישלב</button>
           <button type="button" data-v="admin" class="${role === "admin" ? "on" : ""}">צוות הפרויקט</button>
         </div>
         <span class="small muted" id="usRoleText">${esc(ROLE_TEXT[role])}</span>

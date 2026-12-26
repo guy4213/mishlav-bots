@@ -59,7 +59,7 @@ function show(id) {
   current = view;
   document.querySelectorAll("#nav a").forEach((a) => a.classList.toggle("on", a.dataset.id === view.id));
   $("pageTitle").textContent = view.title;
-  document.title = `${view.title} · משלב`;
+  document.title = `${view.title} · מישלב`;
   const root = $("view");
   root.innerHTML = "";
   root.scrollTop = 0;
@@ -210,7 +210,7 @@ async function afterLogin() {
   boot();
 }
 
-const ROLE_HE = { admin: "צוות הפרויקט", mishlav: "משלב" };
+const ROLE_HE = { admin: "צוות הפרויקט", mishlav: "מישלב" };
 function renderUser() {
   const u = session.user;
   const box = $("userBox");
@@ -220,7 +220,7 @@ function renderUser() {
     ${session.server ? `<div class="user-sub" id="serverVersion" title="${esc(session.server.commit ? `commit ${session.server.commit}` : "")}">גרסה ${esc(session.server.version)} · עלתה ${esc(fmtDateTime(session.server.started_at))}</div>` : ""}
     ${session.sentences ? `<div class="user-sub">משפטים: גרסה ${esc(session.sentences.version)}${session.sentences.by ? ` · ${esc(session.sentences.by)}` : ""}</div>` : ""}
     <div class="row user-actions">${u ? `<button class="btn sm" id="pwBtn">החלפת סיסמה</button>` : ""}<button class="btn sm" id="logoutBtn">יציאה</button></div>
-    ${isAdmin() ? `<button class="btn sm view-as-btn" id="viewAsBtn" title="לראות בדיוק מה שאנשי משלב רואים">${icon("eye")} צפייה כמו משלב</button>` : ""}`;
+    ${isAdmin() ? `<button class="btn sm view-as-btn" id="viewAsBtn" title="לראות בדיוק מה שאנשי מישלב רואים">${icon("eye")} צפייה כמו מישלב</button>` : ""}`;
   $("logoutBtn").onclick = async () => { await logout(); location.reload(); };
   // an admin seeing what Mishlav sees (this tab only; the server answers as it would them: api.js)
   if (isAdmin()) $("viewAsBtn").onclick = () => { setViewAs(true); location.reload(); };

@@ -538,3 +538,4 @@ pre.json { direction: ltr; text-align: left; background: var(--surface-2); borde
 .ver-row:first-child { border-top: 0; }
 .ver-row.on { background: var(--success-bg); }
 .ver-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.report-who { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); max-height: 220px; overflow-y: auto; }
