@@ -81,6 +81,10 @@ export const Settings = z.object({
     /** The system's alerts to the admins' phone (apps/backend/src/alerts.ts): body {{1}} = the alert. Empty: until
      * Texter approves it, alerts are on the dashboard only. */
     alert_template: z.union([z.literal(""), z.string().regex(/^[a-zA-Z0-9_-]+$/)]).default(""),
+    /** The morning report (apps/backend/src/daily-report.ts): yesterday's contacts with the Excel attached, to the
+     * phones in the admins' settings. Empty: not sent (until Texter approves it). */
+    report_template: z.union([z.literal(""), z.string().regex(/^[a-zA-Z0-9_-]+$/)]).default(""),
+    report_time: z.string().regex(/^\d{2}:\d{2}$/).default("08:00"),
   }),
   outcome_mapping: z.object({
     request_human: z.record(z.enum(REQUEST_HUMAN_REASONS), Outcome),

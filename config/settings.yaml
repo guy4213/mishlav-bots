@@ -45,8 +45,8 @@ dialing:
   max_total_calls: 8              # all calls of a contact, callbacks included -> stop after the last one
   midday: "13:00"                 # morning = open..midday, afternoon = midday..close
   no_answer_retry:                # the next call after the 1st, 2nd, 3rd no-result call in a row
-    - { business_days: 1 }        # next business day, the other half of the day: not the same day - Gold's Excel
-                                  # brings no news of existing leads, the office may have signed them up (Guy, 15.12)
+    - { after_hours: 6 }          # 6 h later, the same day if it is still open; else the next opening (Guy, 26.12:
+                                  # the bot calls back the same day - only a rep waits for the next business day)
     - { business_days: 1 }        # next business day, at the start of the other half of the day
     - { business_days: 2 }        # two business days later, the other half again
   follow_up_days: 3               # rep follow-up after LINK_SENT
@@ -85,6 +85,12 @@ whatsapp:
   # הבוט של משלב: {{1}} כדאי להיכנס לדשבורד ולבדוק."
   # Empty: the alerts are on the dashboard only (a red bar for admins). Not approved yet: the send fails, logged; the bar stays.
   alert_template: mishlav_alert   # sent to Texter for approval 13.12
+  # The morning report (Guy, 26.12): every business day at report_time, the last business day's contacts - a summary
+  # and the Excel attached (a document header) - to the phones in the admins' settings; nothing for a day without
+  # activity. Body: {{1}} the day, {{2}} contacts, {{3}} answered, {{4}} links, {{5}} for a rep, {{6}} removals.
+  # Empty: not sent - until Texter approves the template.
+  report_template: ""
+  report_time: "08:00"
 
 # Field/outcome mapping: how tool calls translate into outcomes (model proposes, backend decides).
 outcome_mapping:

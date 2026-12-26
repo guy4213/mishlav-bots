@@ -24,6 +24,8 @@ export interface LinkTemplateValues {
   buttonPayload?: string;
   /** another approved template than the purchase link's (settings whatsapp.template) */
   template?: string;
+  /** a file in the template's document header (the morning report's Excel): a public link and the name shown */
+  document?: { url: string; filename: string };
 }
 
 export interface WhatsAppSender {
@@ -84,6 +86,7 @@ export class TexterWhatsApp implements WhatsAppSender {
       ...(this.o.from && { from: this.o.from }),
       body: values.body,
       ...(values.buttonPayload && { buttons: [{ type: "url", payload: values.buttonPayload }] }),
+      ...(values.document && { header: { type: "document", url: values.document.url, filename: values.document.filename } }),
     };
     const started = Date.now();
     const send = (async (): Promise<WhatsAppResult> => {

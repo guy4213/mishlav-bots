@@ -493,3 +493,13 @@ pre.json { direction: ltr; text-align: left; background: var(--surface-2); borde
   .pill .hide-sm { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* the bot's activity: one day or a range of dates (לקוחות) */
+.daybar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: -4px 0 16px; }
+.daybar[hidden] { display: none; }
+.daybar .seg { padding: 3px; }
+.daybar .seg button { height: 30px; padding: 0 14px; }
+.daybar select { width: auto; min-width: 200px; }
+.daybar .range { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.daybar .range[hidden] { display: none; }
+.daybar .range input[type="date"] { width: auto; }

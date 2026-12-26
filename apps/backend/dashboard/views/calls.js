@@ -1,7 +1,7 @@
 // שיחות: every call (the dialer's, the tests - also to a typed number, "שיחה אליי" - and incoming ones), the live one
 // pinned on top; each row says who and which phone, and plays its recording right there. A call opens with its
 // transcript and the bot's actions in one timeline.
-import { get } from "../api.js";
+import { get, isAdmin } from "../api.js";
 import { liveCall, subscribe } from "../live.js";
 import {
   callName, callOriginChip, chip, conversationHtml, emptyState, errorState, esc, every, fmtCost, fmtDateTime, fmtDuration, fmtPhone,
@@ -73,7 +73,8 @@ export default {
   title: "שיחות",
   icon: "phone",
   mount(root) {
-    let origin = ls.get("mishlav_calls_origin", "all");
+    // Mishlav's users see the calls with customers only (the server leaves our tests out): no origin to pick
+    let origin = isAdmin() ? ls.get("mishlav_calls_origin", "all") : "all";
     let recOnly = ls.get("mishlav_calls_rec_only", false);
     let calls = [];
     let total = 0;
@@ -86,7 +87,7 @@ export default {
           <h2>היסטוריית שיחות</h2><span class="sub" id="callsCount"></span>
           <div class="actions">
             <button class="btn sm${recOnly ? " on" : ""}" id="callsRecOnly" aria-pressed="${recOnly}">${icon("play")}<span>רק עם הקלטה</span></button>
-            <div class="seg" id="callsOrigin">${ORIGINS.map(([v, l]) => `<button data-v="${v}" class="${v === origin ? "on" : ""}">${l}</button>`).join("")}</div>
+            ${isAdmin() ? `<div class="seg" id="callsOrigin">${ORIGINS.map(([v, l]) => `<button data-v="${v}" class="${v === origin ? "on" : ""}">${l}</button>`).join("")}</div>` : ""}
             <button class="icon-btn" id="callsRefresh" title="רענון">${icon("refresh")}</button>
           </div>
         </div>
@@ -172,7 +173,7 @@ export default {
       body.innerHTML = loadingState(6);
       load();
     };
-    root.querySelector("#callsOrigin").addEventListener("click", (e) => {
+    root.querySelector("#callsOrigin")?.addEventListener("click", (e) => {
       const b = e.target.closest("button");
       if (!b) return;
       origin = b.dataset.v;

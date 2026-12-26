@@ -134,6 +134,8 @@ async function main() {
     users: contacts,
     tapConsole: true,
     alertChecks: true,
+    // the morning report's bookkeeping and its Excel (daily-report.ts): the same Supabase
+    reports: contacts,
   });
   await app.listen({ port: config.port, host: config.host });
   // in the background: registration takes a few seconds and must not hold the server (or Render's port check)

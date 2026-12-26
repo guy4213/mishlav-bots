@@ -82,10 +82,13 @@ async function alertsCard(el, s, list) {
   el.innerHTML = `<div class="card-head"><h2>התראות</h2></div><div class="card-body stack">
       <p class="small muted">כל שעה המערכת בודקת את היתרה ב-ElevenLabs ובזדרמה, ומתריעה גם כשוואטסאפ ללקוח לא נשלח או ששיפוט המילים על הבוט עבר לשיטה הישנה. ההתראה מופיעה כפס אדום למעלה, ונשלחת בוואטסאפ למספר הזה (אחרי שהתבנית אושרה ב-Texter).</p>
       <label class="field">מספר וואטסאפ להתראות <input type="tel" id="stPhone" class="ltr" maxlength="20" placeholder="050-1234567" value="${esc(local(s.alert_phone))}"></label>
+      <label class="field">דוח הבוקר – מי מקבל אותו בוואטסאפ (כמה מספרים: מופרדים בפסיק)
+        <input type="text" id="stReport" class="ltr" maxlength="200" placeholder="050-1234567, 052-7654321" value="${esc(String(s.report_phones ?? "").split(",").filter(Boolean).map(local).join(", "))}"></label>
+      <p class="small muted" style="margin:0">כל בוקר ב-8:00 (בימי עבודה): הלקוחות של יום העבודה הקודם, עם קובץ האקסל. ביום בלי שיחות לא נשלח כלום.</p>
       <div class="row"><button class="btn primary sm" id="stAlertSave">שמירה</button><button class="btn sm" id="stAlertTest">שליחת התראת בדיקה</button></div>
       <div class="small">${list.length ? list.map((a) => `<div>🔴 ${esc(a.text)} <span class="muted">(מ-${esc(fmtDateTime(a.since))})</span></div>`).join("") : "אין התראות פתוחות."}</div>
     </div>`;
-  saver(el, "stAlertSave", () => ({ alert_phone: el.querySelector("#stPhone").value.trim() || null }));
+  saver(el, "stAlertSave", () => ({ alert_phone: el.querySelector("#stPhone").value.trim() || null, report_phones: el.querySelector("#stReport").value.trim() || null }));
   el.querySelector("#stAlertTest").onclick = async () => {
     try {
       await post("/api/admin/alerts/test", {});

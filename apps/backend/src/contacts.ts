@@ -118,8 +118,19 @@ export interface AdminSettings {
   overlap_long_ms: number;
   /** the system's alerts on WhatsApp (+972...); null: on the dashboard only */
   alert_phone: string | null;
+  /** who gets the morning report on WhatsApp: +972... numbers, comma-separated; null: nobody */
+  report_phones: string | null;
 }
-export const ADMIN_SETTINGS_FIELDS = "rep_next_day_only,rep_slot_minutes,rep_parallel,overlap_judge,overlap_long_ms,alert_phone";
+export const ADMIN_SETTINGS_FIELDS = "rep_next_day_only,rep_slot_minutes,rep_parallel,overlap_judge,overlap_long_ms,alert_phone,report_phones";
+
+/** The morning report's bookkeeping (daily-report.ts). */
+export interface ReportStore {
+  /** true for the one that claims the day first: two servers, or a restart, never send it twice */
+  claimReport(day: string): Promise<boolean>;
+  finishReport(day: string, result: { contacts: number; sent_to: number; error: string | null }): Promise<void>;
+  /** the day's Excel in the private bucket "reports"; returns a link valid for 3 days (WhatsApp fetches it) */
+  saveReportFile(name: string, file: Buffer): Promise<string>;
+}
 
 /** A contact in the dialing queue (bot_next_due). */
 export interface QueuedContact {
@@ -279,6 +290,8 @@ export interface ContactsQuery {
 export interface CallsQuery {
   origin: CallOrigin | null;
   recorded?: boolean;
+  /** Mishlav's users: the calls to and from customers only - the dialer's and incoming ones, not our tests (Guy, 26.12) */
+  realOnly?: boolean;
   page: number;
   size: number;
 }
@@ -304,6 +317,10 @@ export interface AdminStore {
   contactsPage(query: ContactsQuery): Promise<{ contacts: ContactRecord[]; total: number }>;
   /** What the bot did last: the call in progress first, then by its last call or change, newest first. */
   recentContacts(limit: number): Promise<ContactRecord[]>;
+  /** The contacts the bot called or changed from `from` up to `to` (null: no bound), latest activity first. */
+  activityIds?(from: Date | null, to: Date | null): Promise<string[]>;
+  /** These contacts (the table's columns), in this order. */
+  contactsByIds?(ids: string[]): Promise<ContactRecord[]>;
   /** The next contacts the dialer will call, in its order (bot_queue); due: their time has come. */
   queue(now: Date, courses: string[], limit: number): Promise<(ContactRecord & { due: boolean })[]>;
   /** the contact's calls, newest first */
@@ -420,6 +437,8 @@ const LIST_FIELDS = `${LIST_GOLD},bot_state(${LIST_STATE}),rep_tasks(done)`;
 /** The Excel export of the contacts screen (routes/admin.ts): what a person needs to find the lead in Gold. */
 const EXPORT_GOLD = "gold_record_id,full_name,phone,phone2,phone3,email,company,requested_course,status,notes";
 const EXPORT_MAX = 20000;
+const ID_CHUNK = 150;
+const chunks = <T>(list: T[], size: number): T[][] => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
 
 /**
  * The contacts screen's search as a PostgREST or=(...) filter: the text in the name, record id, email, company,
@@ -459,7 +478,7 @@ function callRow(r: Omit<CallRow, "full_name"> & { contacts?: Embedded<{ full_na
   return { ...call, full_name: one(contacts)?.full_name ?? null };
 }
 
-export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, LogStore, StudyDayStore, UserStore {
+export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, LogStore, StudyDayStore, UserStore, ReportStore {
   private readonly base: string;
   constructor(
     url: string,
@@ -534,13 +553,23 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
   async contactsExport({ q, status, ids }: Pick<ContactsQuery, "q" | "status"> & { ids?: string[] }) {
     // ids: a view's own list (the bot's activity, the next ones in the queue), in its order
     if (ids && !ids.length) return [];
-    const list = ids?.map((id) => `"${id.replace(/["\\]/g, "\\$&")}"`).join(",");
-    const filters = ids
-      ? [`gold_record_id=in.(${encodeURIComponent(list!)})`]
-      : [NOT_TEST, ...(status ? [statusFilter(status)] : []), ...(q ? [`or=${encodeURIComponent(searchFilter(q))}`] : [])];
     // its latest call that has a summary (the call drawer's), for the file's "סיכום שיחה אחרונה"
     const select = `${EXPORT_GOLD},bot_state!inner(${LIST_STATE},ever_answered),calls(summary,started_at)`;
     const lastSummary = "calls.summary=not.is.null&calls.order=started_at.desc&calls.limit=1";
+    if (ids) {
+      // a list of ids (a view, a day, a range): ID_CHUNK of them a request
+      const rows = (
+        await Promise.all(
+          chunks(ids, ID_CHUNK).map((part) => {
+            const list = part.map((id) => `"${id.replace(/["\\]/g, "\\$&")}"`).join(",");
+            return this.req<ContactRecord[]>("GET", `/contacts?select=${select}&gold_record_id=in.(${encodeURIComponent(list)})&${lastSummary}`);
+          }),
+        )
+      ).flat();
+      const byId = new Map(rows.map((c) => [c.gold_record_id, normalise(c)]));
+      return ids.map((id) => byId.get(id)).filter((c): c is ContactRecord => !!c);
+    }
+    const filters = [NOT_TEST, ...(status ? [statusFilter(status)] : []), ...(q ? [`or=${encodeURIComponent(searchFilter(q))}`] : [])];
     const out: ContactRecord[] = [];
     // PostgREST hands out up to 1,000 rows a request
     for (let offset = 0; offset < EXPORT_MAX; offset += 1000) {
@@ -549,9 +578,7 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
       out.push(...rows.map(normalise));
       if (rows.length < 1000) break;
     }
-    if (!ids) return out;
-    const byId = new Map(out.map((c) => [c.gold_record_id, c]));
-    return ids.map((id) => byId.get(id)).filter((c): c is ContactRecord => !!c);
+    return out;
   }
 
   async contactsByPhone(phone: string) {
@@ -616,6 +643,38 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
     return this.contactsInOrder(ids);
   }
 
+  async activityIds(from: Date | null, to: Date | null) {
+    const range = (col: string) => (from ? `&${col}=gte.${from.toISOString()}` : "") + (to ? `&${col}=lt.${to.toISOString()}` : "");
+    const all = async <T>(path: string) => {
+      const out: T[] = [];
+      for (let offset = 0; offset < EXPORT_MAX; offset += 1000) {
+        const rows = await this.req<T[]>("GET", `${path}&limit=1000&offset=${offset}`);
+        out.push(...rows);
+        if (rows.length < 1000) break;
+      }
+      return out;
+    };
+    // a call in the range, or a change without a call (a duplicate, no phone): the latest of them orders the list
+    const [called, changed] = await Promise.all([
+      all<{ gold_record_id: string; started_at: string }>(
+        `/calls?select=gold_record_id,started_at&gold_record_id=not.is.null&${NOT_TEST}${range("started_at")}&order=started_at.desc`,
+      ),
+      all<{ gold_record_id: string; gold_changed_at: string }>(
+        `/bot_state?select=gold_record_id,gold_changed_at&gold_changed_at=not.is.null&${NOT_TEST}${range("gold_changed_at")}&order=gold_changed_at.desc`,
+      ),
+    ]);
+    const latest = new Map<string, number>();
+    for (const [id, at] of [...called.map((r) => [r.gold_record_id, r.started_at]), ...changed.map((r) => [r.gold_record_id, r.gold_changed_at])]) {
+      const t = Date.parse(at!);
+      if (t > (latest.get(id!) ?? 0)) latest.set(id!, t);
+    }
+    return [...latest.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id);
+  }
+
+  contactsByIds(ids: string[]) {
+    return this.contactsInOrder(ids);
+  }
+
   async queue(now: Date, courses: string[], limit: number) {
     const rows = await this.req<{ gold_record_id: string; due: boolean }[]>("POST", "/rpc/bot_queue", {
       p_now: now.toISOString(),
@@ -629,8 +688,15 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
   /** These contacts, in this order (missing ones left out). */
   private async contactsInOrder(ids: string[]): Promise<ContactRecord[]> {
     if (!ids.length) return [];
-    const list = ids.map((id) => `"${id.replace(/["\\]/g, "\\$&")}"`).join(",");
-    const rows = await this.req<ContactRecord[]>("GET", `/contacts?select=${LIST_FIELDS}&gold_record_id=in.(${encodeURIComponent(list)})`);
+    // a day or a range can hold hundreds: a request's URL holds ID_CHUNK of them
+    const rows = (
+      await Promise.all(
+        chunks(ids, ID_CHUNK).map((part) => {
+          const list = part.map((id) => `"${id.replace(/["\\]/g, "\\$&")}"`).join(",");
+          return this.req<ContactRecord[]>("GET", `/contacts?select=${LIST_FIELDS}&gold_record_id=in.(${encodeURIComponent(list)})`);
+        }),
+      )
+    ).flat();
     const byId = new Map(rows.map((c) => [c.gold_record_id, normalise(c)]));
     return ids.map((id) => byId.get(id)).filter((c): c is ContactRecord => !!c);
   }
@@ -727,6 +793,29 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
     return r?.signedURL ? `${this.storage}${r.signedURL.startsWith("/") ? "" : "/"}${r.signedURL}` : null;
   }
 
+  async claimReport(day: string) {
+    const rows = await this.req<unknown[]>("POST", "/daily_reports?on_conflict=day", { day }, {
+      prefer: "resolution=ignore-duplicates,return=representation",
+    });
+    return rows.length === 1;
+  }
+
+  async finishReport(day: string, result: { contacts: number; sent_to: number; error: string | null }) {
+    await this.req("PATCH", `/daily_reports?day=eq.${day}`, result);
+  }
+
+  async saveReportFile(name: string, file: Buffer) {
+    await this.storageReq("POST", `/object/reports/${encodeURIComponent(name)}`, file, {
+      "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "x-upsert": "true",
+    });
+    const r = (await this.storageReq("POST", `/object/sign/reports/${encodeURIComponent(name)}`, JSON.stringify({ expiresIn: 3 * 86400 }), {
+      "content-type": "application/json",
+    })) as { signedURL?: string } | null;
+    if (!r?.signedURL) throw new Error("Supabase Storage: no signed link for the report");
+    return `${this.storage}${r.signedURL.startsWith("/") ? "" : "/"}${r.signedURL}`;
+  }
+
   /** Deletes recordings older than `before` (retention), and unlinks them from their calls. Returns how many. */
   async pruneRecordings(before: Date): Promise<number> {
     const rows = await this.req<{ call_id: string; recording_path: string }[]>(
@@ -798,9 +887,10 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
     );
   }
 
-  async calls({ origin, recorded, page, size }: CallsQuery) {
+  async calls({ origin, recorded, realOnly, page, size }: CallsQuery) {
     const { rows, total } = await this.reqCounted<Parameters<typeof callRow>[0][]>(
       `/calls?select=${CALL_FIELDS},contacts(full_name)${origin ? `&origin=eq.${origin}` : ""}${recorded ? "&recording_path=not.is.null" : ""}` +
+        `${realOnly ? `&or=${encodeURIComponent("(origin.eq.dialer,direction.eq.in)")}` : ""}` +
         `&order=started_at.desc&limit=${size}&offset=${(page - 1) * size}`,
     );
     return { calls: rows.map(callRow), total };

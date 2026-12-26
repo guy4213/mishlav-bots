@@ -21,7 +21,7 @@ import type {
 } from "../src/contacts";
 import { mayCall } from "../src/access";
 import { searchFilter, toE164 } from "../src/contacts";
-import { dayStart, periodRange } from "../src/routes/admin";
+import { activityRange, dayStart, periodRange } from "../src/routes/admin";
 import { buildServer } from "../src/server";
 import type { TranscriptLine } from "../src/transcripts";
 import { AUTH, FIXED_NOW, SECRET, testConfig } from "./helpers";
@@ -178,6 +178,14 @@ class FakeStore implements ContactStore, AdminStore {
     this.asked.push(["recent", limit]);
     return [CONTACT];
   }
+  async activityIds(from: Date | null, to: Date | null) {
+    this.asked.push(["activity", from?.toISOString() ?? null, to?.toISOString() ?? null]);
+    return [ID];
+  }
+  async contactsByIds(ids: string[]) {
+    this.asked.push(["byIds", ids]);
+    return ids.map((id) => ({ ...CONTACT, gold_record_id: id }));
+  }
   async queue(_now: Date, courses: string[], limit: number) {
     this.asked.push(["queue", courses, limit]);
     return [{ ...CONTACT, due: true }];
@@ -329,6 +337,44 @@ describe("management API (/api/admin)", () => {
     expect(q.headers["content-disposition"]).toContain('filename="contacts-queue-');
     expect(store.asked).toContainEqual(["queue", ["יום עיון חשבונאות"], 50]);
     expect(store.asked).toContainEqual(["export", { ids: [ID] }]);
+  });
+
+  it("the bot's activity by day: one day, a range (both days included), or everything since the launch (Guy, 26.12)", async () => {
+    const TZ = "Asia/Jerusalem";
+    // a day in Israel: from its midnight (UTC+2 in winter) to the next one
+    expect(activityRange({ day: "2026-12-24" }, TZ)).toEqual({
+      from: new Date("2026-12-23T22:00:00Z"),
+      to: new Date("2026-12-24T22:00:00Z"),
+      name: "2026-12-24",
+    });
+    // a range across the month's end, given backwards: the earlier day first, the later one included
+    expect(activityRange({ from: "2027-01-02", to: "2026-12-30" }, TZ)).toEqual({
+      from: new Date("2026-12-29T22:00:00Z"),
+      to: new Date("2027-01-02T22:00:00Z"),
+      name: "2026-12-30_2027-01-02",
+    });
+    expect(activityRange({ day: "all" }, TZ)).toEqual({ from: null, to: null, name: "all" });
+    // nothing asked, or not a date: the latest ones, as before
+    expect(activityRange({}, TZ)).toBeUndefined();
+    expect(activityRange({ day: "2026-12-24;drop" }, TZ)).toBeUndefined();
+    expect(activityRange({ from: "2026-12-24" }, TZ)).toBeUndefined();
+
+    const { get, store } = await setup();
+    const r = (await get("/api/admin/contacts?view=activity&day=2026-11-08")).json();
+    expect(r).toMatchObject({ view: "activity", total: 1, contacts: [{ gold_record_id: ID }] });
+    expect(store.asked).toEqual([["activity", "2026-11-07T22:00:00.000Z", "2026-11-08T22:00:00.000Z"], ["byIds", [ID]]]);
+    // the file: the same day, named by it
+    const x = await get("/api/admin/contacts-export?view=activity&from=2026-11-01&to=2026-11-08");
+    expect(x.statusCode).toBe(200);
+    expect(x.headers["content-disposition"]).toContain('filename="contacts-activity-2026-11-01_2026-11-08-');
+    expect(store.asked).toContainEqual(["activity", "2026-10-31T22:00:00.000Z", "2026-11-08T22:00:00.000Z"]);
+    expect(store.asked).toContainEqual(["export", { ids: [ID] }]);
+  });
+
+  it("calls: Mishlav's users get the calls with customers only, not our tests (Guy, 26.12)", async () => {
+    const { app, store } = await setup();
+    await app.inject({ method: "GET", url: "/api/admin/calls", headers: { ...AUTH, "x-view-as": "mishlav" } });
+    expect(store.asked).toEqual([["calls", { origin: null, recorded: false, realOnly: true, page: 1, size: 50 }]]);
   });
 
   it("summary asks for today from midnight in Israel", async () => {
@@ -489,10 +535,10 @@ describe("management API (/api/admin)", () => {
     expect(await ids("?origin=manual")).toEqual(["call-b"]);
     expect(await ids("?origin=all&recorded=1&page=2")).toEqual(["call-a", "call-b"]);
     expect(store.asked).toEqual([
-      ["calls", { origin: null, recorded: false, page: 1, size: 50 }],
-      ["calls", { origin: "dialer", recorded: false, page: 1, size: 50 }],
-      ["calls", { origin: "manual", recorded: false, page: 1, size: 50 }],
-      ["calls", { origin: null, recorded: true, page: 2, size: 50 }],
+      ["calls", { origin: null, recorded: false, realOnly: false, page: 1, size: 50 }],
+      ["calls", { origin: "dialer", recorded: false, realOnly: false, page: 1, size: 50 }],
+      ["calls", { origin: "manual", recorded: false, realOnly: false, page: 1, size: 50 }],
+      ["calls", { origin: null, recorded: true, realOnly: false, page: 2, size: 50 }],
     ]);
     expect((await get("/api/admin/calls?origin=dialer")).json()).toMatchObject({
       origin: "dialer",

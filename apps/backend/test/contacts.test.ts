@@ -441,6 +441,40 @@ describe("Supabase contacts: which record, when", () => {
     expect((await s.recentContacts(50)).map((c) => c.gold_record_id)).toEqual(["now", "dup", "old"]);
   });
 
+  it("the bot's activity in a range: a call or a change in it, the latest first; a long list is read in parts", async () => {
+    const urls: string[] = [];
+    const ids = Array.from({ length: 320 }, (_, i) => `id${i}`);
+    const fetchImpl = (async (url: string) => {
+      const u = decodeURIComponent(url);
+      urls.push(u);
+      if (u.includes("/calls?"))
+        return Response.json([
+          { gold_record_id: "a", started_at: "2026-12-24T12:00:00+00:00" },
+          { gold_record_id: "b", started_at: "2026-12-24T10:00:00+00:00" },
+          { gold_record_id: "a", started_at: "2026-12-24T08:00:00+00:00" }, // a's earlier call: a keeps its latest
+        ]);
+      if (u.includes("/bot_state?")) return Response.json([{ gold_record_id: "b", gold_changed_at: "2026-12-24T13:00:00.5+00:00" }]);
+      const asked = /gold_record_id=in\.\(([^)]*)\)/.exec(u)![1]!.split(",").map((x) => x.replace(/"/g, ""));
+      return Response.json(asked.map((id) => ({ gold_record_id: id, full_name: id, bot_state: { bot_status: "queued" } })));
+    }) as unknown as typeof fetch;
+    const s = new SupabaseContacts("https://x.supabase.co", "k", fetchImpl);
+
+    const from = new Date("2026-12-23T22:00:00Z"), to = new Date("2026-12-24T22:00:00Z");
+    expect(await s.activityIds(from, to)).toEqual(["b", "a"]); // b changed after a's last call
+    expect(urls[0]).toContain("/calls?select=gold_record_id,started_at&gold_record_id=not.is.null&gold_record_id=not.like.TEST-*");
+    expect(urls[0]).toContain("&started_at=gte.2026-12-23T22:00:00.000Z&started_at=lt.2026-12-24T22:00:00.000Z");
+    expect(urls[1]).toContain("&gold_changed_at=gte.2026-12-23T22:00:00.000Z&gold_changed_at=lt.2026-12-24T22:00:00.000Z");
+    urls.length = 0;
+    await s.activityIds(null, null); // since the launch: no bounds
+    expect(urls.every((u) => !u.includes("gte.") && !u.includes("lt."))).toBe(true);
+
+    // 320 contacts: 3 requests (150 a request), in the order asked
+    urls.length = 0;
+    const got = await s.contactsByIds(ids);
+    expect(got.map((c) => c.gold_record_id)).toEqual(ids);
+    expect(urls).toHaveLength(3);
+  });
+
   it("the bot's callbacks booked: only callback contacts, from the given time (one line, one call at a time)", async () => {
     const urls: string[] = [];
     const fetchImpl = (async (url: string) => {

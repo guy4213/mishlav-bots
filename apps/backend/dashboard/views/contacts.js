@@ -22,11 +22,35 @@ const VIEWS = [
   ["all", "כל הלקוחות"],
 ];
 const EMPTY = {
-  activity: ["הבוט עוד לא התקשר לאף אחד", "כשהחיוג האוטומטי יתחיל, מי שבשיחה יופיע כאן למעלה, ואחריו מי שהבוט התקשר אליו לאחרונה."],
+  activity: ["באותו יום הבוט לא התקשר לאף אחד", "אפשר לבחור יום אחר למעלה."],
   queue: ["אין אף אחד בתור", "אין לקוחות חדשים, בהמתנה או לשיחה חוזרת בקורסים שהחייגן מתקשר אליהם."],
   all: ["אין לקוחות שמתאימים לחיפוש", ""],
 };
 const VIEW_KEY = "mishlav_contacts_view";
+
+// the bot's activity by day (Guy, 26.12): today, yesterday, the business days before, or everything since the launch
+const TZ = "Asia/Jerusalem";
+const ymd = (d) => new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(d);
+const dayName = (d) => {
+  const wd = new Intl.DateTimeFormat("he-IL", { timeZone: TZ, weekday: "long" }).format(d).replace(/^יום /, "");
+  const [, m, day] = ymd(d).split("-");
+  return `${wd} ${Number(day)}.${Number(m)}`;
+};
+// business days only (no Friday / Saturday): on Sunday morning the first one after today is Thursday
+function dayOptions(launch) {
+  const out = [];
+  const now = Date.now();
+  for (let i = 0; i < 40 && out.length < 25; i++) {
+    const d = new Date(now - i * 86400000);
+    const key = ymd(d);
+    if (launch && key < launch) break;
+    const wd = new Intl.DateTimeFormat("en-US", { timeZone: TZ, weekday: "short" }).format(d);
+    if (wd === "Fri" || wd === "Sat") continue;
+    out.push([key, i === 0 ? `היום · ${dayName(d)}` : i === 1 ? `אתמול · ${dayName(d)}` : dayName(d)]);
+  }
+  out.push(["all", "מההשקה (כל הימים)"]);
+  return out;
+}
 
 function rows(list, view) {
   if (!list.length) return emptyState(...EMPTY[view], view === "all" ? "search" : "users");
@@ -69,6 +93,7 @@ export default {
     } catch {}
     if (preset) view = "all";
     let page = 1;
+    let mode = "day"; // the bot's activity: one day, or a range of dates
     let seq = 0; // the latest request: an older answer that arrives after it is dropped
     root.innerHTML = `
       <div class="toolbar">
@@ -81,6 +106,11 @@ export default {
         <button class="btn sm" id="cImport" title="ייצוא הלקוחות מגולד: נטענים רק לקוחות חדשים">${icon("plus")} טעינת אקסל מגולד</button>
         <button class="btn primary sm" id="cAdd">${icon("plus")} הוספת לקוח</button>
       </div>
+      <div class="daybar" id="cDayBar">
+        <div class="seg" id="cMode"><button data-m="day" class="on">יום אחד</button><button data-m="range">טווח תאריכים</button></div>
+        <select id="cDay" aria-label="יום">${dayOptions(null).map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join("")}</select>
+        <span class="range" id="cRange" hidden><span class="muted">מתאריך</span><input type="date" id="cFrom" aria-label="מתאריך"><span class="muted">עד</span><input type="date" id="cTo" aria-label="עד תאריך"></span>
+      </div>
       <div class="card"><div id="cBody">${loadingState(8)}</div><div id="cPager"></div></div>`;
     const $ = (id) => root.querySelector(`#${id}`);
     const body = $("cBody");
@@ -90,14 +120,34 @@ export default {
       const all = view === "all";
       $("cSearchWrap").hidden = !all;
       $("cStatus").hidden = !all;
+      $("cDayBar").hidden = view !== "activity";
+      $("cDay").hidden = mode !== "day";
+      $("cRange").hidden = mode !== "range";
+      root.querySelectorAll("#cMode button").forEach((b) => b.classList.toggle("on", b.dataset.m === mode));
       if (!all) pages.set(1, 1);
     };
     // the category picked -> its statuses, as the server takes them ("link_sent,hot_lead")
     const statusParam = () => groupByKey($("cStatus").value)?.statuses.join(",") ?? "";
     if (preset) $("cStatus").value = preset;
+    // a range: from / to, both days included (one of them empty = that day alone)
+    $("cTo").value = ymd(new Date());
+    $("cFrom").value = ymd(new Date(Date.now() - 7 * 86400000));
+    const setDay = (params) => {
+      if (mode === "day") return params.set("day", $("cDay").value);
+      const from = $("cFrom").value || $("cTo").value, to = $("cTo").value || from;
+      params.set("from", from < to ? from : to);
+      params.set("to", from < to ? to : from);
+    };
+    const short = (d) => { const [, m, day] = d.split("-"); return `${Number(day)}.${Number(m)}`; };
+    const rangeLabel = () => {
+      if (mode === "day") return null;
+      const p = new URLSearchParams(); setDay(p);
+      return p.get("from") === p.get("to") ? short(p.get("from")) : `מ-${short(p.get("from"))} עד ${short(p.get("to"))}`;
+    };
     const load = async () => {
       const mine = ++seq;
       const params = new URLSearchParams({ view });
+      if (view === "activity") setDay(params);
       if (view === "all") {
         const q = $("cSearch").value.trim();
         if (q) params.set("q", q);
@@ -115,8 +165,15 @@ export default {
           $("cCount").textContent = `${r.total.toLocaleString("he-IL")} לקוחות${statusParam() ? " · מכל הזמנים" : ""}`;
           pages.set(r.page, r.pages);
         } else {
-          $("cCount").textContent = view === "queue" ? `${r.total} הבאים לפי סדר החיוג` : `${r.total} אחרונים · מתעדכן מעצמו`;
+          $("cCount").textContent = view === "queue" ? `${r.total} הבאים לפי סדר החיוג` : `${r.total} לקוחות`;
         }
+        // the button says what the file holds
+        const dayLabel = rangeLabel() ?? $("cDay").selectedOptions[0].textContent.replace(" (כל הימים)", "").replace(" · ", " ");
+        const cat = groupByKey($("cStatus").value)?.label;
+        $("cExport").innerHTML = `${icon("download")} ${esc(
+          view === "activity" ? `ייצוא לאקסל – ${dayLabel} (${r.total})`
+          : view === "queue" ? `ייצוא לאקסל – הבאים בתור (${r.total})`
+          : `ייצוא לאקסל – ${cat ?? "כל הלקוחות"}`)}`;
       } catch (e) { if (mine === seq) body.innerHTML = errorState(e.message); }
     };
     const reload = () => { body.innerHTML = loadingState(8); load(); };
@@ -132,10 +189,21 @@ export default {
     let typing = null;
     $("cSearch").addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(() => { page = 1; load(); }, 300); });
     $("cStatus").addEventListener("change", () => { page = 1; load(); });
+    $("cDay").addEventListener("change", reload);
+    $("cMode").addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-m]");
+      if (!b || b.dataset.m === mode) return;
+      mode = b.dataset.m;
+      showControls();
+      reload();
+    });
+    $("cFrom").addEventListener("change", reload);
+    $("cTo").addEventListener("change", reload);
     $("cExport").addEventListener("click", async (e) => {
       // every view: the bot's activity and the queue export the list they show; "all" its search and category
       const params = new URLSearchParams();
       if (view !== "all") params.set("view", view);
+      if (view === "activity") setDay(params);
       else {
         const q = $("cSearch").value.trim();
         if (q) params.set("q", q);

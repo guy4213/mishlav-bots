@@ -9,13 +9,14 @@ import { mayCall, type Principal, VIEW_AS_HEADER, viewAs } from "./access";
 import { presentedSecret, secretMatches } from "./auth";
 import type { AppConfig } from "./config";
 import { CALL_ONLY_UPDATES, Changes } from "./changes";
-import { type AdminStore, ContactEvents, type ContactStore, type DialerStore } from "./contacts";
+import { type AdminStore, ContactEvents, type ContactStore, type DialerStore, type ReportStore } from "./contacts";
+import { runDailyReport } from "./daily-report";
 import { Dialer, parseOnlyNumbers } from "./dialer";
 import { cachedDoNotCallCheck, type DoNotCallCheck } from "./notes-dnc";
 import type { GenderClassifier } from "./gender";
 import { JsonlFile } from "./jsonl";
 import { type KnowledgeBase, loadGeneral, loadKnowledge } from "./knowledge";
-import { registerAdminRoutes } from "./routes/admin";
+import { contactsXlsx, registerAdminRoutes } from "./routes/admin";
 import { registerAuthRoutes } from "./routes/auth";
 import { isDashboardFile, registerDashboardRoutes } from "./routes/dashboard";
 import { GOLD_CHANGES_PATH, registerGoldRoutes } from "./routes/gold";
@@ -76,6 +77,8 @@ export interface BuildOptions {
   tapConsole?: boolean;
   /** the hourly checks of the providers' credits (alerts.ts): the real server only */
   alertChecks?: boolean;
+  /** the morning report (daily-report.ts): the real server only (main.ts) - a test or the lab never sends it */
+  reports?: ReportStore;
 }
 
 /** Paths without a login: health check, the dashboard's static files (no data), logging in / out, and the Gold API
@@ -316,6 +319,25 @@ export async function buildServer(config: AppConfig, opts: BuildOptions = {}): P
   if (opts.alertChecks) {
     const stop = startChecks(env, alerts, (text) => serverLog.push("server", text));
     app.addHook("onClose", async () => stop());
+  }
+  // the morning report: checked every 5 minutes; due at report_time on a business day, sent once (daily_reports)
+  if (opts.reports && admin && opts.contacts && config.settings.whatsapp.report_template) {
+    const deps = {
+      admin: { activityIds: admin.activityIds?.bind(admin), contactsExport: admin.contactsExport?.bind(admin), adminSettings: opts.contacts.adminSettings?.bind(opts.contacts) },
+      reports: opts.reports,
+      whatsapp,
+      bh: config.settings.business_hours,
+      template: config.settings.whatsapp.report_template,
+      sendAt: config.settings.whatsapp.report_time,
+      xlsx: contactsXlsx,
+      now,
+      log: (text: string) => serverLog.push("server", text),
+    };
+    const check = () => void runDailyReport(deps).catch(() => {}); // a failure is logged; the next check does not retry the day
+    const timer = setInterval(check, 5 * 60 * 1000);
+    timer.unref();
+    app.addHook("onReady", async () => check());
+    app.addHook("onClose", async () => clearInterval(timer));
   }
   await registerToolRoutes(app, {
     alerts,

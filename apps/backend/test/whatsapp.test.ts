@@ -68,6 +68,17 @@ describe("Texter", () => {
     expect(await bad.sendLink("+972501234567", values)).toMatchObject({ ok: false, error: 'Template "x" not found' });
   });
 
+  it("the morning report: the Excel goes in the template's document header", async () => {
+    let sentBody: unknown;
+    const fetchImpl = (async (_url: string, init: RequestInit) => {
+      sentBody = JSON.parse(init.body as string);
+      return new Response(JSON.stringify({ success: true }));
+    }) as unknown as typeof fetch;
+    const t = new TexterWhatsApp({ project: "p", token: "t", template: "x", language: "he", fetchImpl, log: () => {} });
+    await t.sendLink("+972501234567", { template: "mishlav_daily_report", body: ["חמישי 24.12", "2"], document: { url: "https://s/bot.xlsx?token=1", filename: "bot.xlsx" } });
+    expect(sentBody).toMatchObject({ templateName: "mishlav_daily_report", header: { type: "document", url: "https://s/bot.xlsx?token=1", filename: "bot.xlsx" } });
+  });
+
   it("Texter slow to answer: as sent, not failed (8.12 19:34: 'failed' and the list arrived); its late answer is logged", async () => {
     const logs: string[] = [];
     const later = (r: Response, ms: number) => (async () => new Promise<Response>((ok) => setTimeout(() => ok(r), ms))) as unknown as typeof fetch;

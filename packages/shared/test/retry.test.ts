@@ -10,16 +10,15 @@ const local = (y: number, m: number, d: number, h: number, mi = 0) => fromLocal(
 const retries = (failedAt: Date) => noAnswerRetryTimes(failedAt, bh, settings.dialing).map((t) => formatLocalIso(t, TZ));
 
 describe("no-answer retry schedule (streak 1, 2, 3)", () => {
-  it("settings: next business day, next business day, then two business days - always the other half of the day", () => {
-    // never the same day: a customer who called the office back may have signed up there, and we hear of it only
-    // from Gold, if at all (Guy, 15.12)
-    expect(settings.dialing.no_answer_retry).toEqual([{ business_days: 1 }, { business_days: 1 }, { business_days: 2 }]);
+  it("settings: 6 hours later, then the next business day, then two business days (the other half of the day)", () => {
+    // the bot calls back the same day; only a rep waits for the next business day (Guy, 26.12)
+    expect(settings.dialing.no_answer_retry).toEqual([{ after_hours: 6 }, { business_days: 1 }, { business_days: 2 }]);
     expect(settings.dialing).toMatchObject({ no_answer_streak_max: 4, max_total_calls: 8, midday: "13:00" });
   });
 
   it("a morning failure: the afternoons of the next business days", () => {
     expect(retries(local(2026, 11, 17, 10))).toEqual([ // Tuesday 10:00
-      "2026-11-18T13:00:00+02:00",
+      "2026-11-17T16:00:00+02:00", // 6 h later, the same day
       "2026-11-18T13:00:00+02:00",
       "2026-11-19T13:00:00+02:00",
     ]);
@@ -36,7 +35,7 @@ describe("no-answer retry schedule (streak 1, 2, 3)", () => {
   it("late in the day, and late in the morning", () => {
     expect(retries(local(2026, 11, 17, 16, 30))[0]).toBe("2026-11-18T09:00:00+02:00");
     expect(retries(local(2026, 11, 17, 12, 1))).toEqual([ // still morning: the afternoons
-      "2026-11-18T13:00:00+02:00",
+      "2026-11-18T09:00:00+02:00", // 18:01 is closed -> the next opening
       "2026-11-18T13:00:00+02:00",
       "2026-11-19T13:00:00+02:00",
     ]);
@@ -44,7 +43,7 @@ describe("no-answer retry schedule (streak 1, 2, 3)", () => {
 
   it("Thursday -> Sunday (no Friday / Saturday)", () => {
     expect(retries(local(2026, 11, 19, 10))).toEqual([
-      "2026-11-22T13:00:00+02:00",
+      "2026-11-19T16:00:00+02:00", // Thursday 16:00
       "2026-11-22T13:00:00+02:00",
       "2026-11-23T13:00:00+02:00",
     ]);
@@ -58,13 +57,13 @@ describe("no-answer retry schedule (streak 1, 2, 3)", () => {
   it("before Pesach: the erev-chag half day has no afternoon, the holiday is skipped", () => {
     // Tue 20.4.2027 morning; Wed 21.4 closes at 13:00 (half day), Thu 22.4 is Pesach
     expect(retries(local(2027, 4, 20, 10))).toEqual([
-      "2027-04-25T09:00:00+03:00",
+      "2027-04-20T16:00:00+03:00", // Tuesday 16:00
       "2027-04-25T09:00:00+03:00", // the half day's afternoon -> the next business day's morning
       "2027-04-25T13:00:00+03:00", // 2 business days = Wed 21, Sun 25
     ]);
     // a failure on the half day itself: 16:00 is closed, Thursday is the holiday
     expect(retries(local(2027, 4, 21, 11))).toEqual([
-      "2027-04-25T13:00:00+03:00",
+      "2027-04-25T09:00:00+03:00", // 17:00 - the half day closed at 13:00, Thursday is the holiday
       "2027-04-25T13:00:00+03:00",
       "2027-04-26T13:00:00+03:00",
     ]);

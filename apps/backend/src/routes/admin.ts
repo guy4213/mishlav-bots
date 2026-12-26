@@ -25,7 +25,7 @@
  *   GET  /api/admin/logs/history?call_id=&limit= -> the log of earlier server starts (Supabase server_logs, 14 days)
  * Without Supabase the data routes answer 409 no_supabase; a Supabase failure is 502 supabase_error.
  */
-import { fromLocal, type Settings, toLocalParts } from "@mishlav/shared";
+import { addDays, fromLocal, type Settings, toLocalParts } from "@mishlav/shared";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import type { ServerResponse } from "node:http";
@@ -112,6 +112,30 @@ const NewLead = z.strictObject({
  * Which server this is: production on Render (it sets RENDER) or on a server of ours that names itself with
  * SERVER_NAME (scripts/server/mishlav-bots.service: "DigitalOcean"); anything else is a local run.
  */
+/**
+ * The bot's activity by day (Guy, 26.12): ?day=YYYY-MM-DD (one day) or all (since the launch), or ?from=&to= (both
+ * days included, in the business time zone). undefined: none asked - the latest VIEW_ROWS, as before.
+ */
+export function activityRange(
+  q: { day?: string; from?: string; to?: string },
+  tz: string,
+): { from: Date | null; to: Date | null; name: string } | undefined {
+  const DAY = /^\d{4}-\d{2}-\d{2}$/;
+  const parts = (d: string) => {
+    const [year, month, day] = d.split("-").map(Number) as [number, number, number];
+    return { year, month, day };
+  };
+  const start = (d: string) => { const p = parts(d); return fromLocal(p.year, p.month, p.day, 0, 0, tz); };
+  const after = (d: string) => { const p = addDays(parts(d), 1); return fromLocal(p.year, p.month, p.day, 0, 0, tz); };
+  if (q.day === "all") return { from: null, to: null, name: "all" };
+  if (q.day && DAY.test(q.day)) return { from: start(q.day), to: after(q.day), name: q.day };
+  if (q.from && DAY.test(q.from) && q.to && DAY.test(q.to)) {
+    const [a, b] = q.from <= q.to ? [q.from, q.to] : [q.to, q.from];
+    return { from: start(a), to: after(b), name: a === b ? a : `${a}_${b}` };
+  }
+  return undefined;
+}
+
 export function serverKind(env: NodeJS.ProcessEnv): { env: "production" | "local"; host: string | null } {
   const host = env.RENDER ? "Render" : env.SERVER_NAME?.trim() || null;
   return { env: host ? "production" : "local", host };
@@ -232,6 +256,7 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRoute
   const noTest = { ok: false, error: "no_test_dialer", message_he: "בדיקת החיוג לא זמינה: Supabase לא מחובר" };
   const myPhone = (req: { principal: { user: { phone: string } | null } | null }) => req.principal?.user?.phone ?? null;
   const myName = (req: { principal: { user: { name: string } | null } | null }) => req.principal?.user?.name ?? null;
+  const tz = () => deps.settings?.business_hours.timezone ?? "Asia/Jerusalem";
   const needPhone = { ok: false, error: "not_a_user", message_he: "צריך להיכנס עם מספר טלפון וסיסמה: הבדיקה מחייגת רק למספר שלך" };
   app.get("/api/admin/test-dialer", async (req, reply) => {
     if (!deps.testDialer) return reply.code(409).send(noTest);
@@ -401,6 +426,7 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRoute
       overlap_judge: z.boolean(),
       overlap_long_ms: z.number().int().min(300).max(5000),
       alert_phone: z.string().trim().max(20).nullable(),
+      report_phones: z.string().trim().max(200).nullable(),
     })
     .partial();
   app.post("/api/admin/settings", async (req, reply) => {
@@ -412,6 +438,13 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRoute
       const phone = patch.alert_phone ? toE164(patch.alert_phone) : null;
       if (patch.alert_phone && !phone) return reply.code(400).send({ ok: false, error: "invalid_phone", details: "מספר טלפון לא תקין" });
       patch.alert_phone = phone;
+    }
+    // the morning report's phones: "050-1234567, 052-..." -> "+97250...,+97252..."
+    if (patch.report_phones !== undefined) {
+      const list = (patch.report_phones ?? "").split(/[,\s]+/).filter(Boolean);
+      const phones = list.map((p) => toE164(p));
+      if (phones.some((p) => !p)) return reply.code(400).send({ ok: false, error: "invalid_phone", details: "מספר טלפון לא תקין" });
+      patch.report_phones = phones.length ? [...new Set(phones)].join(",") : null;
     }
     try {
       return { ok: true, settings: await deps.contacts.setAdminSettings(patch) };
@@ -451,7 +484,11 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRoute
     const view = q.view === "activity" || q.view === "queue" ? q.view : "all";
     try {
       if (view === "activity") {
-        const contacts = await deps.admin.recentContacts(VIEW_ROWS);
+        const range = activityRange(q, tz());
+        const contacts =
+          range && deps.admin.activityIds && deps.admin.contactsByIds
+            ? await deps.admin.contactsByIds(await deps.admin.activityIds(range.from, range.to))
+            : await deps.admin.recentContacts(VIEW_ROWS);
         return { ok: true, available: true, view, contacts, total: contacts.length };
       }
       if (view === "queue") {
@@ -479,7 +516,9 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRoute
     const view = q.view === "activity" || q.view === "queue" ? q.view : null;
     try {
       let rows;
-      if (view) {
+      const range = view === "activity" ? activityRange(q, tz()) : undefined;
+      if (range && deps.admin.activityIds) rows = await deps.admin.contactsExport({ ids: await deps.admin.activityIds(range.from, range.to) });
+      else if (view) {
         const shown =
           view === "activity"
             ? await deps.admin.recentContacts(VIEW_ROWS)
@@ -487,7 +526,7 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRoute
         rows = await deps.admin.contactsExport({ ids: shown.map((c) => c.gold_record_id) });
       } else rows = await deps.admin.contactsExport({ q: search, status });
       const day = new Intl.DateTimeFormat("en-CA", { timeZone: deps.settings?.business_hours.timezone ?? "Asia/Jerusalem" }).format(now());
-      const name = view ?? (status ? status.split(",")[0] : "all");
+      const name = range ? `activity-${range.name}` : (view ?? (status ? status.split(",")[0] : "all"));
       return reply
         .header("content-type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         .header("content-disposition", `attachment; filename="contacts-${name}-${day}.xlsx"`)
@@ -638,7 +677,9 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRoute
     const recorded = q.recorded === "1";
     const page = pageOf(q.page);
     try {
-      const { calls, total } = await deps.admin.calls({ origin, recorded, page, size: PAGE_SIZE });
+      // our test calls are for us: Mishlav's users see the calls with customers only (Guy, 26.12)
+      const realOnly = req.principal?.role === "mishlav";
+      const { calls, total } = await deps.admin.calls({ origin, recorded, realOnly, page, size: PAGE_SIZE });
       return { ok: true, origin: origin ?? "all", recorded, calls, ...paging(total, page) };
     } catch (err) {
       return supabaseError(reply, err);
