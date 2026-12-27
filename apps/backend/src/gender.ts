@@ -122,6 +122,12 @@ export function geminiGenderClassifier(opts: {
   }
 }
 
+/** The fact for customer_context when Gold has no name: the bot greets without one ("היי, כאן ..."). */
+export function noNameFactHe(gender: Gender): string {
+  const g = gender === "male" ? " הלקוח גבר." : gender === "female" ? " הלקוחה אישה." : " לא ידוע אם הלקוח גבר או אישה.";
+  return `אין לנו את שם הלקוח – לפנות בלי שם ("היי, כאן …"), לא להמציא שם ולא לשאול לשמו.${g}`;
+}
+
 /** The fact for customer_context (the prompt says what to do with it). */
 export function genderFactHe(firstName: string, gender: Gender, spoken?: string): string {
   // how the name is said, with its vowels (Guy, 30.11: names said wrong)

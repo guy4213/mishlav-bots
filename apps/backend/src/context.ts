@@ -5,12 +5,11 @@
  * No rules. With the facts in view the model can tell "another date" (same day, same format) from
  * "another day" on its own (it once answered "is there another date?" with the Zoom days of other topics).
  */
-import { genderFactHe, type Gender } from "./gender";
+import { genderFactHe, noNameFactHe, type Gender } from "./gender";
 import { repHoursHe } from "./tools/closings";
 import { datesHe, type KnowledgeBase, spokenDatesHe, type StudyDay, timeRangeHe } from "./knowledge";
 
 export const TZ = "Asia/Jerusalem";
-export const DEFAULT_FIRST_NAME = "דנה";
 export const DEFAULT_BOT_NAME = "נועה";
 
 export interface CallVariables {
@@ -185,7 +184,8 @@ export function buildCallVariables(
   now: Date,
 ): CallVariables {
   const dayId = input.interested_day_id && kb.days.has(input.interested_day_id) ? input.interested_day_id : "";
-  const firstName = input.first_name || DEFAULT_FIRST_NAME;
+  // no name in Gold: none at all, the bot says no name (it said "דנה", the old test default, to a real customer - 27.12)
+  const firstName = input.first_name?.trim() ?? "";
   const gender = input.gender ?? "unknown";
   // the contact's notes in Gold: what a rep wrote (interest, preferences, requests) and the bot's lines from earlier
   // calls. FIRST, right after the name: at the end, after the whole catalog, the bot didn't build on them.
@@ -199,7 +199,7 @@ export function buildCallVariables(
     interested_day_id: dayId || (notes ? "לא נבחר במערכת – ראו את ההערות ב\"הקשר השיחה\"" : "לא ידוע"),
     current_datetime: currentDatetimeHe(now),
     customer_context:
-      `${genderFactHe(firstName, gender, input.first_name ? input.spoken_name : undefined)}${notes} ${buildCustomerContext(kb, dayId || undefined, now, !!notes)}` +
+      `${firstName ? genderFactHe(firstName, gender, input.spoken_name) : noNameFactHe(gender)}${notes} ${buildCustomerContext(kb, dayId || undefined, now, !!notes)}` +
       (input.catalog_ready === false ? " אין כרגע אפשרות לשלוח בוואטסאפ את הרשימה של כל ימי העיון." : "") +
       (input.business_hours ? ` נציג חוזר ללקוח רק בשעות הפעילות: ${repHoursHe(input.business_hours)} – לא בשעה אחרת ולא באותו יום.` : ""),
     day_catalog: buildDayCatalog(kb, now),

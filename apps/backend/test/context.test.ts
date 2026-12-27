@@ -57,8 +57,9 @@ describe("GET /test/context", () => {
   it("defaults without a scenario, query overrides, unknown scenario 404, needs the secret", async () => {
     const { app } = await testServer();
     const plain = (await app.inject({ method: "GET", url: "/test/context", headers: AUTH })).json().variables;
-    expect(plain).toMatchObject({ first_name: "דנה", interested_day_id: "לא ידוע" });
-    expect(plain.customer_context).toMatch(/^לא ידוע אם דנה גבר או אישה\. לא ידוע באיזה יום עיון/);
+    // no name: none at all (it said "דנה" to a real customer with no name in Gold - 27.12)
+    expect(plain).toMatchObject({ first_name: "", interested_day_id: "לא ידוע" });
+    expect(plain.customer_context).toMatch(/^אין לנו את שם הלקוח – לפנות בלי שם \("היי, כאן …"\), לא להמציא שם ולא לשאול לשמו\. לא ידוע אם הלקוח גבר או אישה\. לא ידוע באיזה יום עיון/);
 
     const over = await app.inject({ method: "GET", url: "/test/context?scenario=S1&first_name=רון&day_id=2027-03-17-zoom", headers: AUTH });
     expect(over.json().variables).toMatchObject({ first_name: "רון", interested_day_id: "2027-03-17-zoom" });
