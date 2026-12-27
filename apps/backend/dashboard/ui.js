@@ -91,6 +91,20 @@ export const h = (html) => {
 export const chip = (label, tone = "muted", { dot = false, cls = "" } = {}) =>
   `<span class="chip t-${tone}${dot ? " dot" : ""}${cls ? ` ${cls}` : ""}">${esc(label)}</span>`;
 export const statusChip = (s) => chip(CONTACT_STATUS_HE[s] ?? s ?? "—", STATUS_TONE[s] ?? "muted", { dot: true, cls: s === "in_call" ? "pulse" : "" });
+/**
+ * Where a contact stands, in the contacts lists (Guy, 27.12): חדש / לחזור (ניסיון 2/4) / נקבעה שיחה / אצל נציג /
+ * נסגר - the exact status under it when it says more (לא מעוניין, הסרה ...).
+ */
+const CLOSED = ["not_interested", "already_registered", "do_not_call", "wrong_number", "closed_max_attempts", "duplicate"];
+export function stageChip(b, max) {
+  const s = b?.bot_status ?? "new";
+  const sub = (t) => `<div class="cell-sub">${esc(t)}</div>`;
+  if (s === "queued") return chip(`לחזור (ניסיון ${(b.no_answer_streak ?? 0) + 1}${max ? `/${max}` : ""})`, "violet", { dot: true });
+  if (s === "callback") return chip("נקבעה שיחה", "violet", { dot: true });
+  if (["hot_lead", "human_followup", "company"].includes(s)) return chip("אצל נציג", "warning", { dot: true }) + sub(CONTACT_STATUS_HE[s]);
+  if (CLOSED.includes(s)) return chip("נסגר", "muted", { dot: true }) + (s === "closed_max_attempts" ? "" : sub(CONTACT_STATUS_HE[s]));
+  return statusChip(s);
+}
 export const outcomeLabel = (o) => (Array.isArray(o) ? o.map((x) => OUTCOME_HE[x] ?? x).join(" / ") : (OUTCOME_HE[o ?? "NO_RESULT"] ?? o));
 export const outcomeChip = (o) => chip(outcomeLabel(o), OUTCOME_TONE[o ?? "NO_RESULT"] ?? "muted");
 export const originChip = (o) => chip(ORIGIN_HE[o] ?? o ?? "—", o === "dialer" ? "info" : "outline");

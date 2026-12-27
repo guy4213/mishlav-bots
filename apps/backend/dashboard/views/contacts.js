@@ -1,11 +1,11 @@
-// לקוחות: three views - the bot's activity (the call in progress first), the dialer's next ones, and all contacts
-// (searched and paged by the server); they re-read when the server says a contact changed (live.js). A contact
+// לקוחות: four views - who the bot calls today and on the next business day (calls set, repeat calls, new ones),
+// the bot's activity by day, and all contacts (searched and paged by the server); they re-read when the server says a contact changed (live.js). A contact
 // opens with its Gold fields, the bot's state, its calls and its rep tasks, and a test-dial button.
 import { authHeaders, isAdmin, get, post } from "../api.js";
 import {
   chip, CONTACT_STATUS_HE, confirmDialog, emptyState, errorState, esc, every, fmtDateTime, fmtRel, GENDER_HE, GOLD_FIELDS, icon,
   loadingState, notesHtml, openDrawer, originChip, outcomeChip, outcomeLabel, pager, PHONE_COL, phoneLink, REP_REASON_HE, statusChip,
-  toast, fmtDuration, groupByKey, STATUS_GROUPS,
+  toast, fmtDuration, groupByKey, STATUS_GROUPS, stageChip,
 } from "../ui.js";
 import { onContactsChanged } from "../live.js";
 import { openCall } from "./calls.js";
@@ -17,15 +17,70 @@ const nextCall = (b) => b?.callback_at ?? b?.next_call_at ?? null;
 // The three views (GET /api/admin/contacts?view=): what the bot does now and did last, who it calls next (the
 // dialer's order and courses), and everyone - searched and paged by the server (5,000+ contacts).
 const VIEWS = [
-  ["activity", "פעילות הבוט"],
-  ["queue", "הבאים בתור"],
+  ["today", "היום"],
+  ["tomorrow", "מחר"],
+  ["activity", "פעילות"],
   ["all", "כל הלקוחות"],
 ];
+const PLAN = (v) => v === "today" || v === "tomorrow";
 const EMPTY = {
   activity: ["באותו יום הבוט לא התקשר לאף אחד", "אפשר לבחור יום אחר למעלה."],
-  queue: ["אין אף אחד בתור", "אין לקוחות חדשים, בהמתנה או לשיחה חוזרת בקורסים שהחייגן מתקשר אליהם."],
   all: ["אין לקוחות שמתאימים לחיפוש", ""],
 };
+// the day's three groups (Guy, 27.12): calls set for the day, the ones we call back, new ones
+const PLAN_GROUPS = [
+  ["callback", "שיחות שנקבעו", "הלקוח ביקש שנתקשר בשעה הזאת"],
+  ["retry", "חוזרים אליהם", "לא ענו או שהשיחה נקטעה – ניסיון נוסף"],
+  ["new", "חדשים", "שיחה ראשונה"],
+];
+/** why we call back: what happened in the last call */
+const retryReason = (p) =>
+  p.last_spoke ? "דיבר והשיחה נקטעה" : p.last_outcome === "VOICEMAIL" ? "תא קולי" : p.last_answered ? "ענה ושתק" : "לא ענה";
+/** the search box over a list the server sent whole (today, tomorrow, activity): name or phone digits */
+function matches(c, q) {
+  if (!q) return true;
+  const digits = q.replace(/\D/g, "");
+  const phones = [c.phone, c.phone2, c.phone3].filter(Boolean).map((p) => p.replace(/\D/g, ""));
+  return (c.full_name ?? "").includes(q) || (digits.length >= 3 && phones.some((p) => p.includes(digits.replace(/^0/, ""))));
+}
+
+/** היום / מחר: the day's line ("בוצעו 12 מתוך 80") and its three groups */
+function planHtml(r, view, q) {
+  const items = r.contacts.filter((c) => matches(c, q));
+  const by = (g) => items.filter((c) => c.plan.group === g);
+  const n = (g) => r.contacts.filter((c) => c.plan.group === g).length;
+  const day = r.day ? dayName(new Date(`${r.day}T12:00:00Z`)) : "";
+  const limit = r.limit ?? null;
+  const left = `${n("callback")} שיחות שנקבעו · ${n("retry")} חוזרים אליהם · ${n("new")} חדשים`;
+  const head = view === "today"
+    ? `<div class="banner small" style="margin:12px 16px">${esc(day)} · <b>בוצעו ${r.done}${limit ? ` מתוך ${limit}` : ""}</b>${r.contacts.length ? ` · נשארו: ${esc(left)}` : " · החייגן סיים להיום"}</div>`
+    : `<div class="banner small" style="margin:12px 16px">${esc(day)} · הבוט יתקשר ל-${r.contacts.length}: ${esc(left)}</div>`;
+  if (!r.contacts.length) return head;
+  const max = r.max_attempts;
+  const table = (g) => {
+    const list = by(g);
+    if (!list.length) return `<p class="small faint" style="margin:0 16px 12px">${q ? "אין תוצאות בקבוצה הזאת" : "אין"}</p>`;
+    return `<div class="table-wrap"><table class="data"><thead><tr><th>#</th><th>שם</th>${g === "new" ? "<th>מקור</th>" : g === "callback" ? "<th>מתי</th>" : "<th>ניסיון</th><th>למה חוזרים</th><th>מתי</th>"}</tr></thead><tbody>${list
+      .map((c, i) => {
+        const p = c.plan;
+        const when = p.callback_at ?? p.at;
+        const whenCell = when ? `<div>${esc(fmtDateTime(when))}</div><div class="cell-sub">${esc(fmtRel(when))}</div>` : `<span>בהקדם</span>`;
+        return `<tr class="click" data-id="${esc(c.gold_record_id)}">
+          <td class="num faint">${i + 1}</td>
+          <td><div class="cell-main">${esc(c.full_name ?? "—")}</div><div class="cell-sub ltr">${esc(c.phone ?? "")}</div></td>
+          ${g === "new" ? `<td class="small">${esc(c.source ?? "—")}</td>`
+          : g === "callback" ? `<td class="nowrap">${whenCell}</td>`
+          : `<td class="nowrap">${chip(`ניסיון ${p.attempt}${max ? `/${max}` : ""}`, "violet")}</td>
+             <td class="small">${esc(retryReason(p))}${p.last_at ? `<div class="cell-sub">${esc(fmtDateTime(p.last_at))}</div>` : ""}</td>
+             <td class="nowrap">${whenCell}</td>`}
+        </tr>`;
+      })
+      .join("")}</tbody></table></div>`;
+  };
+  return head + PLAN_GROUPS.map(([g, label, sub]) =>
+    `<div class="section-title" style="margin:16px 16px 6px">${esc(label)} (${by(g).length}${q ? ` מתוך ${n(g)}` : ""}) <span class="small muted" style="font-weight:400">· ${esc(sub)}</span></div>${table(g)}`,
+  ).join("");
+}
 const VIEW_KEY = "mishlav_contacts_view";
 
 // the bot's activity by day (Guy, 26.12): today, yesterday, the business days before, or everything since the launch
@@ -52,24 +107,22 @@ function dayOptions(launch) {
   return out;
 }
 
-function rows(list, view) {
+function rows(list, view, max) {
   if (!list.length) return emptyState(...EMPTY[view], view === "all" ? "search" : "users");
-  const queue = view === "queue";
   return `<div class="table-wrap"><table class="data"><thead><tr>
-      ${queue ? "<th>#</th>" : ""}<th>שם</th><th>סטטוס בגולד</th><th>מצב הבוט</th><th>ניסיונות</th><th>שיחה אחרונה</th><th>החיוג הבא</th>
+      <th>שם</th><th>סטטוס בגולד</th><th>מצב הבוט</th><th>ניסיונות</th><th>שיחה אחרונה</th><th>החיוג הבא</th>
     </tr></thead><tbody>${list
-      .map((c, i) => {
+      .map((c) => {
         const b = c.bot_state ?? {};
         const next = nextCall(b);
         const open = (c.rep_tasks ?? []).filter((t) => !t.done).length;
         const nextCell = next
           ? `<div>${esc(fmtDateTime(next))}</div><div class="cell-sub">${esc(fmtRel(next))}${b.callback_at ? " · ביקש" : ""}</div>`
-          : queue && c.due ? `<span>עכשיו בתור</span>` : `<span class="faint">—</span>`;
+          : `<span class="faint">—</span>`;
         return `<tr class="click" data-id="${esc(c.gold_record_id)}">
-          ${queue ? `<td class="num faint">${i + 1}</td>` : ""}
           <td><div class="cell-main">${esc(c.full_name ?? "—")}</div><div class="cell-sub ltr">${esc(c.phone ?? "")}</div></td>
           <td>${c.status ? esc(c.status) : `<span class="faint">—</span>`}</td>
-          <td>${statusChip(b.bot_status ?? "new")}${open ? ` ${chip(`${open} לנציג`, "warning")}` : ""}</td>
+          <td>${stageChip(b, max)}${open ? ` ${chip(`${open} לנציג`, "warning")}` : ""}</td>
           <td class="num nowrap">${b.attempts ?? 0}${b.no_answer_streak ? ` <span class="cell-sub">· ${b.no_answer_streak} ברצף</span>` : ""}</td>
           <td class="nowrap">${b.last_call_at ? `<div>${esc(fmtDateTime(b.last_call_at))}</div><div class="cell-sub">${esc(b.last_outcome ? outcomeLabel(b.last_outcome) : "")}</div>` : `<span class="faint">—</span>`}</td>
           <td class="nowrap">${nextCell}</td>
@@ -83,8 +136,9 @@ export default {
   title: "לקוחות",
   icon: "users",
   mount(root) {
-    let view = "activity";
-    try { view = VIEWS.some(([v]) => v === sessionStorage.getItem(VIEW_KEY)) ? sessionStorage.getItem(VIEW_KEY) : "activity"; } catch {}
+    let view = "today";
+    try { view = VIEWS.some(([v]) => v === sessionStorage.getItem(VIEW_KEY)) ? sessionStorage.getItem(VIEW_KEY) : "today"; } catch {}
+    let last = null; // the latest answer of a whole-list view (the search box filters it here)
     // opened from a tile or the funnel in the overview: all the contacts, filtered by that category
     let preset = null;
     try {
@@ -118,8 +172,8 @@ export default {
     const showControls = () => {
       root.querySelectorAll("#cView button").forEach((b) => b.classList.toggle("on", b.dataset.v === view));
       const all = view === "all";
-      $("cSearchWrap").hidden = !all;
       $("cStatus").hidden = !all;
+      $("cExport").hidden = PLAN(view);
       $("cDayBar").hidden = view !== "activity";
       $("cDay").hidden = mode !== "day";
       $("cRange").hidden = mode !== "range";
@@ -158,25 +212,38 @@ export default {
         const r = await get(`/api/admin/contacts?${params}`);
         if (mine !== seq) return;
         if (!r.available) { body.innerHTML = emptyState("Supabase לא מחובר", "חסרים SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY בשרת הזה."); return; }
-        body.innerHTML = rows(r.contacts, view);
+        if (view !== "all") last = r;
+        else lastAll = r;
+        show();
+        if (PLAN(view)) {
+          $("cCount").textContent = "";
+          return;
+        }
         if (view === "all") {
           page = r.page;
           // a category is where the contacts are now, whatever period the overview showed
           $("cCount").textContent = `${r.total.toLocaleString("he-IL")} לקוחות${statusParam() ? " · מכל הזמנים" : ""}`;
           pages.set(r.page, r.pages);
         } else {
-          $("cCount").textContent = view === "queue" ? `${r.total} הבאים לפי סדר החיוג` : `${r.total} לקוחות`;
+          $("cCount").textContent = `${r.total} לקוחות`;
         }
         // the button says what the file holds
         const dayLabel = rangeLabel() ?? $("cDay").selectedOptions[0].textContent.replace(" (כל הימים)", "").replace(" · ", " ");
         const cat = groupByKey($("cStatus").value)?.label;
         $("cExport").innerHTML = `${icon("download")} ${esc(
           view === "activity" ? `ייצוא לאקסל – ${dayLabel} (${r.total})`
-          : view === "queue" ? `ייצוא לאקסל – הבאים בתור (${r.total})`
           : `ייצוא לאקסל – ${cat ?? "כל הלקוחות"}`)}`;
       } catch (e) { if (mine === seq) body.innerHTML = errorState(e.message); }
     };
     const reload = () => { body.innerHTML = loadingState(8); load(); };
+    // what the screen shows from the latest answer: "all" as the server searched it, the others filtered here
+    let lastAll = null;
+    const show = () => {
+      const q = $("cSearch").value.trim();
+      if (view === "all") { if (lastAll) body.innerHTML = rows(lastAll.contacts, view, lastAll.max_attempts); return; }
+      if (!last) return;
+      body.innerHTML = PLAN(view) ? planHtml(last, view, q) : rows(last.contacts.filter((c) => matches(c, q)), view, last.max_attempts);
+    };
     $("cView").addEventListener("click", (e) => {
       const b = e.target.closest("button[data-v]");
       if (!b || b.dataset.v === view) return;
@@ -187,7 +254,11 @@ export default {
       reload();
     });
     let typing = null;
-    $("cSearch").addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(() => { page = 1; load(); }, 300); });
+    $("cSearch").addEventListener("input", () => {
+      if (view !== "all") { show(); return; }
+      clearTimeout(typing);
+      typing = setTimeout(() => { page = 1; load(); }, 300);
+    });
     $("cStatus").addEventListener("change", () => { page = 1; load(); });
     $("cDay").addEventListener("change", reload);
     $("cMode").addEventListener("click", (e) => {
@@ -200,7 +271,7 @@ export default {
     $("cFrom").addEventListener("change", reload);
     $("cTo").addEventListener("change", reload);
     $("cExport").addEventListener("click", async (e) => {
-      // every view: the bot's activity and the queue export the list they show; "all" its search and category
+      // every view: the bot's activity exports the list it shows; "all" its search and category
       const params = new URLSearchParams();
       if (view !== "all") params.set("view", view);
       if (view === "activity") setDay(params);

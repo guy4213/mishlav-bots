@@ -384,7 +384,7 @@ describe("management API (/api/admin)", () => {
   it("calls: Mishlav's users get the calls with customers only, not our tests (Guy, 26.12)", async () => {
     const { app, store } = await setup();
     await app.inject({ method: "GET", url: "/api/admin/calls", headers: { ...AUTH, "x-view-as": "mishlav" } });
-    expect(store.asked).toEqual([["calls", { origin: null, recorded: false, realOnly: true, page: 1, size: 50 }]]);
+    expect(store.asked).toEqual([["calls", { origin: null, recorded: false, realOnly: true, q: undefined, kind: null, page: 1, size: 50 }]]);
   });
 
   it("summary asks for today from midnight in Israel", async () => {
@@ -546,10 +546,10 @@ describe("management API (/api/admin)", () => {
     expect(await ids("?origin=manual")).toEqual(["call-b"]);
     expect(await ids("?origin=all&recorded=1&page=2")).toEqual(["call-a", "call-b"]);
     expect(store.asked).toEqual([
-      ["calls", { origin: null, recorded: false, realOnly: false, page: 1, size: 50 }],
-      ["calls", { origin: "dialer", recorded: false, realOnly: false, page: 1, size: 50 }],
-      ["calls", { origin: "manual", recorded: false, realOnly: false, page: 1, size: 50 }],
-      ["calls", { origin: null, recorded: true, realOnly: false, page: 2, size: 50 }],
+      ["calls", { origin: null, recorded: false, realOnly: false, q: undefined, kind: null, page: 1, size: 50 }],
+      ["calls", { origin: "dialer", recorded: false, realOnly: false, q: undefined, kind: null, page: 1, size: 50 }],
+      ["calls", { origin: "manual", recorded: false, realOnly: false, q: undefined, kind: null, page: 1, size: 50 }],
+      ["calls", { origin: null, recorded: true, realOnly: false, q: undefined, kind: null, page: 2, size: 50 }],
     ]);
     expect((await get("/api/admin/calls?origin=dialer")).json()).toMatchObject({
       origin: "dialer",
@@ -754,5 +754,20 @@ describe("the business hours from the settings (Guy, 27.12)", () => {
     // the same hours as the file's, sent: kept as null too
     await post("/api/admin/settings", { business_hours: file });
     expect(store.admin.biz_open).toBeNull();
+  });
+});
+
+describe("the contacts screen's היום / מחר (Guy, 27.12)", () => {
+  it("today from midnight; after closing the dialer is done for today; מחר is the next business day", async () => {
+    const { planWindows } = await import("../src/routes/admin");
+    const bh = {
+      timezone: "Asia/Jerusalem", days: ["sun", "mon", "tue", "wed", "thu"], open: "09:00", close: "18:00", holidays: [], half_days: [],
+    };
+    const evening = planWindows(new Date("2026-12-27T19:00:00Z"), bh as never); // Sunday 21:00 in Israel
+    expect(evening).toMatchObject({ todayKey: "2026-12-27", todayOpen: false, nextKey: "2026-12-28" });
+    expect(evening.todayStart.toISOString()).toBe("2026-12-26T22:00:00.000Z");
+    expect(evening.nextEnd.toISOString()).toBe("2026-12-28T22:00:00.000Z");
+    const thursday = planWindows(new Date("2026-12-31T08:00:00Z"), bh as never); // Thursday 10:00
+    expect(thursday).toMatchObject({ todayOpen: true, nextKey: "2027-01-03" }); // Sunday, after the weekend
   });
 });

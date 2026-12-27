@@ -79,9 +79,25 @@ describe("call recordings", () => {
     await s.saveCallInfo("call-1", { duration_sec: 42, answered: true });
     expect(sent[1]).toMatchObject({ url: "https://x.supabase.co/rest/v1/calls?call_id=eq.call-1", method: "PATCH", body: JSON.stringify({ duration_sec: 42, answered: true }) });
     const [row] = (await s.calls({ origin: null, recorded: true, page: 2, size: 50 })).calls;
-    expect(decodeURIComponent(sent[2]!.url)).toContain("recording_path,number,contact_name,direction,scenario,transcript_status,contacts(full_name)");
+    expect(decodeURIComponent(sent[2]!.url)).toContain("recording_path,number,contact_name,direction,scenario,transcript_status,attempt,contacts(full_name)");
     expect(sent[2]!.url).toContain("&recording_path=not.is.null&order=started_at.desc&limit=50&offset=50");
     expect(row).toMatchObject({ call_id: "call-1", gold_record_id: null, number: "+972534271418", contact_name: "גיא", full_name: null });
+  });
+
+  it("the calls list searched by a name or a phone, and only first or repeat calls (Guy, 27.12)", async () => {
+    const sent: string[] = [];
+    const fetchImpl = (async (url: string) => {
+      sent.push(decodeURIComponent(url));
+      return new Response(JSON.stringify(url.includes("/contacts?") ? [{ gold_record_id: "G1" }] : []), { headers: { "content-range": "0-0/0" } });
+    }) as unknown as typeof fetch;
+    const s = new SupabaseContacts("https://x.supabase.co", "service-key", fetchImpl);
+    await s.calls({ origin: null, q: "052-123 4567", kind: "retry", page: 1, size: 50 });
+    expect(sent[0]).toContain("/contacts?select=gold_record_id&or=(");
+    expect(sent[1]).toContain('&or=(gold_record_id.in.("G1"),number.ilike."*1234567*",contact_name.ilike."*052-123 4567*")');
+    expect(sent[1]).toContain("&attempt=gt.1");
+    await s.calls({ origin: null, kind: "first", page: 1, size: 50 });
+    expect(sent[2]).toContain("&attempt=eq.1");
+    expect(sent[2]).not.toContain("or=");
   });
 
   it("kept for good by default (retention_days 0); a number deletes older ones", async () => {

@@ -10,6 +10,10 @@ import {
 import { openContact } from "./contacts.js";
 
 const ORIGINS = [["all", "הכול"], ["dialer", "אוטומטי"], ["manual", "🧪 בדיקה"]];
+// first calls or repeat calls (Guy, 27.12: "who do we call back")
+const KINDS = [["", "כל השיחות"], ["first", "שיחה ראשונה"], ["retry", "שיחה חוזרת"]];
+/** "ניסיון 2/4" under a dialer call: which call to that contact it was */
+const attemptLine = (c, max) => (c.attempt ? `ניסיון ${c.attempt}${max ? `/${max}` : ""}` : "");
 let stopPoll = null;
 let unsub = null;
 let stopAudio = null;
@@ -39,8 +43,10 @@ const playButton = (c, playing) =>
     ? `<button class="btn sm rec-btn${playing ? " on" : ""}" data-play="${esc(c.call_id)}" title="${playing ? "עצור" : "השמע את ההקלטה"}">${icon(playing ? "pause" : "play")}<span>${playing ? "מתנגן" : "השמע"}</span></button>`
     : `<span class="faint">—</span>`;
 
-function table(calls, playing) {
-  if (!calls.length) return emptyState("אין שיחות עדיין", "שיחות של החיוג האוטומטי ושל הבדיקות יופיעו כאן.");
+function table(calls, playing, max, searching) {
+  if (!calls.length) return searching
+    ? emptyState("אין שיחות שמתאימות לחיפוש", "")
+    : emptyState("אין שיחות עדיין", "שיחות של החיוג האוטומטי ושל הבדיקות יופיעו כאן.");
   return `<div class="table-wrap"><table class="data"><thead><tr>
       <th>מתי</th><th>לקוח</th><th>הקלטה</th><th>משך</th><th>עלות AI</th><th>תוצאה</th><th>מקור</th><th>ענה</th>
     </tr></thead><tbody>${calls
@@ -52,7 +58,7 @@ function table(calls, playing) {
         <td class="num nowrap">${fmtDuration(c.duration_sec)}</td>
         <td class="num nowrap">${c.ai_cost_usd === null || c.ai_cost_usd === undefined ? "—" : `$${Number(c.ai_cost_usd).toFixed(3)}`}</td>
         <td>${outcomeChip(c.outcome)}${c.reason && c.reason.toUpperCase() !== c.outcome ? ` <span class="cell-sub">${esc(REASON_HE[c.reason] ?? c.reason)}</span>` : ""}</td>
-        <td>${callOriginChip(c)}${c.scenario ? ` <span class="cell-sub">תרחיש ${esc(c.scenario)}</span>` : ""}</td>
+        <td>${callOriginChip(c)}${c.scenario ? ` <span class="cell-sub">תרחיש ${esc(c.scenario)}</span>` : ""}${attemptLine(c, max) ? `<div class="cell-sub nowrap">${esc(attemptLine(c, max))}</div>` : ""}</td>
         <td>${c.answered ? chip("ענה", "success") : chip("לא ענה", "muted")}</td>
       </tr>`,
       )
@@ -80,6 +86,8 @@ export default {
     let total = 0;
     let page = 1; // the newest calls are on page 1 (where a call that just ended appears)
     let playing = null; // the call whose recording plays now
+    let kind = "";
+    let max = null;
     root.innerHTML = `
       <div id="callsLive"></div>
       <div class="card">
@@ -90,6 +98,10 @@ export default {
             ${isAdmin() ? `<div class="seg" id="callsOrigin">${ORIGINS.map(([v, l]) => `<button data-v="${v}" class="${v === origin ? "on" : ""}">${l}</button>`).join("")}</div>` : ""}
             <button class="icon-btn" id="callsRefresh" title="רענון">${icon("refresh")}</button>
           </div>
+        </div>
+        <div class="toolbar" style="padding:0 16px 12px">
+          <label class="search">${icon("search")}<input type="search" id="callsSearch" placeholder="חיפוש לפי שם או טלפון…"></label>
+          <select id="callsKind" aria-label="סוג השיחה">${KINDS.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join("")}</select>
         </div>
         <div id="callsPlayer"></div>
         <div id="callsBody">${loadingState(6)}</div>
@@ -104,7 +116,7 @@ export default {
       const now = playing && a && !a.paused ? playing : null;
       body.innerHTML = recOnly && !calls.length
         ? emptyState("אין הקלטות", "שיחות שענו בהן נשמרות עם הקלטה, גם שיחות בדיקה.", "phone")
-        : table(calls, now);
+        : table(calls, now, max, !!root.querySelector("#callsSearch").value.trim() || !!kind);
       root.querySelector("#callsCount").textContent = `${total.toLocaleString("he-IL")} שיחות${recOnly ? " עם הקלטה" : ""}`;
     };
     // the server pages and filters (the origin, only with a recording): 50 a page, newest first
@@ -112,8 +124,14 @@ export default {
     const load = async () => {
       const mine = ++seq;
       try {
-        const r = await get(`/api/admin/calls?origin=${origin}&page=${page}${recOnly ? "&recorded=1" : ""}`);
+        const params = new URLSearchParams({ origin, page: String(page) });
+        if (recOnly) params.set("recorded", "1");
+        const q = root.querySelector("#callsSearch").value.trim();
+        if (q) params.set("q", q);
+        if (kind) params.set("kind", kind);
+        const r = await get(`/api/admin/calls?${params}`);
         if (mine !== seq) return;
+        max = r.max_attempts ?? null;
         calls = r.calls;
         total = r.total;
         page = r.page;
@@ -184,6 +202,17 @@ export default {
       load();
     });
     root.querySelector("#callsRefresh").onclick = load;
+    let typing = null;
+    root.querySelector("#callsSearch").addEventListener("input", () => {
+      clearTimeout(typing);
+      typing = setTimeout(() => { page = 1; load(); }, 300);
+    });
+    root.querySelector("#callsKind").addEventListener("change", (e) => {
+      kind = e.currentTarget.value;
+      page = 1;
+      body.innerHTML = loadingState(6);
+      load();
+    });
     root.addEventListener("click", (e) => {
       const btn = e.target.closest("[data-play]");
       if (btn) { void play(btn.dataset.play, btn); return; } // plays here, without opening the call

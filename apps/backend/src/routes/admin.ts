@@ -25,7 +25,7 @@
  *   GET  /api/admin/logs/history?call_id=&limit= -> the log of earlier server starts (Supabase server_logs, 14 days)
  * Without Supabase the data routes answer 409 no_supabase; a Supabase failure is 502 supabase_error.
  */
-import { addDays, fromLocal, type Settings, toLocalParts } from "@mishlav/shared";
+import { addDays, dayWindow, fromLocal, nextBusinessDayStart, type Settings, toLocalParts } from "@mishlav/shared";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import type { ServerResponse } from "node:http";
@@ -86,6 +86,28 @@ export interface AdminRouteDeps {
 /** "כל הלקוחות": rows a page. "פעילות הבוט" / "הבאים בתור": that many rows, no pages. */
 export const PAGE_SIZE = 50;
 export const VIEW_ROWS = 50;
+
+/**
+ * The contacts screen's "היום" and "מחר": today from midnight (open - the dialer still calls today: a business day
+ * before its closing) and the next business day, up to its midnight.
+ */
+export function planWindows(now: Date, bh: Settings["business_hours"]) {
+  const tz = bh.timezone;
+  const p = toLocalParts(now, tz);
+  const w = dayWindow(p, bh);
+  const todayOpen = !("closed" in w) && p.hour * 60 + p.minute < w.close;
+  const next = toLocalParts(nextBusinessDayStart(now, bh), tz);
+  const after = addDays(next, 1);
+  const key = (d: { year: number; month: number; day: number }) =>
+    `${d.year}-${String(d.month).padStart(2, "0")}-${String(d.day).padStart(2, "0")}`;
+  return {
+    todayStart: fromLocal(p.year, p.month, p.day, 0, 0, tz),
+    todayOpen,
+    nextEnd: fromLocal(after.year, after.month, after.day, 0, 0, tz),
+    todayKey: key(p),
+    nextKey: key(next),
+  };
+}
 export const STREAM_PING_MS = 25_000;
 
 /** ?page= -> a page number from 1 (anything else: 1). */
@@ -263,6 +285,7 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRoute
   const myPhone = (req: { principal: { user: { phone: string } | null } | null }) => req.principal?.user?.phone ?? null;
   const myName = (req: { principal: { user: { name: string } | null } | null }) => req.principal?.user?.name ?? null;
   const tz = () => deps.settings?.business_hours.timezone ?? "Asia/Jerusalem";
+  const maxAttempts = () => deps.settings?.dialing.no_answer_streak_max ?? null;
   const needPhone = { ok: false, error: "not_a_user", message_he: "צריך להיכנס עם מספר טלפון וסיסמה: הבדיקה מחייגת רק למספר שלך" };
   app.get("/api/admin/test-dialer", async (req, reply) => {
     if (!deps.testDialer) return reply.code(409).send(noTest);
@@ -528,7 +551,7 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRoute
   app.get("/api/admin/contacts", async (req, reply) => {
     if (!deps.contacts || !deps.admin) return { ok: true, available: false, view: "all", contacts: [], total: 0 };
     const q = query(req.query);
-    const view = q.view === "activity" || q.view === "queue" ? q.view : "all";
+    const view = q.view === "activity" || q.view === "queue" || q.view === "today" || q.view === "tomorrow" ? q.view : "all";
     try {
       if (view === "activity") {
         const range = activityRange(q, tz());
@@ -536,7 +559,22 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRoute
           range && deps.admin.activityIds && deps.admin.contactsByIds
             ? await deps.admin.contactsByIds(await deps.admin.activityIds(range.from, range.to))
             : await deps.admin.recentContacts(VIEW_ROWS);
-        return { ok: true, available: true, view, contacts, total: contacts.length };
+        return { ok: true, available: true, view, contacts, total: contacts.length, max_attempts: maxAttempts() };
+      }
+      if ((view === "today" || view === "tomorrow") && deps.admin.dayPlan && deps.settings) {
+        const w = planWindows(now(), deps.settings.business_hours);
+        const plan = await deps.admin.dayPlan({
+          ...w,
+          courses: deps.settings.dialing.requested_courses ?? [],
+          dailyLimit: deps.dialer?.status().daily_limit ?? null,
+          retryLimit: deps.settings.dialing.daily_retry_limit ?? null,
+        });
+        const p = view === "today" ? plan.today : plan.next;
+        return {
+          ok: true, available: true, view, contacts: p.items, total: p.items.length,
+          day: view === "today" ? w.todayKey : w.nextKey, done: p.done, limit: p.limit,
+          max_attempts: deps.settings.dialing.no_answer_streak_max,
+        };
       }
       if (view === "queue") {
         const contacts = await deps.admin.queue(now(), deps.settings?.dialing.requested_courses ?? [], VIEW_ROWS);
@@ -546,7 +584,7 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRoute
       const search = q.q?.trim().slice(0, 100) || undefined;
       const status = statusOf(q.status);
       const { contacts, total } = await deps.admin.contactsPage({ q: search, status, page, size: PAGE_SIZE });
-      return { ok: true, available: true, view, contacts, ...paging(total, page) };
+      return { ok: true, available: true, view, contacts, ...paging(total, page), max_attempts: maxAttempts() };
     } catch (err) {
       return supabaseError(reply, err);
     }
@@ -726,8 +764,13 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRoute
     try {
       // our test calls are for us: Mishlav's users see the calls with customers only (Guy, 26.12)
       const realOnly = req.principal?.role === "mishlav";
-      const { calls, total } = await deps.admin.calls({ origin, recorded, realOnly, page, size: PAGE_SIZE });
-      return { ok: true, origin: origin ?? "all", recorded, calls, ...paging(total, page) };
+      const search = q.q?.trim().slice(0, 100) || undefined;
+      const kind = q.kind === "first" || q.kind === "retry" ? q.kind : null;
+      const { calls, total } = await deps.admin.calls({ origin, recorded, realOnly, q: search, kind, page, size: PAGE_SIZE });
+      return {
+        ok: true, origin: origin ?? "all", recorded, calls, ...paging(total, page),
+        max_attempts: deps.settings?.dialing.no_answer_streak_max ?? null,
+      };
     } catch (err) {
       return supabaseError(reply, err);
     }

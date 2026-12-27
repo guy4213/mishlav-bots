@@ -160,6 +160,39 @@ export interface RetryCap {
   every?: number;
 }
 
+/** bot_day_plan's question: today from midnight (open: the dialer still calls today) and the next day's end. */
+export interface DayPlanQuery {
+  todayStart: Date;
+  todayOpen: boolean;
+  nextEnd: Date;
+  courses: string[];
+  dailyLimit: number | null;
+  retryLimit: number | null;
+}
+/** One contact in a day's plan: callback (a call set for the day), retry (attempt X) or new. */
+export interface PlanItem {
+  group: "callback" | "retry" | "new";
+  attempt: number;
+  at: string | null;
+  callback_at: string | null;
+  last_at: string | null;
+  last_outcome: string | null;
+  last_answered: boolean;
+  last_spoke: boolean;
+}
+interface RawPlan {
+  done: number;
+  retries_done: number;
+  limit: number | null;
+  items: (PlanItem & { id: string })[];
+}
+export interface DayPlan {
+  done: number;
+  retries_done: number;
+  limit: number | null;
+  items: (ContactRecord & { plan: PlanItem })[];
+}
+
 /** A contact in the dialing queue (bot_next_due). */
 export interface QueuedContact {
   gold_record_id: string;
@@ -274,6 +307,8 @@ export interface CallRow {
   scenario?: string | null;
   /** the transcript made again after the call: 'improving' while it runs, 'improved' when done (better-transcript.ts) */
   transcript_status?: "improving" | "improved" | null;
+  /** a dialer call's attempt for its contact: 1 the first call, 2 the first repeat ... (calls_set_attempt) */
+  attempt?: number | null;
   /** the contact's name (contacts.full_name) */
   full_name: string | null;
 }
@@ -324,6 +359,10 @@ export interface CallsQuery {
   recorded?: boolean;
   /** Mishlav's users: the calls to and from customers only - the dialer's and incoming ones, not our tests (Guy, 26.12) */
   realOnly?: boolean;
+  /** a name or a phone (the contact's, or the number dialed) */
+  q?: string;
+  /** first calls only, or repeat calls only (the dialer's) */
+  kind?: "first" | "retry" | null;
   page: number;
   size: number;
 }
@@ -353,6 +392,8 @@ export interface AdminStore {
   activityIds?(from: Date | null, to: Date | null): Promise<string[]>;
   /** These contacts (the table's columns), in this order. */
   contactsByIds?(ids: string[]): Promise<ContactRecord[]>;
+  /** Who the dialer calls today and on the next business day, in three groups (bot_day_plan). */
+  dayPlan?(o: DayPlanQuery): Promise<{ today: DayPlan; next: DayPlan }>;
   /** The next contacts the dialer will call, in its order (bot_queue); due: their time has come. */
   queue(now: Date, courses: string[], limit: number): Promise<(ContactRecord & { due: boolean })[]>;
   /** the contact's calls, newest first */
@@ -499,7 +540,7 @@ function normalise(c: ContactRecord): ContactRecord {
 
 /** Supabase over its REST API (PostgREST), with the service role key - the only role the tables let in. */
 const CALL_FIELDS =
-  "call_id,gold_record_id,started_at,duration_sec,outcome,reason,summary,answered,origin,ai_cost_usd,recording_path,number,contact_name,direction,scenario,transcript_status";
+  "call_id,gold_record_id,started_at,duration_sec,outcome,reason,summary,answered,origin,ai_cost_usd,recording_path,number,contact_name,direction,scenario,transcript_status,attempt";
 const TASK_FIELDS = "id,gold_record_id,call_id,reason,callback_at,note,done,created_at";
 type Embedded<T> = T | T[] | null;
 const one = <T>(v: Embedded<T> | undefined): T | null => (Array.isArray(v) ? (v[0] ?? null) : (v ?? null));
@@ -705,6 +746,25 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
 
   contactsByIds(ids: string[]) {
     return this.contactsInOrder(ids);
+  }
+
+  async dayPlan(o: DayPlanQuery) {
+    const r = await this.req<{ today: RawPlan; next: RawPlan }>("POST", "/rpc/bot_day_plan", {
+      p_today_start: o.todayStart.toISOString(),
+      p_today_open: o.todayOpen,
+      p_next_end: o.nextEnd.toISOString(),
+      p_courses: o.courses.length ? o.courses : null,
+      p_daily_limit: o.dailyLimit,
+      p_retry_limit: o.retryLimit,
+    });
+    const contacts = new Map(
+      (await this.contactsInOrder([...r.today.items, ...r.next.items].map((i) => i.id))).map((c) => [c.gold_record_id, c]),
+    );
+    const day = (p: RawPlan): DayPlan => ({
+      ...p,
+      items: p.items.flatMap(({ id, ...plan }) => (contacts.has(id) ? [{ ...contacts.get(id)!, plan }] : [])),
+    });
+    return { today: day(r.today), next: day(r.next) };
   }
 
   async queue(now: Date, courses: string[], limit: number) {
@@ -934,10 +994,25 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
     );
   }
 
-  async calls({ origin, recorded, realOnly, page, size }: CallsQuery) {
+  async calls({ origin, recorded, realOnly, q, kind, page, size }: CallsQuery) {
+    // a search: the contacts that match it (name, phones), and calls to a number that holds its digits
+    let search = "";
+    if (q) {
+      const ids = (await this.req<{ gold_record_id: string }[]>("GET", `/contacts?select=gold_record_id&or=${encodeURIComponent(searchFilter(q))}&limit=200`))
+        .map((c) => `"${c.gold_record_id.replace(/["\\]/g, "\\$&")}"`);
+      const digits = q.replace(/\D/g, "");
+      const parts = [
+        ...(ids.length ? [`gold_record_id.in.(${ids.join(",")})`] : []),
+        ...(digits.length >= 4 ? [`number.ilike."*${digits.slice(-7)}*"`] : []),
+        `contact_name.ilike."*${q.replace(/["\\*]/g, "")}*"`,
+      ];
+      search = `&or=${encodeURIComponent(`(${parts.join(",")})`)}`;
+    }
+    const attempt = kind === "first" ? "&attempt=eq.1" : kind === "retry" ? "&attempt=gt.1" : "";
+    const real = realOnly ? (search ? "&origin=neq.manual" : `&or=${encodeURIComponent("(origin.eq.dialer,direction.eq.in)")}`) : "";
     const { rows, total } = await this.reqCounted<Parameters<typeof callRow>[0][]>(
       `/calls?select=${CALL_FIELDS},contacts(full_name)${origin ? `&origin=eq.${origin}` : ""}${recorded ? "&recording_path=not.is.null" : ""}` +
-        `${realOnly ? `&or=${encodeURIComponent("(origin.eq.dialer,direction.eq.in)")}` : ""}` +
+        `${real}${search}${attempt}` +
         `&order=started_at.desc&limit=${size}&offset=${(page - 1) * size}`,
     );
     return { calls: rows.map(callRow), total };

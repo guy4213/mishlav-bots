@@ -63,14 +63,16 @@ function funnel(s) {
   </div></div>`;
 }
 
-function queue(s) {
-  const now = Date.now();
-  const items = s.next_due ?? [];
-  return `<div class="card"><div class="card-head"><h2>התור</h2><span class="sub">${s.due_now} מחכים לחיוג עכשיו</span></div>
-    ${items.length ? `<ul class="list">${items.map((q) => {
-      const due = !q.next_call_at || new Date(q.next_call_at).getTime() <= now;
-      return `<li class="click" data-contact="${esc(q.gold_record_id)}"><div class="grow"><div class="cell-main">${esc(q.full_name ?? q.gold_record_id)}</div><div class="cell-sub">${due ? "עכשיו בתור" : `${esc(fmtDateTime(q.next_call_at))} · ${esc(fmtRel(q.next_call_at))}`}</div></div>${statusChip(q.bot_status)}</li>`;
-    }).join("")}</ul>` : emptyState("התור ריק", "אין לקוחות שמחכים לחיוג.", "inbox", true)}</div>`;
+// who the bot calls today, in one sentence (Guy, 27.12) - the lists are in the contacts screen (היום / מחר)
+const countBy = (r, g) => r.contacts.filter((c) => c.plan.group === g).length;
+const planLine = (r) => `${countBy(r, "callback")} שיחות שנקבעו, ${countBy(r, "retry")} חוזרים אליהם, ${countBy(r, "new")} חדשים`;
+function planCard(today, next) {
+  const wd = (key) => new Intl.DateTimeFormat("he-IL", { timeZone: "Asia/Jerusalem", weekday: "long" }).format(new Date(`${key}T12:00:00Z`));
+  const line = today.contacts.length
+    ? `היום הבוט מתקשר ל-${today.done + today.contacts.length}: כבר בוצעו ${today.done}, ונשארו ${planLine(today)}.`
+    : `היום הבוט סיים${today.done ? ` – ${today.done} שיחות` : ""}. ב${wd(next.day)} הוא יתקשר ל-${next.contacts.length}: ${planLine(next)}.`;
+  return `<div class="card"><div class="card-head"><h2>למי הבוט מתקשר</h2></div>
+    <div class="card-body row"><span>${esc(line)}</span><span class="spacer"></span><a class="btn sm" href="#/contacts" data-plan="${today.contacts.length ? "today" : "tomorrow"}">לרשימה</a></div></div>`;
 }
 
 function dialerCard() {
@@ -143,6 +145,8 @@ export default {
     });
     // a tile or a funnel category: the contacts screen filtered by it
     root.addEventListener("click", (e) => {
+      const plan = e.target.closest("[data-plan]")?.dataset.plan;
+      if (plan) try { sessionStorage.setItem("mishlav_contacts_view", plan); } catch {}
       const g = e.target.closest("[data-group]")?.dataset.group;
       if (g && groupByKey(g)) openContactsFiltered(g);
     });
@@ -162,7 +166,9 @@ export default {
         const { summary: s, period: got } = await get(`/api/admin/summary?${params}`);
         $r("ovKpis").innerHTML = kpis(s, got);
         $r("ovFunnel").innerHTML = funnel(s);
-        $r("ovQueue").innerHTML = queue(s);
+        void Promise.all([get("/api/admin/contacts?view=today"), get("/api/admin/contacts?view=tomorrow")])
+          .then(([t, n]) => { if (t.available && t.day) $r("ovQueue").innerHTML = planCard(t, n); })
+          .catch(() => {});
         $r("ovTasks").innerHTML = `<div class="card-head"><h2>משימות לנציג</h2></div><div class="card-body row"><span class="kpi-value" style="margin:0">${s.open_rep_tasks}</span><span class="muted">משימות פתוחות</span><span class="spacer"></span><a class="btn sm" href="#/reps">לרשימה</a></div>`;
       } catch (e) {
         $r("ovKpis").innerHTML = `<div class="card">${errorState(e.message, true)}</div>`;
