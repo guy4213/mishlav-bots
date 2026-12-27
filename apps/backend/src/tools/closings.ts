@@ -17,6 +17,8 @@ export const GOODBYE = "יום נעים, להתראות.";
 export const SAY_BOOKED = `מעולה, נרשם. ${GOODBYE}`;
 export const SAY_LINK_SENT = `הקישור נשלח בוואטסאפ. ${GOODBYE}`;
 export const SAY_LINK_FAILED = `הייתה תקלה בשליחת הקישור, נציג יחזור עם הקישור בהקדם. ${GOODBYE}`;
+// the customer once answered "הסר" to Mishlav's WhatsApp messages: Texter sends them nothing (27.12)
+export const SAY_LINK_UNSUBSCRIBED = `אי אפשר לשלוח לך הודעות בוואטסאפ, אז נציג יחזור אליך עם הקישור בהקדם. ${GOODBYE}`;
 // the customer asked for the link again and again without saying who pays (Guy, 9.12: don't lose the lead)
 export const SAY_LINK_SENT_UNANSWERED = `שלחתי בוואטסאפ קישור להרשמה פרטית. אם בסוף החברה משלמת, אפשר לפנות אלינו ונשלח טופס לחברות. ${GOODBYE}`;
 // several study days in one call (send_purchase_link with more_day_ids): a link for each, said once

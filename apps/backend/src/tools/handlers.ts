@@ -25,6 +25,7 @@ import {
   SAY_COMPANY_FORM_FAILED,
   SAY_END_CALL,
   SAY_LINK_FAILED,
+  SAY_LINK_UNSUBSCRIBED,
   SAY_LINK_SENT_UNANSWERED,
   SAY_LINKS_PARTLY_SENT,
   SAY_LINKS_SENT,
@@ -119,10 +120,24 @@ async function sendDoc(doc: WhatsAppDoc, ctx: ToolContext): Promise<{ sent: true
  * dropped the call and the list sentence came 25 s after the "כן". Answers "sent" now; a failure later undoes it
  * and tells the bot (onDocFailed). Only a real send - a missing template still answers at once.
  */
-function sendDocLater(doc: WhatsAppDoc, ctx: ToolContext, undo: () => void): { sent: true } | { sent: false; error: string } {
+/**
+ * How long the list's tool waits for Texter's answer before it says "sent": a refusal comes in 0.1-0.5 s. The bot said
+ * "the list was sent" and seconds later "it didn't arrive" to customers who had unsubscribed (27.12, 4 of 4 that morning).
+ */
+export const DOC_ANSWER_WAIT_MS = 1500;
+
+/** Texter's refusal for a customer who once answered "הסר" to Mishlav's WhatsApp messages: nothing can be sent. */
+export const isUnsubscribed = (error: string) => /unsubscribed/i.test(error);
+
+async function sendDocLater(doc: WhatsAppDoc, ctx: ToolContext, undo: () => void): Promise<{ sent: true } | { sent: false; error: string }> {
   if (!ctx.recipient || !ctx.whatsapp.live) return { sent: false, error: "not_live" };
   if (!docTemplateValues(doc, ctx.recipientName)) return { sent: false, error: "not_configured" };
-  void sendDoc(doc, ctx).then((r) => {
+  const sending = sendDoc(doc, ctx);
+  let timer: NodeJS.Timeout | undefined;
+  const slow = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), DOC_ANSWER_WAIT_MS)));
+  const quick = await Promise.race([sending, slow]).finally(() => clearTimeout(timer));
+  if (quick) return quick; // Texter answered in time (sent, or refused: the bot is told now, not after it said "sent")
+  void sending.then((r) => {
     if (r.sent) return;
     undo();
     ctx.onDocFailed?.(r.error);
@@ -331,8 +346,10 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
         ok: false,
         error: "whatsapp_failed",
         day_he: sentHe,
-        say_he: SAY_LINK_FAILED,
-        message_he: `ההודעה לא נשלחה בגלל תקלה, ונפתחה משימה לנציג. ${CLOSE_NEXT}`,
+        say_he: failed.some((f) => isUnsubscribed(f.error)) ? SAY_LINK_UNSUBSCRIBED : SAY_LINK_FAILED,
+        message_he: failed.some((f) => isUnsubscribed(f.error))
+          ? `הלקוח ביקש בעבר להסיר אותו מהודעות הוואטסאפ של מישלב, אז אי אפשר לשלוח לו את הקישור בוואטסאפ. נפתחה משימה לנציג שיחזור אליו עם הקישור. ${CLOSE_NEXT}`
+          : `ההודעה לא נשלחה בגלל תקלה, ונפתחה משימה לנציג. ${CLOSE_NEXT}`,
       };
     }
     if (failed.length) {
@@ -376,8 +393,18 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
     if (sentDays?.has(CATALOG_SENT)) {
       return { ok: true, status: "already_sent", callback_if_undecided: callback, message_he: `הרשימה כבר נשלחה בשיחה הזו – לא לשלוח שוב ולא לחזור על המשפט. ${next}` };
     }
-    const later = sendDocLater(settings.whatsapp.catalog, ctx, () => sentDays?.delete(CATALOG_SENT));
+    const later = await sendDocLater(settings.whatsapp.catalog, ctx, () => sentDays?.delete(CATALOG_SENT));
     const r = later.sent || later.error !== "not_live" ? later : await sendDoc(settings.whatsapp.catalog, ctx);
+    if (!r.sent && isUnsubscribed(r.error)) {
+      return {
+        ok: false,
+        error: "unsubscribed",
+        message_he:
+          "הלקוח ביקש בעבר להסיר אותו מהודעות הוואטסאפ של מישלב – אי אפשר לשלוח לו שום הודעה בוואטסאפ (לא רשימה ולא קישור), ולא להציע שוב. " +
+          "לא לומר שנשלחה. לומר במשפט אחד שאי אפשר לשלוח לו את הרשימה בוואטסאפ, ולהמשיך בעל פה: לשאול \"מה נוח יותר – זום או יום במלון?\" ולהציע את המועד הקרוב. " +
+          "לפרטים נוספים או להרשמה – נציג יחזור אליו (`schedule_callback`).",
+      };
+    }
     if (!r.sent) {
       return {
         ok: false,

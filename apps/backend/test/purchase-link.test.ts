@@ -147,7 +147,7 @@ describe("send_purchase_link sends the WhatsApp to the number on the call", () =
     const { store, send } = await setup(wa);
     store.numbers.set("call-1", "053-4271418");
     const r = await send("call-1");
-    expect(r).toMatchObject({ ok: false, error: "whatsapp_failed", say_he: "הייתה תקלה בשליחת הקישור, נציג יחזור עם הקישור בהקדם. יום נעים, להתראות." });
+    expect(r).toMatchObject({ ok: false, error: "whatsapp_failed", say_he: "אי אפשר לשלוח לך הודעות בוואטסאפ, אז נציג יחזור אליך עם הקישור בהקדם. יום נעים, להתראות." }); // an unsubscribed customer (27.12)
     await settle();
     // the failed send (ignored by Gold) and the rep task, in either order
     expect(store.tools).toHaveLength(2);

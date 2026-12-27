@@ -264,6 +264,18 @@ describe("send_catalog and send_company_form", () => {
     expect(c.sentDays?.has(CATALOG_SENT)).toBe(false); // not sent: a second try sends
   });
 
+  it("a customer who unsubscribed: the bot is told before it says 'sent' (27.12: 'sent', then 'it didn't arrive')", async () => {
+    const wa = new FakeWa();
+    wa.sendLink = async () => ({ ok: false as const, provider: "fake-wa", error: "Recipient unsubscribed from template messages on Tue Aug 06 2024" });
+    const failed: string[] = [];
+    const c = ctx(wa, true, { onDocFailed: (e) => failed.push(e) });
+    const r = await toolHandlers.send_catalog({}, c);
+    expect(r).toMatchObject({ ok: false, error: "unsubscribed", message_he: expect.stringContaining("לא לומר שנשלחה") });
+    expect(r.say_he).toBeUndefined();
+    expect(failed).toEqual([]); // told now - no late "it didn't arrive"
+    expect(c.sentDays?.has(CATALOG_SENT)).toBe(false);
+  });
+
   it("the company form: sent + handed to a rep, with the day; not set up: still handed to a rep, who brings the form", async () => {
     const wa = new FakeWa();
     const r = await toolHandlers.send_company_form({ day_id: "2027-02-21-zoom" }, ctx(wa));
