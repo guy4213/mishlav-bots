@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildCallVariables } from "../src/context";
-import { addressRulesHe, checkedSpoken, genderFactHe, geminiGenderClassifier } from "../src/gender";
+import { addressRulesHe, checkedFirst, checkedSpoken, genderFactHe, geminiGenderClassifier } from "../src/gender";
 import { loadKnowledge } from "../src/knowledge";
 import { join } from "node:path";
 import { findRepoRoot } from "@mishlav/shared";
@@ -46,6 +46,25 @@ describe("customer gender before the call", () => {
     // each model's own reason (8.12: "timeout" alone didn't tell a quota from a slow model)
     const all = (why: string) => `gemini-3.1-flash-lite: ${why} · gemini-flash-lite-latest: ${why} · gemini-flash-latest: ${why}`;
     expect(errors).toEqual([`gender of "רועי" unknown: ${all("down")}`, `gender of "רועי" unknown: ${all("down")}`, `gender of "גיא" unknown: ${all("HTTP 429 {}")}`]);
+  });
+
+  it("a full name: the first name inside it, also when the family name is first (27.12: 'היי אביטבול')", async () => {
+    const reply = (o: object) => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(o) }] } }] }));
+    let asked = "";
+    const classify = geminiGenderClassifier({
+      apiKey: "k",
+      fetchImpl: async (_u, init) => ((asked = String(init?.body)), reply({ gender: "male", nikud: "אֱלִישָׁע", first_name: "אלישע" })),
+    });
+    expect(await classify("אביטבול אלישע")).toBe("male");
+    expect(asked).toContain("first_name");
+    expect(classify.first?.("אביטבול אלישע")).toBe("אלישע");
+    expect(classify.spoken?.("אביטבול אלישע")).toBe("אֱלִישָׁע");
+    // a word that is not in the name: not used (the caller keeps the first word)
+    const odd = geminiGenderClassifier({ apiKey: "k", fetchImpl: async () => reply({ gender: "male", first_name: "משה" }) });
+    await odd("אביטבול אלישע");
+    expect(odd.first?.("אביטבול אלישע")).toBeUndefined();
+    expect(checkedFirst("בת שבע לוי", "בת שבע")).toBe("בת שבע");
+    expect(checkedFirst("רועי", "רועי")).toBeUndefined(); // one word: nothing to pick
   });
 
   it("the name with its vowels from the same answer, only when it is the same name (Guy, 30.11: 'אפי' as Affi)", async () => {

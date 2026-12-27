@@ -103,13 +103,18 @@ export async function registerTestRoutes(app: FastifyInstance, deps: TestRouteDe
       ctx = (sc.context ?? {}) as Record<string, unknown>;
     }
     const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
-    const firstName = str(q.first_name) ?? str(ctx.first_name);
+    // the name as Gold has it (dial.ts sends the full name: the family name is first at times - "אביטבול אלישע")
+    const name = str(q.first_name) ?? str(ctx.first_name);
     // ?gender= / the scenario's gender win; otherwise the classifier decides from the name
     const given = [q.gender, ctx.gender].find((g): g is Gender => GENDERS.includes(g as Gender));
     // at most GENDER_WAIT_MS: the line gives up on this request after 8 s, and a slow Gemini (two tries of 4 s) once
     // stopped a call before it dialed (8.12, 19:24). Too slow -> "unknown": gender-neutral wording, but the call goes
     // (the answer that comes later is still kept for the name's next call)
-    const gender = given ?? (firstName && deps.classifyGender ? await withinMs(deps.classifyGender(firstName), GENDER_WAIT_MS, "unknown" as const) : "unknown");
+    // a name of several words is asked even when the gender is known: Gemini also says which word is the first name
+    const asked = name && deps.classifyGender && (!given || /\s/.test(name)) ? await withinMs(deps.classifyGender(name), GENDER_WAIT_MS, "unknown" as const) : "unknown";
+    const gender = given ?? asked;
+    // the first name Gemini found, else the first word (as before)
+    const firstName = name ? (deps.classifyGender?.first?.(name) ?? name.split(/\s+/)[0]) : undefined;
     const variables = buildCallVariables(
       deps.knowledge,
       {
@@ -119,7 +124,7 @@ export async function registerTestRoutes(app: FastifyInstance, deps: TestRouteDe
         gender,
         notes: str(q.notes) ?? str(ctx.notes), // a follow-up call: the contact's notes (dial.ts)
         // how the name is said (its vowels), from the same answer as the gender (none when it wasn't asked)
-        spoken_name: firstName ? deps.classifyGender?.spoken?.(firstName) : undefined,
+        spoken_name: name ? deps.classifyGender?.spoken?.(name) : undefined,
         // the list on WhatsApp is offered only once its Texter template and link are set (settings whatsapp.catalog)
         catalog_ready: deps.settings ? docTemplateValues(deps.settings.whatsapp.catalog, null) !== null : undefined,
         address_rules: addressRulesHe(deps.addressDir, gender),

@@ -9,7 +9,7 @@ import { notesForBot, summarizeIfLong } from "./notes";
 import { noAnswerRetryTimes, type Settings } from "@mishlav/shared";
 import type { CallEnded, CallOptions, PhoneLine } from "../../phone/src/line.js";
 import { aiCostUsd } from "./ai-cost";
-import { type CallInfo, type CallOrigin, type ContactEvents, type ContactRecord, type ContactStore, dialNumber, firstName, toE164 } from "./contacts";
+import { type CallInfo, type CallOrigin, type ContactEvents, type ContactRecord, type ContactStore, dialNumber, toE164 } from "./contacts";
 import { readTranscript, transcriptForDb } from "./transcripts";
 
 /** when the line said the call ended, and its Gemini tokens */
@@ -107,7 +107,8 @@ export async function dialContact(deps: DialDeps, goldRecordId: string, opts: Di
       voice,
       model,
       ...(overlap && { overlap }),
-      name: callOpts.name ?? firstName(contact.full_name) ?? undefined,
+      // the full name: the context finds the first name in it (Gold has the family name first at times, 27.12)
+      name: callOpts.name ?? (contact.full_name?.trim() || undefined),
       day: callOpts.day ?? contact.bot_state?.interested_day_id ?? undefined,
       gender: contact.bot_state?.customer_gender ?? undefined,
       notes: notesForBot(contact.notes), // the reps' notes + the bot's summary and lines since (notes.ts)

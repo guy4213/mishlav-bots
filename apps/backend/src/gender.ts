@@ -15,7 +15,25 @@ export type Gender = (typeof GENDERS)[number];
  * same answer - the bot said names wrong ("אפי" as Affi, Guy 30.11). undefined: not known (no answer, or the vowelled
  * name's letters were not the name's).
  */
-export type GenderClassifier = ((firstName: string) => Promise<Gender>) & { spoken?: (firstName: string) => string | undefined };
+export type GenderClassifier = ((name: string) => Promise<Gender>) & {
+  spoken?: (name: string) => string | undefined;
+  /** the first name inside the name as written in Gold ("אביטבול אלישע" -> "אלישע"); undefined: not known */
+  first?: (name: string) => string | undefined;
+};
+
+/**
+ * The first name Gemini found, only if it is one of the name's words (or a run of them: "בת שבע"); else undefined
+ * and the caller keeps the first word. Gold has the family name first at times: the bot said "היי אביטבול" (27.12).
+ */
+export function checkedFirst(name: string, first: unknown): string | undefined {
+  if (typeof first !== "string") return undefined;
+  const f = first.trim().split(/\s+/).join(" ");
+  const words = name.trim().split(/\s+/);
+  if (!f || words.length < 2) return undefined;
+  for (let i = 0; i < words.length; i++)
+    for (let j = i + 1; j <= words.length; j++) if (words.slice(i, j).join(" ") === f) return f;
+  return undefined;
+}
 
 /** Hebrew vowel points and cantillation marks: a name's letters without them. */
 const NIKUD = /[֑-ׇ]/g;
@@ -47,6 +65,7 @@ export function geminiGenderClassifier(opts: {
   const onError = opts.onError ?? ((text: string) => console.warn(text));
   const cache = new Map<string, Gender>();
   const spokenCache = new Map<string, string>();
+  const firstCache = new Map<string, string>();
   const doFetch = opts.fetchImpl ?? fetch;
   const models = opts.models ?? MODELS;
   const classify: GenderClassifier = async (firstName) => {
@@ -66,6 +85,7 @@ export function geminiGenderClassifier(opts: {
       const r = await askAll().catch(askAll);
       gender = r.gender;
       if (r.spoken) spokenCache.set(name, r.spoken);
+      if (r.first) firstCache.set(name, r.first);
     } catch (err) {
       // every model failed twice (network / timeout / HTTP error / bad JSON): speak gender-neutral. Each model's own
       // reason in the log (8.12: only "timeout" was there, and nobody could tell a quota from a slow model)
@@ -76,10 +96,12 @@ export function geminiGenderClassifier(opts: {
     if (gender !== "unknown") cache.set(name, gender); // an error is not cached: the next call asks again
     return gender;
   };
-  classify.spoken = (firstName) => spokenCache.get(firstName.trim());
+  classify.spoken = (n) => spokenCache.get(n.trim());
+  classify.first = (n) => firstCache.get(n.trim());
   return classify;
 
-  async function ask(model: string, name: string): Promise<{ gender: Gender; spoken?: string }> {
+  async function ask(model: string, name: string): Promise<{ gender: Gender; spoken?: string; first?: string }> {
+    const several = /\s/.test(name);
     const res = await doFetch(URL(model), {
       method: "POST",
       headers: { "content-type": "application/json", "x-goog-api-key": opts.apiKey },
@@ -90,7 +112,12 @@ export function geminiGenderClassifier(opts: {
             parts: [
               {
                 text:
-                  `First name of an Israeli customer: "${name}". Is this a man's or a woman's name? ` +
+                  (several
+                    ? `The name of an Israeli customer as written in a sign-up form: "${name}". It may be the first name ` +
+                      `then the family name, or the family name first (e.g. "אביטבול אלישע": the first name is אלישע). ` +
+                      `Write the first name exactly as it appears there (first_name). About that first name: `
+                    : `First name of an Israeli customer: "${name}". `) +
+                  `Is this a man's or a woman's name? ` +
                   `Answer "unknown" if it is commonly used for both (e.g. שי, טל, נוי) or you are not sure. ` +
                   `Also write the same name with full Hebrew vowel points (ניקוד) as it is usually pronounced in Israel ` +
                   `(e.g. אפי -> אֶפִי, רועי -> רוֹעִי) - the same letters, only the points added.`,
@@ -105,7 +132,7 @@ export function geminiGenderClassifier(opts: {
           responseMimeType: "application/json",
           responseSchema: {
             type: "OBJECT",
-            properties: { gender: { type: "STRING", enum: [...GENDERS] }, nikud: { type: "STRING" } },
+            properties: { gender: { type: "STRING", enum: [...GENDERS] }, nikud: { type: "STRING" }, ...(several && { first_name: { type: "STRING" } }) },
             required: ["gender"],
           },
         },
@@ -116,9 +143,11 @@ export function geminiGenderClassifier(opts: {
     const body = (await res.json()) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] };
     const parts = body.candidates?.[0]?.content?.parts ?? [];
     const text = parts.find((p) => p.text && !p.thought)?.text ?? "";
-    const answer = JSON.parse(text) as { gender?: string; nikud?: unknown };
+    const answer = JSON.parse(text) as { gender?: string; nikud?: unknown; first_name?: unknown };
     const g = answer.gender;
-    return { gender: GENDERS.includes(g as Gender) ? (g as Gender) : "unknown", spoken: checkedSpoken(name, answer.nikud) };
+    // the vowelled name is the first name's: checked against it (one word: the name itself)
+    const first = several ? checkedFirst(name, answer.first_name) : undefined;
+    return { gender: GENDERS.includes(g as Gender) ? (g as Gender) : "unknown", spoken: checkedSpoken(first ?? name, answer.nikud), ...(first && { first }) };
   }
 }
 

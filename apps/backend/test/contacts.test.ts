@@ -171,12 +171,12 @@ async function setup(env: NodeJS.ProcessEnv = {}, summarizeNotes?: NotesSummariz
 const settle = () => new Promise((r) => setTimeout(r, 80));
 
 describe("Supabase contacts: which record, when", () => {
-  it("dialing a contact uses its phone (as +972), first name and gender, and links the call to it", async () => {
+  it("dialing a contact uses its phone (as +972), full name (the context finds the first name) and gender, and links the call to it", async () => {
     const { store, line, post } = await setup();
     const r = await post("/test/phone/call", { contact_id: ID });
     expect(r.json()).toMatchObject({ ok: true, call_id: "call-1", contact_id: ID });
     // every call rings at most dialing.ring_timeout_s, then ends like a no-answer
-    expect(line.dialed).toEqual([["+972534271418", { name: "רועי", notes: "ביקש שיחזרו אחרי 16:00", ringTimeoutMs: 40_000 }]]); // its notes reach the bot
+    expect(line.dialed).toEqual([["+972534271418", { name: "רועי כהן", notes: "ביקש שיחזרו אחרי 16:00", ringTimeoutMs: 40_000 }]]); // its notes reach the bot
     await settle();
     expect(store.log).toEqual([["started", "call-1", ID, "manual"]]);
   });
@@ -185,7 +185,7 @@ describe("Supabase contacts: which record, when", () => {
     const { store, line, post } = await setup();
     store.contacts.set(ID, { ...CONTACT, bot_state: { ...CONTACT.bot_state!, phone_index: 2 } });
     await post("/test/phone/call", { contact_id: ID });
-    expect(line.dialed).toEqual([["+972541112222", { name: "רועי", notes: "ביקש שיחזרו אחרי 16:00", ringTimeoutMs: 40_000 }]]); // its notes reach the bot
+    expect(line.dialed).toEqual([["+972541112222", { name: "רועי כהן", notes: "ביקש שיחזרו אחרי 16:00", ringTimeoutMs: 40_000 }]]); // its notes reach the bot
   });
 
   it("every tool of that call updates the same contact, in order, and the end closes it", async () => {

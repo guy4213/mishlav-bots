@@ -42,6 +42,22 @@ describe("customer context (facts only)", () => {
 });
 
 describe("GET /test/context", () => {
+  it("a full name from Gold: the first name Gemini found, else the first word (27.12: 'היי אביטבול')", async () => {
+    const { buildServer } = await import("../src/server");
+    const { testConfig } = await import("./helpers");
+    const { LogOnlyWhatsApp } = await import("../src/whatsapp");
+    const classify = Object.assign(async () => "male" as const, {
+      first: (n: string) => (n === "אביטבול אלישע" ? "אלישע" : undefined),
+      spoken: () => undefined,
+    });
+    const app = await buildServer(testConfig(), { now: () => FIXED_NOW, logger: false, whatsapp: new LogOnlyWhatsApp(() => {}), classifyGender: classify });
+    const get = async (q: string) => (await app.inject({ method: "GET", url: `/test/context?${q}`, headers: AUTH })).json().variables;
+    // known gender too: a name of several words is still asked, for its first name
+    expect((await get(`first_name=${encodeURIComponent("אביטבול אלישע")}&gender=male`)).first_name).toBe("אלישע");
+    expect((await get(`first_name=${encodeURIComponent("הדס כהן")}`)).first_name).toBe("הדס");
+    expect((await get(`first_name=${encodeURIComponent("רון")}`)).first_name).toBe("רון");
+  });
+
   it("returns the prompt variables from a scenario's context block", async () => {
     const { app } = await testServer();
     const r = await app.inject({ method: "GET", url: "/test/context?scenario=S1", headers: AUTH });
