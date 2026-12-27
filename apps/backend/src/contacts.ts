@@ -200,7 +200,8 @@ export interface ContactStore {
   /** Out of the queue as do_not_call without a call (the reps' notes say so), with a note in Gold. Returns the status. */
   markDoNotCall?(goldRecordId: string, note: string): Promise<string | null>;
   /** nextCallAt[i] = the next call if this one makes a no-answer streak of i + 1 (noAnswerRetryTimes). */
-  callEnded(callId: string, durationSec: number, nextCallAt: Date[], limits: CallLimits): Promise<string | null>;
+  /** answered: the customer said something (the transcript has their lines) - not only when a tool ran (27.12) */
+  callEnded(callId: string, durationSec: number, nextCallAt: Date[], limits: CallLimits, answered?: boolean): Promise<string | null>;
   /** The contacts the bot changed after `since` (none: everything it ever changed). */
   goldChanges(since?: string): Promise<GoldChanges>;
   /** The phone a contact's call is on (as written in Gold; null: not a contact's call, or no phone). */
@@ -747,13 +748,14 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
     return this.req<string | null>("POST", "/rpc/bot_tool_event", { p_call_id: callId, p_tool: tool, p_params: params ?? {}, p_result: result });
   }
 
-  callEnded(callId: string, durationSec: number, nextCallAt: Date[], limits: CallLimits) {
+  callEnded(callId: string, durationSec: number, nextCallAt: Date[], limits: CallLimits, answered = false) {
     return this.req<string | null>("POST", "/rpc/bot_call_ended", {
       p_call_id: callId,
       p_duration_sec: Math.round(durationSec),
       p_next_call_at: nextCallAt.map((t) => t.toISOString()),
       p_no_answer_streak_max: limits.noAnswerStreakMax,
       p_max_total_calls: limits.maxTotalCalls,
+      p_answered: answered,
     });
   }
 

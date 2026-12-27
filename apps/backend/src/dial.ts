@@ -200,7 +200,8 @@ function trackCall(
       // A test call: how long it was, and whether someone answered (they said something)
       const closed = goldRecordId
         ? events.run(callId, "call ended", (s) =>
-            s.callEnded(callId, durationSec, noAnswerRetryTimes(new Date(at), business_hours, dialing), limits),
+            // the customer said something: answered, even when they hung up before any tool (27.12, "לא", "זום", "לא")
+            s.callEnded(callId, durationSec, noAnswerRetryTimes(new Date(at), business_hours, dialing), limits, lines.some((l) => l.role === "user")),
           )
         : events.run(callId, "call ended", async (s) =>
             s.saveCallInfo?.(callId, { duration_sec: Math.round(durationSec), answered: lines.some((l) => l.role === "user") }),

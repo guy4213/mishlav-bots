@@ -80,8 +80,10 @@ class FakeStore implements ContactStore {
     return null;
   }
   durations: number[] = [];
-  async callEnded(callId: string, sec: number, nextCallAt: Date[], limits: CallLimits) {
+  answeredAtEnd: boolean[] = [];
+  async callEnded(callId: string, sec: number, nextCallAt: Date[], limits: CallLimits, answered = false) {
     this.durations.push(sec);
+    this.answeredAtEnd.push(answered);
     this.log.push(["ended", callId, nextCallAt, limits]);
     return null;
   }
@@ -234,12 +236,24 @@ describe("Supabase contacts: which record, when", () => {
     expect(store.durations).toEqual([21]);
   });
 
+  it("a contact's call is answered when the customer said something, even with no tool (27.12: 'לא', 'זום', 'לא', hung up)", async () => {
+    const { store, line, post, config } = await setup();
+    await post("/test/phone/call", { contact_id: ID });
+    mkdirSync(join(config.logDir, "transcripts"), { recursive: true });
+    const lines = [{ ts: "t1", role: "assistant", text: "היי רועי" }, { ts: "t2", role: "user", text: "לא" }];
+    writeFileSync(join(config.logDir, "transcripts", "call-1.jsonl"), `${lines.map((l) => JSON.stringify(l)).join("\n")}\n`);
+    line.emit("ended", { call_id: "call-1", reason: "remote", talk_sec: 58 });
+    await settle();
+    expect(store.answeredAtEnd).toEqual([true]);
+  });
+
   it("nobody answered: 0 seconds (the ringing is no talk)", async () => {
     const { store, line, post } = await setup();
     await post("/test/phone/call", { contact_id: ID });
     line.emit("ended", { call_id: "call-1", reason: "no answer (40s)" });
     await settle();
     expect(store.durations).toEqual([0]);
+    expect(store.answeredAtEnd).toEqual([false]); // nobody said anything
   });
 
   it("short notes: no summary", async () => {
@@ -410,6 +424,7 @@ describe("Supabase contacts: which record, when", () => {
       p_next_call_at: ["2026-11-17T13:00:00.000Z"],
       p_no_answer_streak_max: 4,
       p_max_total_calls: 8,
+      p_answered: false,
     });
   });
 
