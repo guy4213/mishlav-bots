@@ -90,10 +90,14 @@ describe("the morning report (Guy, 26.12)", () => {
 
   it("a test from the settings: now, to the admin only, also on a day without activity; not the day's report", async () => {
     const t = setup({ ids: [], now: at(2026, 12, 27, 7, 0) }); // before 08:00 too
-    expect(await sendReportTest(t.deps, "+972500000000")).toEqual({ day: "חמישי 24.12", contacts: 0 });
-    expect(t.sent).toEqual([{ to: "+972500000000", values: { template: "mishlav_daily_report", body: ["חמישי 24.12", "0", "0", "0", "0", "0"], document: { url: "https://storage.example/bot-2026-12-24-test.xlsx?token=x", filename: "bot-2026-12-24-test.xlsx" } } }]);
+    // today's calls so far (Sunday 27.12), not the last business day's (Guy, 27.12)
+    expect(await sendReportTest(t.deps, "+972500000000")).toEqual({ day: "ראשון 27.12", contacts: 0 });
+    expect(t.sent).toEqual([{ to: "+972500000000", values: { template: "mishlav_daily_report", body: ["ראשון 27.12", "0", "0", "0", "0", "0"], document: { url: "https://storage.example/bot-2026-12-27-test.xlsx?token=x", filename: "bot-2026-12-27-test.xlsx" } } }]);
     expect(t.finished).toEqual([]);
     await expect(sendReportTest(setup({ template: "" }).deps, "+972500000000")).rejects.toThrow("report_template");
+    // on a day off (Saturday): the last business day
+    const sat = setup({ ids: [], now: at(2026, 12, 26, 9, 0) });
+    expect(await sendReportTest(sat.deps, "+972500000000")).toEqual({ day: "חמישי 24.12", contacts: 0 });
   });
 
   it("never an empty message, never twice, nothing before it is set up", async () => {

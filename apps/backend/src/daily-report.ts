@@ -103,15 +103,15 @@ export async function runDailyReport(d: DailyReportDeps): Promise<"not_due" | "n
 }
 
 /**
- * A test of the morning report (Guy, 26.12): the last business day's report now, to one phone (the admin who asked),
- * also on a day without activity (zeros and an empty file) - to see the template and the file arrive. Not counted
- * as the day's report.
+ * A test of the morning report (Guy, 26.12): the report now, to one phone (the admin who asked), also on a day without
+ * activity (zeros and an empty file) - to see the template and the file arrive. Not counted as the day's report.
+ * Today's calls so far (Guy, 27.12: to see a full report on the first day); a day off: the last business day.
  */
 export async function sendReportTest(d: Omit<DailyReportDeps, "sendAt">, to: string): Promise<{ day: string; contacts: number }> {
   if (!d.template) throw new Error("התבנית של דוח הבוקר עוד לא הוגדרה (report_template) – אחרי שטקסטר מאשר");
   const p = toLocalParts(d.now(), d.bh.timezone);
   let day: Day | null = null;
-  for (let i = 1; i <= 30 && !day; i++) {
+  for (let i = 0; i <= 30 && !day; i++) {
     const x = addDays(p, -i);
     if (!("closed" in dayWindow(x, d.bh))) day = { year: x.year, month: x.month, day: x.day };
   }
