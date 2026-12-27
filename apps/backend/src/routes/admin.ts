@@ -147,7 +147,7 @@ export function serverKind(env: NodeJS.ProcessEnv): { env: "production" | "local
 }
 
 /**
- * The contacts the bot talked with, as Mishlav load them into Gold (Guy, 14.12): StudentName, MobilePhone (the number
+ * The contacts the bot wrote a note on, as Mishlav load them into Gold (Guy, 14.12; 27.12: not only those who talked): StudentName, MobilePhone (the number
  * the bot called, 05...), course (the requested course's name), source "בוט", note (the bot's lines, newest first -
  * each starts with the status's numbered category, Mishlav filter by it; else the last call's summary - the reps' own notes are in Gold already). An .xlsx: a CSV would lose the phone's leading 0 in Excel.
  */
@@ -159,11 +159,12 @@ export function contactsXlsx(rows: ContactRecord[]): Promise<Buffer> {
   };
   const text = (value: string) => ({ value, type: String });
   const head = ["StudentName", "MobilePhone", "course", "source", "note"].map((h) => ({ value: h, fontWeight: "bold" as const }));
+  // everyone the bot wrote a note on, whatever it says ("לא ענה" too) - in every export and the morning report
+  // (Guy, 27.12: the report had 16 of the 80 called - only those who talked). Never called: no note, not in the file.
   const data = rows
-    .filter((c) => c.bot_state?.ever_answered)
-    .map((c) =>
-      [c.full_name ?? "", local(dialNumber(c) ?? toE164(c.phone)), c.requested_course ?? "", "בוט", botNotes(c.notes) || (c.calls?.[0]?.summary ?? "")].map(text),
-    );
+    .map((c) => ({ c, note: botNotes(c.notes) || (c.calls?.[0]?.summary ?? "") }))
+    .filter((r) => r.note)
+    .map(({ c, note }) => [c.full_name ?? "", local(dialNumber(c) ?? toE164(c.phone)), c.requested_course ?? "", "בוט", note].map(text));
   return writeXlsxFile([head, ...data], { rightToLeft: true, columns: [{ width: 22 }, { width: 14 }, { width: 28 }, { width: 8 }, { width: 70 }] }).toBuffer();
 }
 

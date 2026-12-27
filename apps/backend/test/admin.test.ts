@@ -163,8 +163,10 @@ class FakeStore implements ContactStore, AdminStore {
         bot_state: { ...CONTACT.bot_state!, ever_answered: true },
         calls: [{ summary: "רוצה לחשוב, לחזור בעוד יומיים.", started_at: "2026-12-01T08:00:00Z" }],
       },
-      // never answered: not in the file
-      { ...CONTACT, gold_record_id: "c3", full_name: "לא ענה" },
+      // never called: no note of the bot, not in the file
+      { ...CONTACT, gold_record_id: "c3", full_name: "לא חויג" },
+      // called, never answered: in the file too, with its note (Guy, 27.12)
+      { ...CONTACT, gold_record_id: "d4", full_name: "לא ענה", phone: "+972541112222", notes: "[הערת הבוט] 27.12.2026 09:00 – 7 לא ענה – לא ענה" },
     ];
   }
   async contactsByPhone(phone: string) {
@@ -429,7 +431,7 @@ describe("management API (/api/admin)", () => {
     ]);
   });
 
-  it("the export for Gold (Guy, 14.12): only those the bot talked with, Mishlav's five columns, an .xlsx; open to Mishlav's users", async () => {
+  it("the export for Gold (Guy, 14.12): everyone the bot wrote a note on (27.12), Mishlav's five columns, an .xlsx; open to Mishlav's users", async () => {
     const { get, store } = await setup();
     const r = await get(`/api/admin/contacts-export?q=${encodeURIComponent("רועי")}&status=do_not_call`);
     expect(r.statusCode).toBe(200);
@@ -448,6 +450,7 @@ describe("management API (/api/admin)", () => {
         "[הערת הבוט] 2.12.2026 09:00 – 1 הסרות – ביקש לא להתקשר\n[הערת הבוט] 1.12.2026 09:00 – 4 הביעו עניין – ביקש שנחזור\n[סיכום הבוט] 30.11.2026 10:00 – 4 הביעו עניין – ✓ שיחה",
       ],
       ["דנה לוי", "0521112233", null, "בוט", "רוצה לחשוב, לחזור בעוד יומיים."],
+      ["לא ענה", "0541112222", null, "בוט", "[הערת הבוט] 27.12.2026 09:00 – 7 לא ענה – לא ענה"],
     ]);
     expect(store.asked).toContainEqual(["export", { q: "רועי", status: "do_not_call" }]);
     expect(mayCall("mishlav", "GET", "/api/admin/contacts-export")).toBe(true);
