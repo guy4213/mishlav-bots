@@ -14,6 +14,7 @@
  * Gold pulls what the bot changed with goldChanges() (GET /api/gold/changes).
  */
 import type { CallSummarizer } from "./call-summary";
+import type { CallJudge, CallVerdict } from "./call-verdict";
 import type { NotesSummarizer } from "./notes";
 import type { AiUsage, RepRules, Settings } from "@mishlav/shared";
 import type { Gender } from "./gender";
@@ -222,6 +223,8 @@ export interface ContactStore {
   saveBetterTranscript?(callId: string, lines: TranscriptLine[], live: TranscriptLine[]): Promise<void>;
   /** Stores the call's short summary (calls.summary, the dashboard's call drawer; call-summary.ts). */
   saveCallSummary?(callId: string, summary: string): Promise<void>;
+  /** the AI's reading of a talked call without a result (call-verdict.ts): interest -> a rep, none -> closed */
+  aiVerdict?(callId: string, verdict: CallVerdict, note: string): Promise<string | null>;
   /** Uploads the call's recording (an MP3 on this server's disk) to Storage and links it (calls.recording_path). */
   saveRecording?(callId: string, file: string): Promise<void>;
   /** ADDS the bot's summary line to the contact's Gold notes (notes.ts); nothing is deleted. */
@@ -891,6 +894,10 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
     });
   }
 
+  async aiVerdict(callId: string, verdict: CallVerdict, note: string) {
+    return this.req<string | null>("POST", "/rpc/bot_ai_verdict", { p_call_id: callId, p_verdict: verdict, p_note: note || null });
+  }
+
   async saveCallSummary(callId: string, summary: string) {
     await this.req("PATCH", `/calls?call_id=eq.${encodeURIComponent(callId)}`, { summary });
   }
@@ -1224,6 +1231,8 @@ export class ContactEvents {
   summarizeNotes?: NotesSummarizer;
   /** each answered call's short summary for the dashboard (call-summary.ts; main.ts: Gemini). None: no summary */
   summarizeCall?: CallSummarizer;
+  /** after a talked call without a result: interest -> a rep, none -> closed (call-verdict.ts; main.ts: Gemini) */
+  judgeCall?: CallJudge;
   /** each answered call's transcript made again from its recording (better-transcript.ts; main.ts: Gemini). None: the live one */
   improveTranscript?: TranscriptImprover;
   /** before dialing: do the reps' notes say the customer asked not to be called? (notes-dnc.ts). None: not checked */

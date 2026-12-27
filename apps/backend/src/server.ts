@@ -1,5 +1,6 @@
 import type { TranscriptImprover } from "./better-transcript";
 import type { CallSummarizer } from "./call-summary";
+import type { CallJudge } from "./call-verdict";
 import type { NotesSummarizer } from "./notes";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -55,6 +56,8 @@ export interface BuildOptions {
   summarizeNotes?: NotesSummarizer;
   /** Each answered call's short summary for the dashboard (call-summary.ts; main.ts: Gemini). None: no summary. */
   summarizeCall?: CallSummarizer;
+  /** After a talked call without a result: interest -> a rep task, none -> closed (call-verdict.ts; main.ts: Gemini). */
+  judgeCall?: CallJudge;
   /** Each answered call's transcript made again from its recording (better-transcript.ts; main.ts: Gemini). */
   improveTranscript?: TranscriptImprover;
   /** Before dialing: do the reps' notes say the customer asked not to be called? (notes-dnc.ts; main.ts: Gemini). */
@@ -257,6 +260,7 @@ export async function buildServer(config: AppConfig, opts: BuildOptions = {}): P
   if (contacts) {
     contacts.summarizeNotes = opts.summarizeNotes;
     contacts.summarizeCall = opts.summarizeCall;
+    contacts.judgeCall = opts.judgeCall;
     contacts.improveTranscript = opts.improveTranscript;
     if (opts.checkDoNotCall) contacts.askedNotToCall = cachedDoNotCallCheck(opts.checkDoNotCall);
   }

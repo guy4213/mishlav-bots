@@ -1,3 +1,4 @@
+import type { CallJudge } from "../src/call-verdict";
 import type { NotesSummarizer } from "../src/notes";
 import { EventEmitter } from "node:events";
 import { describe, expect, it } from "vitest";
@@ -112,6 +113,12 @@ class FakeStore implements ContactStore {
   async saveRecording(callId: string, file: string) {
     this.recordings.push([callId, file]);
   }
+  /** the AI's readings of talked calls (call-verdict.ts) */
+  verdicts: [string, string, string][] = [];
+  async aiVerdict(callId: string, verdict: string, note: string) {
+    this.verdicts.push([callId, verdict, note]);
+    return null;
+  }
   /** summary lines ADDED to a contact's notes (notes.ts) */
   summaries: [string, string][] = [];
   async appendBotSummary(id: string, text: string) {
@@ -153,7 +160,7 @@ class FakeLine extends EventEmitter {
   recent = [];
 }
 
-async function setup(env: NodeJS.ProcessEnv = {}, summarizeNotes?: NotesSummarizer) {
+async function setup(env: NodeJS.ProcessEnv = {}, summarizeNotes?: NotesSummarizer, judgeCall?: CallJudge) {
   const store = new FakeStore();
   const line = new FakeLine();
   const config = testConfig();
@@ -162,6 +169,7 @@ async function setup(env: NodeJS.ProcessEnv = {}, summarizeNotes?: NotesSummariz
     logger: false,
     env,
     summarizeNotes,
+    judgeCall,
     contacts: store,
     phone: { line: line as never, reason: null },
   });
@@ -253,6 +261,30 @@ describe("Supabase contacts: which record, when", () => {
     line.emit("ended", { call_id: "call-1", reason: "remote", talk_sec: 9 });
     await settle();
     expect(store.answeredAtEnd).toEqual([true]);
+  });
+
+  it("a talked call is read by the AI after it ends (Guy, 27.12: interest -> a rep); a silent one is not", async () => {
+    const asked: string[][] = [];
+    const judge: CallJudge = async (lines) => {
+      asked.push(lines.map((l) => l.text));
+      return { verdict: "interested", note: "ביקשה את הרשימה" };
+    };
+    const { store, line, post, config } = await setup({}, undefined, judge);
+    await post("/test/phone/call", { contact_id: ID });
+    mkdirSync(join(config.logDir, "transcripts"), { recursive: true });
+    const lines = [{ ts: "t1", role: "assistant", text: "היי רועי" }, { ts: "t2", role: "user", text: "תשלחי" }];
+    writeFileSync(join(config.logDir, "transcripts", "call-1.jsonl"), `${lines.map((l) => JSON.stringify(l)).join("\n")}\n`);
+    line.emit("ended", { call_id: "call-1", reason: "remote", talk_sec: 20 });
+    await settle();
+    expect(asked).toEqual([["היי רועי", "תשלחי"]]);
+    expect(store.verdicts).toEqual([["call-1", "interested", "ביקשה את הרשימה"]]);
+    expect(store.log.map((l) => l[0]).indexOf("ended")).toBeGreaterThanOrEqual(0); // after the call's end was written
+
+    const silent = await setup({}, undefined, judge);
+    await silent.post("/test/phone/call", { contact_id: ID });
+    silent.line.emit("ended", { call_id: "call-1", reason: "remote", talk_sec: 9 });
+    await settle();
+    expect(silent.store.verdicts).toEqual([]);
   });
 
   it("nobody answered: 0 seconds (the ringing is no talk)", async () => {

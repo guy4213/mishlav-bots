@@ -8,6 +8,7 @@ import { addressRulesHe, type Gender, geminiGenderClassifier } from "./gender";
 import { geminiTranscriptImprover } from "./better-transcript";
 import { geminiDoNotCallCheck } from "./notes-dnc";
 import { geminiCallSummarizer } from "./call-summary";
+import { geminiCallJudge } from "./call-verdict";
 import { geminiNotesSummarizer } from "./notes";
 import { startKeepAlive } from "./keepalive";
 import type { PhoneHolder } from "./routes/phone";
@@ -117,6 +118,8 @@ async function main() {
     summarizeNotes: googleKey ? geminiNotesSummarizer({ apiKey: googleKey }) : undefined,
     // each answered call summed up for the dashboard: what the customer was interested in, what was done
     summarizeCall: googleKey ? geminiCallSummarizer({ apiKey: googleKey }) : undefined,
+    // a talked call without a result: interest -> a rep task, none -> closed, unclear -> the retry stands
+    judgeCall: googleKey ? geminiCallJudge({ apiKey: googleKey }) : undefined,
     // the customer's lines written again from the recording after the call (the live transcript mishears Hebrew)
     improveTranscript: googleKey ? geminiTranscriptImprover({ apiKey: googleKey }) : undefined,
     // before dialing: the reps' notes say the customer asked not to be called -> not dialed, out of the queue

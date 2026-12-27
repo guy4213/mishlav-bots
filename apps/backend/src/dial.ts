@@ -217,6 +217,15 @@ function trackCall(
           if (text) await s.saveCallSummary?.(callId, text);
         });
       }
+      // a contact's call where the customer talked: the AI reads it - interest -> a rep, none -> closed. The database
+      // applies it only if the call ended without a result (Guy, 27.12: leads who asked for something got lost)
+      const judgeCall = events.judgeCall;
+      if (goldRecordId && judgeCall && lines.some((l) => l.role === "user")) {
+        void events.run(callId, "call verdict", async (s) => {
+          const { verdict, note } = await judgeCall(lines);
+          await s.aiVerdict?.(callId, verdict, note);
+        });
+      }
       // what the call cost in Gemini tokens (the price table is in settings.yaml)
       if (usage) void events.run(callId, "ai usage", async (s) => s.saveUsage?.(callId, usage, aiCostUsd(usage, deps.settings)));
       // the customer's lines made again from the recording (better-transcript.ts): read before the upload deletes it.

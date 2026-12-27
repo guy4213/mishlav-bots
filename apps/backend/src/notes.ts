@@ -77,8 +77,8 @@ export function summaryText(items: string[]): string {
     .join(" · ");
 }
 
-const MODELS = ["gemini-3.1-flash-lite", "gemini-flash-lite-latest"]; // as gender.ts: two at once, the first wins
-const URL = (model: string) => `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+export const MODELS = ["gemini-3.1-flash-lite", "gemini-flash-lite-latest"]; // as gender.ts: two at once, the first wins
+export const URL = (model: string) => `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 
 const INSTRUCTIONS =
   "אלה ההערות שבוט טלפוני של מכללת מישלב כתב על לקוח אחד בשיחות איתו (ימי עיון לחשבי שכר), וסיכום קודם אם יש. " +
