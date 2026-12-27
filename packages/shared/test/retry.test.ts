@@ -12,9 +12,9 @@ const RULES = { midday: settings.dialing.midday, no_answer_retry: [{ after_hours
 const retries = (failedAt: Date) => noAnswerRetryTimes(failedAt, bh, RULES).map((t) => formatLocalIso(t, TZ));
 
 describe("no-answer retry schedule (streak 1, 2, 3)", () => {
-  it("settings (Guy, 27.12 - new contacts every day, no pressing): 4 calls, gaps of 2, 3 and 5 business days", () => {
-    expect(settings.dialing.no_answer_retry).toEqual([{ business_days: 2 }, { business_days: 3 }, { business_days: 5 }]);
-    expect(settings.dialing).toMatchObject({ no_answer_streak_max: 4, max_total_calls: 8, midday: "13:00", daily_retry_limit: 20, retry_every: 4 });
+  it("settings (Guy, 27.12 - new contacts every day, no pressing): 3 calls, gaps of 2 and 3 business days", () => {
+    expect(settings.dialing.no_answer_retry).toEqual([{ business_days: 2 }, { business_days: 3 }]);
+    expect(settings.dialing).toMatchObject({ no_answer_streak_max: 3, max_total_calls: 8, midday: "13:00", daily_retry_limit: 20, retry_every: 4 });
   });
 
   it("a morning failure: the afternoons of the next business days", () => {

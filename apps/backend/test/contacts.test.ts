@@ -218,9 +218,9 @@ describe("Supabase contacts: which record, when", () => {
     ]);
     // the next call for a streak of 1, 2, 3 (settings: dialing.no_answer_retry) and the two limits
     const [, , nextCallAt, limits] = store.log[5] as [string, string, Date[], CallLimits];
-    expect(nextCallAt).toHaveLength(3);
+    expect(nextCallAt).toHaveLength(2);
     expect(nextCallAt.every((t) => t.getTime() > Date.now())).toBe(true);
-    expect(limits).toEqual({ noAnswerStreakMax: 4, maxTotalCalls: 8 });
+    expect(limits).toEqual({ noAnswerStreakMax: 3, maxTotalCalls: 8 });
   });
 
   it("the bot's notes piled up: at the call's end a summary line is ADDED (after the call's own updates)", async () => {
@@ -456,13 +456,13 @@ describe("Supabase contacts: which record, when", () => {
     expect((sent[0]!.init.headers as Record<string, string>).authorization).toBe("Bearer service-key");
     await s.callStarted("call-1", ID);
     expect(JSON.parse(sent[1]!.init.body as string)).toEqual({ p_call_id: "call-1", p_gold_record_id: ID, p_origin: "manual" });
-    await s.callEnded("call-1", 12.4, [new Date("2026-11-17T13:00:00Z")], { noAnswerStreakMax: 4, maxTotalCalls: 8 });
+    await s.callEnded("call-1", 12.4, [new Date("2026-11-17T13:00:00Z")], { noAnswerStreakMax: 3, maxTotalCalls: 8 });
     expect(sent[2]!.url).toBe("https://x.supabase.co/rest/v1/rpc/bot_call_ended");
     expect(JSON.parse(sent[2]!.init.body as string)).toEqual({
       p_call_id: "call-1",
       p_duration_sec: 12,
       p_next_call_at: ["2026-11-17T13:00:00.000Z"],
-      p_no_answer_streak_max: 4,
+      p_no_answer_streak_max: 3,
       p_max_total_calls: 8,
       p_answered: false,
     });

@@ -771,3 +771,21 @@ describe("the contacts screen's היום / מחר (Guy, 27.12)", () => {
     expect(thursday).toMatchObject({ todayOpen: true, nextKey: "2027-01-03" }); // Sunday, after the weekend
   });
 });
+
+describe("the contacts screen's חוזרים אליהם (Guy, 27.12)", () => {
+  const bh = { timezone: "Asia/Jerusalem", days: ["sun", "mon", "tue", "wed", "thu"], open: "09:00", close: "18:00", holidays: [], half_days: [] };
+  it("everyone due is placed on the day the bot will call: 20 a day, a full day moves the rest on (not Friday / Saturday)", async () => {
+    const { spreadRetries } = await import("../src/routes/admin");
+    const due = Array.from({ length: 64 }, () => "2026-12-29T11:00:00.000Z"); // Tuesday 13:00
+    const days = spreadRetries(due, new Date("2026-12-27T19:00:00Z"), bh as never, { cap: 20, limit: 80, callsToday: 80, retriesToday: 0 });
+    const count = (d: string) => days.filter((x) => x === d).length;
+    expect([count("2026-12-29"), count("2026-12-30"), count("2026-12-31"), count("2027-01-03")]).toEqual([20, 20, 20, 4]);
+  });
+  it("today: only what is left of the day's cap, and nothing once the dialer reached its limit", async () => {
+    const { spreadRetries } = await import("../src/routes/admin");
+    const due = ["2026-12-28T07:00:00.000Z", "2026-12-28T07:00:00.000Z", "2026-12-28T07:00:00.000Z"]; // Monday 09:00
+    const monday = new Date("2026-12-28T09:00:00Z"); // 11:00
+    expect(spreadRetries(due, monday, bh as never, { cap: 2, limit: 80, callsToday: 30, retriesToday: 1 })).toEqual(["2026-12-28", "2026-12-29", "2026-12-29"]);
+    expect(spreadRetries(due, monday, bh as never, { cap: 2, limit: 80, callsToday: 80, retriesToday: 1 })).toEqual(["2026-12-29", "2026-12-29", "2026-12-30"]);
+  });
+});

@@ -19,6 +19,7 @@ const nextCall = (b) => b?.callback_at ?? b?.next_call_at ?? null;
 const VIEWS = [
   ["today", "היום"],
   ["tomorrow", "מחר"],
+  ["retries", "חוזרים אליהם"],
   ["activity", "פעילות"],
   ["all", "כל הלקוחות"],
 ];
@@ -42,6 +43,30 @@ function matches(c, q) {
   const digits = q.replace(/\D/g, "");
   const phones = [c.phone, c.phone2, c.phone3].filter(Boolean).map((p) => p.replace(/\D/g, ""));
   return (c.full_name ?? "").includes(q) || (digits.length >= 3 && phones.some((p) => p.includes(digits.replace(/^0/, ""))));
+}
+
+/** חוזרים אליהם: everyone we already called and will call again, by the day the bot will call them */
+function retriesHtml(r, q) {
+  const items = r.contacts.filter((c) => matches(c, q));
+  const max = r.max_attempts;
+  if (!r.contacts.length) return emptyState("אין למי לחזור", "כל מי שהבוט התקשר אליו קיבל תשובה או נסגר.", "users");
+  const days = [...new Set(r.contacts.map((c) => c.plan.day).filter(Boolean))];
+  const last = days.at(-1);
+  const head = `<div class="banner small" style="margin:12px 16px"><b>${r.contacts.length} ממתינים לשיחה חוזרת</b>${r.cap ? ` · עד ${r.cap} ביום` : ""}${last ? ` · האחרונים ב${esc(dayName(new Date(`${last}T12:00:00Z`)))}` : ""}</div>`;
+  const byDay = days.map((d) => [d, items.filter((c) => c.plan.day === d)]).filter(([, list]) => list.length);
+  if (!byDay.length) return head + `<p class="small faint" style="margin:0 16px 12px">אין תוצאות לחיפוש</p>`;
+  return head + byDay.map(([d, list]) => {
+    const all = r.contacts.filter((c) => c.plan.day === d).length;
+    return `<div class="section-title" style="margin:16px 16px 6px">${esc(dayName(new Date(`${d}T12:00:00Z`)))} (${list.length}${q ? ` מתוך ${all}` : ""})</div>
+      <div class="table-wrap"><table class="data"><thead><tr><th>#</th><th>שם</th><th>ניסיון</th><th>למה חוזרים</th></tr></thead><tbody>${list
+        .map((c, i) => `<tr class="click" data-id="${esc(c.gold_record_id)}">
+          <td class="num faint">${i + 1}</td>
+          <td><div class="cell-main">${esc(c.full_name ?? "—")}</div><div class="cell-sub ltr">${esc(c.phone ?? "")}</div></td>
+          <td class="nowrap">${chip(`ניסיון ${c.plan.attempt}${max ? `/${max}` : ""}`, "violet")}</td>
+          <td class="small">${esc(retryReason(c.plan))}${c.plan.last_at ? `<div class="cell-sub">התקשרנו ${esc(fmtDateTime(c.plan.last_at))}</div>` : ""}</td>
+        </tr>`)
+        .join("")}</tbody></table></div>`;
+  }).join("");
 }
 
 /** היום / מחר: the day's line ("בוצעו 12 מתוך 80") and its three groups */
@@ -173,7 +198,7 @@ export default {
       root.querySelectorAll("#cView button").forEach((b) => b.classList.toggle("on", b.dataset.v === view));
       const all = view === "all";
       $("cStatus").hidden = !all;
-      $("cExport").hidden = PLAN(view);
+      $("cExport").hidden = PLAN(view) || view === "retries";
       $("cDayBar").hidden = view !== "activity";
       $("cDay").hidden = mode !== "day";
       $("cRange").hidden = mode !== "range";
@@ -215,7 +240,7 @@ export default {
         if (view !== "all") last = r;
         else lastAll = r;
         show();
-        if (PLAN(view)) {
+        if (PLAN(view) || view === "retries") {
           $("cCount").textContent = "";
           return;
         }
@@ -242,7 +267,7 @@ export default {
       const q = $("cSearch").value.trim();
       if (view === "all") { if (lastAll) body.innerHTML = rows(lastAll.contacts, view, lastAll.max_attempts); return; }
       if (!last) return;
-      body.innerHTML = PLAN(view) ? planHtml(last, view, q) : rows(last.contacts.filter((c) => matches(c, q)), view, last.max_attempts);
+      body.innerHTML = PLAN(view) ? planHtml(last, view, q) : view === "retries" ? retriesHtml(last, q) : rows(last.contacts.filter((c) => matches(c, q)), view, last.max_attempts);
     };
     $("cView").addEventListener("click", (e) => {
       const b = e.target.closest("button[data-v]");

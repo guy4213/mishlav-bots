@@ -42,16 +42,15 @@ dialing:
   # The streak counts no-result calls in a row; it restarts when the customer answers (or a wrong number moves
   # to the next phone). On stop: never answered -> closed ("לא ענה"); answered once -> a rep (unreachable).
   # Guy, 27.12 (the pilot reaches new contacts, without pressing anyone): a call without a result (no answer, busy,
-  # voicemail, picked up in silence, talked and hung up) -> up to 4 calls over about two weeks, growing gaps, the
+  # voicemail, picked up in silence, talked and hung up) -> up to 3 calls over about a week, growing gaps, the
   # other half of the day each time. A talked call is read by the AI check right after it (dial.ts): interest -> a
   # rep, no interest -> closed. The streak's end: closed ("לא ענה"); a rep only if the customer asked for a callback.
-  no_answer_streak_max: 4         # this many no-result calls in a row -> stop
+  no_answer_streak_max: 3         # this many no-result calls in a row -> stop (Guy, 27.12: 3, not 4 - the queue grows)
   max_total_calls: 8              # all calls of a contact, callbacks included -> stop after the last one
   midday: "13:00"                 # morning = open..midday, afternoon = midday..close
-  no_answer_retry:                # the next call after the 1st, 2nd, 3rd no-result call in a row
+  no_answer_retry:                # the next call after the 1st and 2nd no-result call in a row
     - { business_days: 2 }        # the 2nd call: 2 business days later, the other half of the day
-    - { business_days: 3 }        # the 3rd: 3 business days after the 2nd
-    - { business_days: 5 }        # the 4th (the last): a week after the 3rd
+    - { business_days: 3 }        # the 3rd (the last): 3 business days after the 2nd
   follow_up_days: 3               # rep follow-up after LINK_SENT
   max_concurrent_calls: 20        # not used yet: the phone line holds one call at a time, so the dialer does too
   wrong_number_next_phone: true   # WRONG_NUMBER -> phone 2, then phone 3, else close

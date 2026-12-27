@@ -186,6 +186,12 @@ interface RawPlan {
   limit: number | null;
   items: (PlanItem & { id: string })[];
 }
+export interface RetryQueue {
+  calls_today: number;
+  retries_today: number;
+  daily_limit: number | null;
+  items: (ContactRecord & { plan: PlanItem })[];
+}
 export interface DayPlan {
   done: number;
   retries_done: number;
@@ -394,6 +400,8 @@ export interface AdminStore {
   contactsByIds?(ids: string[]): Promise<ContactRecord[]>;
   /** Who the dialer calls today and on the next business day, in three groups (bot_day_plan). */
   dayPlan?(o: DayPlanQuery): Promise<{ today: DayPlan; next: DayPlan }>;
+  /** Everyone waiting for a repeat call, earliest first, and today's calls so far (bot_retry_queue). */
+  retryQueue?(todayStart: Date, courses: string[]): Promise<RetryQueue>;
   /** The next contacts the dialer will call, in its order (bot_queue); due: their time has come. */
   queue(now: Date, courses: string[], limit: number): Promise<(ContactRecord & { due: boolean })[]>;
   /** the contact's calls, newest first */
@@ -765,6 +773,15 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
       items: p.items.flatMap(({ id, ...plan }) => (contacts.has(id) ? [{ ...contacts.get(id)!, plan }] : [])),
     });
     return { today: day(r.today), next: day(r.next) };
+  }
+
+  async retryQueue(todayStart: Date, courses: string[]) {
+    const r = await this.req<Omit<RetryQueue, "items"> & { items: (PlanItem & { id: string })[] }>("POST", "/rpc/bot_retry_queue", {
+      p_today_start: todayStart.toISOString(),
+      p_courses: courses.length ? courses : null,
+    });
+    const contacts = new Map((await this.contactsInOrder(r.items.map((i) => i.id))).map((c) => [c.gold_record_id, c]));
+    return { ...r, items: r.items.flatMap(({ id, ...plan }) => (contacts.has(id) ? [{ ...contacts.get(id)!, plan }] : [])) };
   }
 
   async queue(now: Date, courses: string[], limit: number) {

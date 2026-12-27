@@ -88,6 +88,48 @@ export const PAGE_SIZE = 50;
 export const VIEW_ROWS = 50;
 
 /**
+ * "חוזרים אליהם": the business day on which each waiting contact will get its repeat call ("YYYY-MM-DD"), given
+ * when it is due (earliest first, as the list comes) and the day's cap on repeat calls - today only what is left of
+ * it (none once the dialer is done for today). A contact due on a full day moves to the next one, as in the dialer.
+ */
+export function spreadRetries(
+  due: (string | null)[],
+  now: Date,
+  bh: Settings["business_hours"],
+  o: { cap: number | null; limit: number | null; callsToday: number; retriesToday: number },
+): string[] {
+  const tz = bh.timezone;
+  const perDay = Math.min(o.cap ?? Infinity, o.limit ?? Infinity);
+  const w = planWindows(now, bh);
+  const todayDone = !w.todayOpen || (o.limit !== null && o.callsToday >= o.limit);
+  const key = (d: { year: number; month: number; day: number }) =>
+    `${d.year}-${String(d.month).padStart(2, "0")}-${String(d.day).padStart(2, "0")}`;
+  const out: string[] = new Array(due.length);
+  const times = due.map((t) => (t ? Date.parse(t) : 0));
+  let next = 0; // the list is earliest first: the first ones not placed yet
+  const placed = new Array<boolean>(due.length).fill(false);
+  let left = due.length;
+  let d: { year: number; month: number; day: number } = toLocalParts(now, tz);
+  for (let i = 0; i < 400 && left > 0; i++, d = addDays(d, 1)) {
+    if ("closed" in dayWindow(d, bh)) continue;
+    let room = i === 0 ? (todayDone ? 0 : Math.max(perDay - o.retriesToday, 0)) : perDay;
+    if (!Number.isFinite(room)) room = due.length;
+    const after = addDays(d, 1);
+    const end = fromLocal(after.year, after.month, after.day, 0, 0, tz).getTime();
+    for (let j = next; j < due.length && room > 0; j++) {
+      if (placed[j]) continue;
+      if (times[j]! >= end) break;
+      out[j] = key(d);
+      placed[j] = true;
+      left--;
+      room--;
+    }
+    while (next < due.length && placed[next]) next++;
+  }
+  return out.map((v) => v ?? "");
+}
+
+/**
  * The contacts screen's "היום" and "מחר": today from midnight (open - the dialer still calls today: a business day
  * before its closing) and the next business day, up to its midnight.
  */
@@ -551,7 +593,8 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRoute
   app.get("/api/admin/contacts", async (req, reply) => {
     if (!deps.contacts || !deps.admin) return { ok: true, available: false, view: "all", contacts: [], total: 0 };
     const q = query(req.query);
-    const view = q.view === "activity" || q.view === "queue" || q.view === "today" || q.view === "tomorrow" ? q.view : "all";
+    const views = ["activity", "queue", "today", "tomorrow", "retries"] as const;
+    const view = views.find((v) => v === q.view) ?? "all";
     try {
       if (view === "activity") {
         const range = activityRange(q, tz());
@@ -560,6 +603,20 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRoute
             ? await deps.admin.contactsByIds(await deps.admin.activityIds(range.from, range.to))
             : await deps.admin.recentContacts(VIEW_ROWS);
         return { ok: true, available: true, view, contacts, total: contacts.length, max_attempts: maxAttempts() };
+      }
+      if (view === "retries" && deps.admin.retryQueue && deps.settings) {
+        const w = planWindows(now(), deps.settings.business_hours);
+        const r = await deps.admin.retryQueue(w.todayStart, deps.settings.dialing.requested_courses ?? []);
+        const limit = deps.dialer?.status().daily_limit ?? r.daily_limit;
+        const cap = deps.settings.dialing.daily_retry_limit ?? null;
+        const days = spreadRetries(r.items.map((c) => c.plan.at), now(), deps.settings.business_hours, {
+          cap, limit, callsToday: r.calls_today, retriesToday: r.retries_today,
+        });
+        const contacts = r.items.map((c, i) => ({ ...c, plan: { ...c.plan, day: days[i] } }));
+        return {
+          ok: true, available: true, view, contacts, total: contacts.length, cap,
+          max_attempts: deps.settings.dialing.no_answer_streak_max,
+        };
       }
       if ((view === "today" || view === "tomorrow") && deps.admin.dayPlan && deps.settings) {
         const w = planWindows(now(), deps.settings.business_hours);
