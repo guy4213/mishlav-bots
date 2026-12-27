@@ -159,7 +159,9 @@ const paging = (total: number, page: number) => ({ total, page, page_size: PAGE_
 
 const Reason = z.strictObject({ reason: z.string().trim().max(200).optional() });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const RECORD_ID = /^[\w.\-]{1,64}$/;
+// a Gold record id: Gold's own ids hold any sign (27.12: "100126585880581409U\\" - a third of the contacts have one), so
+// only its length and no control characters; it is URL-encoded wherever it goes
+const RECORD_ID = /^[^\u0000-\u001f\u007f]{1,64}$/;
 
 /** A lead typed into the dashboard (POST /api/admin/contacts). */
 const NewLead = z.strictObject({

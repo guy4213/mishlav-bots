@@ -412,7 +412,10 @@ describe("management API (/api/admin)", () => {
     expect(one.contact).toMatchObject({ gold_record_id: ID, bot_state: { bot_status: "new" }, rep_tasks: [{ id: TASK_ID, note: "רוצה לדבר עם נציג" }] });
     expect(one.calls.map((c: CallRow) => c.call_id)).toEqual(["call-a", "call-b"]);
     expect((await get("/api/admin/contacts/nobody")).statusCode).toBe(404);
-    expect((await get("/api/admin/contacts/bad%20id")).statusCode).toBe(400);
+    // Gold's ids hold any sign (27.12: Ronit's ends with a backslash, a third of the contacts have one): looked up
+    expect((await get(`/api/admin/contacts/${encodeURIComponent("100126585880581409U\\")}`)).statusCode).toBe(404);
+    expect((await get(`/api/admin/contacts/${encodeURIComponent("A1 /(x),#?")}`)).statusCode).toBe(404);
+    expect((await get("/api/admin/contacts/bad%01id")).statusCode).toBe(400);
   });
 
   it("contacts' three views: the bot's activity, the dialer's queue (its courses), all - searched and paged in the database", async () => {
