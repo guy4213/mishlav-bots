@@ -102,8 +102,10 @@ class FakeDb implements ContactStore, DialerStore {
     this.control = { ...this.control, daily_limit: limit };
   }
   courses: string[][] = [];
-  async nextDue(now: Date, skip: string[], courses: string[] = []): Promise<QueuedContact | null> {
+  retryCaps: ({ since: Date; limit?: number; every?: number } | undefined)[] = [];
+  async nextDue(now: Date, skip: string[], courses: string[] = [], retries?: { since: Date; limit?: number; every?: number }): Promise<QueuedContact | null> {
     this.courses.push(courses);
+    this.retryCaps.push(retries);
     const due = [...this.contacts.values()]
       .map((c) => ({ gold_record_id: c.gold_record_id, bot_status: c.bot_state!.bot_status, next_call_at: c.bot_state!.next_call_at }))
       .filter((q) => q.bot_status in RANK && (!q.next_call_at || new Date(q.next_call_at) <= now) && !skip.includes(q.gold_record_id))
@@ -301,6 +303,11 @@ describe("dialer", () => {
     line.end();
     await t;
     expect(db.courses[0]).toEqual(["יום עיון חשבונאות"]);
+    // at most 20 repeat calls a day, one every 4th call, counted from midnight in Israel (Guy, 27.12: the rest go
+    // to new contacts, the retries mixed in through the day)
+    const cap = db.retryCaps[0]!;
+    expect(cap).toMatchObject({ limit: 20, every: 4 });
+    expect(cap.since.toLocaleTimeString("en-GB", { timeZone: "Asia/Jerusalem" })).toBe("00:00:00");
   });
 
   it("one call at a time: the next call only after the line says the call ended", async () => {

@@ -41,19 +41,24 @@ dialing:
   # Calls with no result (no answer, voicemail, hung up before a result). PROPOSAL, pending Mishlav's approval.
   # The streak counts no-result calls in a row; it restarts when the customer answers (or a wrong number moves
   # to the next phone). On stop: never answered -> closed ("לא ענה"); answered once -> a rep (unreachable).
+  # Guy, 27.12 (the pilot reaches new contacts, without pressing anyone): a call without a result (no answer, busy,
+  # voicemail, picked up in silence, talked and hung up) -> up to 4 calls over about two weeks, growing gaps, the
+  # other half of the day each time. A talked call is read by the AI check right after it (dial.ts): interest -> a
+  # rep, no interest -> closed. The streak's end: closed ("לא ענה"); a rep only if the customer asked for a callback.
   no_answer_streak_max: 4         # this many no-result calls in a row -> stop
   max_total_calls: 8              # all calls of a contact, callbacks included -> stop after the last one
   midday: "13:00"                 # morning = open..midday, afternoon = midday..close
   no_answer_retry:                # the next call after the 1st, 2nd, 3rd no-result call in a row
-    - { after_hours: 6 }          # 6 h later, the same day if it is still open; else the next opening (Guy, 26.12:
-                                  # the bot calls back the same day - only a rep waits for the next business day)
-    - { business_days: 1 }        # next business day, at the start of the other half of the day
-    - { business_days: 2 }        # two business days later, the other half again
+    - { business_days: 2 }        # the 2nd call: 2 business days later, the other half of the day
+    - { business_days: 3 }        # the 3rd: 3 business days after the 2nd
+    - { business_days: 5 }        # the 4th (the last): a week after the 3rd
   follow_up_days: 3               # rep follow-up after LINK_SENT
   max_concurrent_calls: 20        # not used yet: the phone line holds one call at a time, so the dialer does too
   wrong_number_next_phone: true   # WRONG_NUMBER -> phone 2, then phone 3, else close
   ring_timeout_s: 40              # no answer by then -> cancel; ends like any no-answer (manual and dialer calls)
   pause_between_calls_s: 5        # the dialer waits this long after a call before the next one
+  daily_retry_limit: 20           # repeat calls a day; the rest go to new contacts (callbacks go anyway)
+  retry_every: 4                  # a due retry every 4th call, mixed in with the new contacts through the day
   tick_s: 10                      # how often the dialer looks for work (on/off, hours, line, queue)
   # The dialer calls only contacts whose "קורס מבוקש" (Gold's Excel) is in this list (Mishlav: only these leads
   # are relevant; not "מערכות סולאריות", "בודק שכר" etc.). Exact text as in Gold. Empty list = everyone.

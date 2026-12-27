@@ -152,6 +152,13 @@ export interface ReportStore {
   saveReportFile(name: string, file: Buffer): Promise<string>;
 }
 
+/** The day's repeat calls (settings dialing): at most `limit`, one every `every` calls; counted since `since`. */
+export interface RetryCap {
+  since: Date;
+  limit?: number;
+  every?: number;
+}
+
 /** A contact in the dialing queue (bot_next_due). */
 export interface QueuedContact {
   gold_record_id: string;
@@ -170,7 +177,8 @@ export interface DialerStore {
    * The next contact to dial at `now` (callbacks, then retries, then new), skipping `skip`; only contacts whose
    * requested course is in `courses` (settings dialing.requested_courses; empty = everyone).
    */
-  nextDue(now: Date, skip: string[], courses?: string[]): Promise<QueuedContact | null>;
+  /** retries: a cap on the day's repeat calls (since = the day's start); callbacks are never held back */
+  nextDue(now: Date, skip: string[], courses?: string[], retries?: RetryCap): Promise<QueuedContact | null>;
   /** The first contact whose time comes after `now` (for the dashboard, when nothing is due). */
   nextScheduled(now: Date, courses?: string[]): Promise<QueuedContact | null>;
   /** No valid phone: out of the queue as a wrong number. Returns the contact's status after it. */
@@ -1099,11 +1107,14 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
     return this.req<DialerControl>("POST", "/rpc/dialer_set", { p_enabled: enabled, p_reason: reason });
   }
 
-  async nextDue(now: Date, skip: string[], courses: string[] = []) {
+  async nextDue(now: Date, skip: string[], courses: string[] = [], retries?: RetryCap) {
     const rows = await this.req<QueuedContact[]>("POST", "/rpc/bot_next_due_for", {
       p_now: now.toISOString(),
       p_skip: skip,
       p_courses: courses.length ? courses : null,
+      p_day_start: retries ? retries.since.toISOString() : null,
+      p_retry_limit: retries?.limit ?? null,
+      p_retry_every: retries?.every ?? null,
     });
     return rows[0] ?? null;
   }

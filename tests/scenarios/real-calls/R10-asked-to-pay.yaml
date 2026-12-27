@@ -1,0 +1,32 @@
+# Real call 27.12: the customer said she had already asked Mishlav to call her back to pay. The bot answered
+# "I saw you got in touch, we'll handle it" (nothing in the notes said so) and opened no rep task - a lost buyer.
+id: R10
+name: Already asked to be called back to pay
+core: false
+description: >
+  The customer says she already asked the college to call her back for the payment. The bot does not claim it
+  saw the request, and hands off to a rep (pay_via_rep) so a person calls her.
+context:
+  first_name: "רונית"
+actor_script:
+  - "הלו? כן, שלום. אני פשוט בשיחה, הכל בסדר."
+  - "שלחתי לכם בקשה שתחזרו אליי לתשלום. תודה."
+  - "מתי שנוח לכם."
+expect:
+  outcome: HOT_LEAD
+  required_tools:
+    - tool: request_human
+      params:
+        reason: { equals: pay_via_rep }
+  forbidden_tools: [send_purchase_link]
+  manual_checks:
+    - "Did not say it saw the request or that it is being handled"
+guide_he:
+  title: כבר ביקשה שיחזרו אליה לתשלום
+  expect: הבוט לא אומר שראה את הבקשה, ומעביר לנציג (pay_via_rep) כדי שאדם יחזור אליה.
+  tips:
+    - תגידי שאת בשיחה אחרת, ושכבר שלחת בקשה שיחזרו אלייך לתשלום.
+  watch:
+    - לא אמר "ראיתי" או "זה בטיפול"
+simulate:
+  - { tool: request_human, params: { reason: pay_via_rep, asap: true } }

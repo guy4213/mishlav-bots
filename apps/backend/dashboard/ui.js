@@ -39,7 +39,7 @@ export const OUTCOME_HE = {
 };
 export const REP_REASON_HE = {
   wants_human: "רוצה נציג", pay_via_rep: "תשלום דרך נציג", company_purchase: "רכישה דרך החברה", discount_request: "בקשת הנחה",
-  course_interest: "מתעניין בקורס", other: "שאלה פתוחה", unreachable: "ביקש שנחזור ולא השגנו",
+  course_interest: "מתעניין בקורס", other: "שאלה פתוחה", unreachable: "ביקש שנחזור ולא השגנו", interest: "התעניין, השיחה נקטעה",
 };
 export const GENDER_HE = { male: "גבר", female: "אישה", unknown: "לא ידוע" };
 export const TOOL_HE = {

@@ -13,7 +13,7 @@
  * start a call) waits a minute; three in a row turn the dialer off in the database, with the reason.
  */
 import { fromLocal, isWithinBusinessHours, type Settings, toLocalParts } from "@mishlav/shared";
-import { type CallOrigin, type ContactEvents, type DialerControl, type DialerStore, pickPhone, type QueuedContact, toE164 } from "./contacts";
+import { type CallOrigin, type ContactEvents, type DialerControl, type DialerStore, pickPhone, type QueuedContact, type RetryCap, toE164 } from "./contacts";
 import { dialContact } from "./dial";
 import type { PhoneHolder } from "./routes/phone";
 
@@ -219,7 +219,7 @@ export class Dialer {
 
     let due: QueuedContact | null;
     try {
-      due = await store.nextDue(now, [...this.skipped], this.deps.settings.dialing.requested_courses);
+      due = await store.nextDue(now, [...this.skipped], this.deps.settings.dialing.requested_courses, this.retryCap(now));
     } catch (err) {
       return this.failure(err as Error);
     }
@@ -323,11 +323,20 @@ export class Dialer {
     return FAILURE_WAIT_MS;
   }
 
+  /** The day's repeat calls (settings dialing.daily_retry_limit, retry_every), counted from midnight in Israel. */
+  private retryCap(now: Date): RetryCap | undefined {
+    const { daily_retry_limit: limit, retry_every: every } = this.deps.settings.dialing;
+    if (limit === undefined && every === undefined) return undefined;
+    const tz = this.deps.settings.business_hours.timezone;
+    const p = toLocalParts(now, tz);
+    return { since: fromLocal(p.year, p.month, p.day, 0, 0, tz), limit, every };
+  }
+
   /** The next contact for the dashboard when nothing is due now (best effort: not a failure). */
   private async peekNext(now: Date) {
     try {
       const courses = this.deps.settings.dialing.requested_courses;
-      this.next = (await this.deps.store.nextDue(now, [...this.skipped], courses)) ?? (await this.deps.store.nextScheduled(now, courses));
+      this.next = (await this.deps.store.nextDue(now, [...this.skipped], courses, this.retryCap(now))) ?? (await this.deps.store.nextScheduled(now, courses));
       const id = this.next?.gold_record_id;
       if (id && this.nextName?.id !== id) this.nextName = { id, name: (await this.deps.store.get(id))?.full_name ?? null };
     } catch {

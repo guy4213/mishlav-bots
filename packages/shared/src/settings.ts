@@ -62,6 +62,11 @@ export const Settings = z.object({
       tick_s: z.number().positive().default(10),
       /** The dialer calls only contacts whose "קורס מבוקש" (Gold) is one of these; empty = everyone. */
       requested_courses: z.array(z.string().trim().min(1)).default([]),
+      /** Repeat calls a day (a contact's 2nd call on): the rest of the day's calls go to new contacts (Guy, 27.12:
+       * 75 of the next day's 80 were retries). Callbacks the customer asked for go anyway. None: no cap. */
+      daily_retry_limit: z.number().int().nonnegative().optional(),
+      /** A due retry every this many calls, mixed in with the new contacts through the day (not all at the opening). */
+      retry_every: z.number().int().positive().optional(),
     })
     .refine((d) => d.no_answer_retry.length >= d.no_answer_streak_max - 1, {
       message: "no_answer_retry needs an entry for every streak below no_answer_streak_max",

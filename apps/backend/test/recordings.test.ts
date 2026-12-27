@@ -121,8 +121,11 @@ describe("the dialer's queue in Supabase", () => {
     expect(JSON.parse(sent[0]!.body as string)).toMatchObject({ p_courses: ["יום עיון חשבונאות"] });
     await s.nextDue(new Date("2026-11-23T10:00:00Z"), []);
     expect(JSON.parse(sent[1]!.body as string)).toMatchObject({ p_courses: null });
+    // the day's cap on repeat calls (Guy, 27.12): the day's start and the cap go to bot_next_due_for
+    await s.nextDue(new Date("2026-11-23T10:00:00Z"), [], [], { since: new Date("2026-11-22T22:00:00Z"), limit: 20, every: 4 });
+    expect(JSON.parse(sent[2]!.body as string)).toMatchObject({ p_day_start: "2026-11-22T22:00:00.000Z", p_retry_limit: 20, p_retry_every: 4 });
     const next = await s.nextScheduled(new Date("2026-11-23T10:00:00Z"), ["יום עיון חשבונאות"]);
-    expect(decodeURIComponent(sent[2]!.url)).toContain('contacts!inner(requested_course)&contacts.requested_course=in.("יום עיון חשבונאות")');
+    expect(decodeURIComponent(sent[3]!.url)).toContain('contacts!inner(requested_course)&contacts.requested_course=in.("יום עיון חשבונאות")');
     expect(next).toEqual({ gold_record_id: "a", bot_status: "new", next_call_at: null });
   });
 });

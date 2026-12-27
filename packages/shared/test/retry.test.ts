@@ -7,13 +7,14 @@ const settings = loadSettings(join(findRepoRoot(__dirname), "config", "settings.
 const bh = settings.business_hours;
 const TZ = bh.timezone;
 const local = (y: number, m: number, d: number, h: number, mi = 0) => fromLocal(y, m, d, h, mi, TZ);
-const retries = (failedAt: Date) => noAnswerRetryTimes(failedAt, bh, settings.dialing).map((t) => formatLocalIso(t, TZ));
+// the schedule's logic on a fixed list of every kind of rule (the real list changes with Mishlav's decisions)
+const RULES = { midday: settings.dialing.midday, no_answer_retry: [{ after_hours: 6 }, { business_days: 1 }, { business_days: 2 }] };
+const retries = (failedAt: Date) => noAnswerRetryTimes(failedAt, bh, RULES).map((t) => formatLocalIso(t, TZ));
 
 describe("no-answer retry schedule (streak 1, 2, 3)", () => {
-  it("settings: 6 hours later, then the next business day, then two business days (the other half of the day)", () => {
-    // the bot calls back the same day; only a rep waits for the next business day (Guy, 26.12)
-    expect(settings.dialing.no_answer_retry).toEqual([{ after_hours: 6 }, { business_days: 1 }, { business_days: 2 }]);
-    expect(settings.dialing).toMatchObject({ no_answer_streak_max: 4, max_total_calls: 8, midday: "13:00" });
+  it("settings (Guy, 27.12 - new contacts every day, no pressing): 4 calls, gaps of 2, 3 and 5 business days", () => {
+    expect(settings.dialing.no_answer_retry).toEqual([{ business_days: 2 }, { business_days: 3 }, { business_days: 5 }]);
+    expect(settings.dialing).toMatchObject({ no_answer_streak_max: 4, max_total_calls: 8, midday: "13:00", daily_retry_limit: 20, retry_every: 4 });
   });
 
   it("a morning failure: the afternoons of the next business days", () => {
