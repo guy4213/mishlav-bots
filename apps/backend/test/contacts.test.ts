@@ -247,13 +247,21 @@ describe("Supabase contacts: which record, when", () => {
     expect(store.answeredAtEnd).toEqual([true]);
   });
 
+  it("picked up and hung up in silence at the opening: answered (Guy, 27.12: 31 of 80)", async () => {
+    const { store, line, post } = await setup();
+    await post("/test/phone/call", { contact_id: ID });
+    line.emit("ended", { call_id: "call-1", reason: "remote", talk_sec: 9 });
+    await settle();
+    expect(store.answeredAtEnd).toEqual([true]);
+  });
+
   it("nobody answered: 0 seconds (the ringing is no talk)", async () => {
     const { store, line, post } = await setup();
     await post("/test/phone/call", { contact_id: ID });
     line.emit("ended", { call_id: "call-1", reason: "no answer (40s)" });
     await settle();
     expect(store.durations).toEqual([0]);
-    expect(store.answeredAtEnd).toEqual([false]); // nobody said anything
+    expect(store.answeredAtEnd).toEqual([false]); // nobody picked up
   });
 
   it("short notes: no summary", async () => {

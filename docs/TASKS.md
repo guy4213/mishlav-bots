@@ -242,6 +242,7 @@ Gemini Live's voice decides how "לך / שלך / אותך / אליך" sound (lec
 - [x] v3.53 (27.12): customers who once answered "הסר" to Mishlav's WhatsApp (Texter: "Recipient unsubscribed") - 4 of 4 lists that morning. The list's tool waits up to 1.5 s for Texter's answer (a refusal takes 0.1-0.5 s) instead of saying "sent" at once: the bot no longer says "sent" and then "it didn't arrive". Unsubscribed: the bot says it can't send on WhatsApp, goes on by voice and offers a rep callback; the link says a rep will bring it. Nobody is resubscribed (Amit: legal exposure).
 - [x] v3.54 (27.12): the settings' morning-report test sends today's calls so far (a day off: the last business day) - to see a full report on the first day. Texter approved mishlav_daily_report (27.12); the 08:00 report stays off until report_template is set.
 - [x] v3.55 (27.12): the Excel (the morning report and every contacts export) has everyone the bot wrote a note on, whatever the note ("לא ענה" too) - not only those who talked (the test report had 16 of 80). Never called: no note, not in the file.
+- [x] v3.56 (27.12): answered = picked up (talk time > 0), also in silence (31 of 80 picked up and hung up at the opening); a voicemail stays unanswered (bot_call_ended). The 31 of 27.12 fixed in the database.
 - [ ] Phase 2 of the settings screen: business hours / holidays, retries, follow-up days, requested courses.
 
 ## Open with Mishlav (non-blocking)

@@ -196,15 +196,17 @@ function trackCall(
       // the call's duration: from the answer to the hangup, as the recording; none answered: 0. It used to count from
       // the dial to the end of saving the recording - 36 s for a 21 s call (28.11)
       const durationSec = talkSec ?? 0;
+      // answered = picked up (Guy, 27.12: 31 of 80 picked up and hung up in silence at the opening - they answered).
+      // A voicemail picks up too: bot_call_ended leaves it unanswered (its outcome / reason is voicemail).
+      const answered = durationSec > 0 || lines.some((l) => l.role === "user");
       // a contact's call: the next call for each streak this call can make; SQL picks by the contact's new streak.
       // A test call: how long it was, and whether someone answered (they said something)
       const closed = goldRecordId
         ? events.run(callId, "call ended", (s) =>
-            // the customer said something: answered, even when they hung up before any tool (27.12, "לא", "זום", "לא")
-            s.callEnded(callId, durationSec, noAnswerRetryTimes(new Date(at), business_hours, dialing), limits, lines.some((l) => l.role === "user")),
+            s.callEnded(callId, durationSec, noAnswerRetryTimes(new Date(at), business_hours, dialing), limits, answered),
           )
         : events.run(callId, "call ended", async (s) =>
-            s.saveCallInfo?.(callId, { duration_sec: Math.round(durationSec), answered: lines.some((l) => l.role === "user") }),
+            s.saveCallInfo?.(callId, { duration_sec: Math.round(durationSec), answered }),
           );
       if (lines.length) void events.run(callId, "transcript", async (s) => s.saveTranscript?.(callId, lines));
       // the call's short summary for the dashboard: what the customer was interested in, what was done (Eden, 30.11)
