@@ -30,6 +30,7 @@ const MISHLAV: [method: string, path: RegExp][] = [
   ["GET", /^\/auth\/me$/],
   ["POST", /^\/auth\/password$/],
   ["GET", /^\/api\/admin\/summary$/],
+  ["GET", /^\/api\/admin\/review-status$/], // are today's numbers verified (the overview's ✅)
   ["GET", /^\/api\/admin\/dialer$/], // its state; start / stop stay ours
   ["GET", new RegExp(`^/api/admin/contacts(/${SEG})?$`)],
   ["GET", /^\/api\/admin\/contacts-export$/], // the contacts screen as Excel (the removal list, Eden 30.11)

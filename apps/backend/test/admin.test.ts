@@ -792,3 +792,26 @@ describe("the contacts screen's חוזרים אליהם (Guy, 27.12)", () => {
     expect(spreadRetries(due, monday, bh as never, { cap: 2, limit: 80, callsToday: 80, retriesToday: 1 })).toEqual(["2026-12-29", "2026-12-29", "2026-12-30"]);
   });
 });
+
+describe("the overview's ✅ - are today's numbers verified (Guy, 27.12)", () => {
+  it("verified once the daily review finished today; before: the dialer runs or the review checks; Mishlav sees it", async () => {
+    const { mayCall } = await import("../src/access");
+    expect(mayCall("mishlav" as never, "GET", "/api/admin/review-status")).toBe(true);
+    const { buildServer } = await import("../src/server");
+    const config = testConfig();
+    let latest: { day: string; done_at: string } | null = null;
+    const admin = { latestReview: async () => latest };
+    const at = (iso: string) => buildServer(config, { now: () => new Date(iso), logger: false, env: {}, admin: admin as never });
+    const state = async (iso: string) => {
+      const app = await at(iso);
+      const r = (await app.inject({ method: "GET", url: "/api/admin/review-status", headers: AUTH })).json();
+      await app.close();
+      return r.state;
+    };
+    expect(await state("2026-12-28T08:00:00Z")).toBe("running"); // Monday 10:00, no dialer limit known
+    expect(await state("2026-12-28T17:00:00Z")).toBe("checking"); // Monday 19:00, after closing
+    latest = { day: "2026-12-28", done_at: "2026-12-28T12:30:00Z" };
+    expect(await state("2026-12-28T17:00:00Z")).toBe("verified");
+    expect(await state("2027-01-01T10:00:00Z")).toBe("day_off"); // Friday
+  });
+});

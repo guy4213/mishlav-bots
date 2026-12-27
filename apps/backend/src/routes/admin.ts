@@ -137,7 +137,8 @@ export function planWindows(now: Date, bh: Settings["business_hours"]) {
   const tz = bh.timezone;
   const p = toLocalParts(now, tz);
   const w = dayWindow(p, bh);
-  const todayOpen = !("closed" in w) && p.hour * 60 + p.minute < w.close;
+  const businessDay = !("closed" in w);
+  const todayOpen = businessDay && p.hour * 60 + p.minute < (w as { close: number }).close;
   const next = toLocalParts(nextBusinessDayStart(now, bh), tz);
   const after = addDays(next, 1);
   const key = (d: { year: number; month: number; day: number }) =>
@@ -145,6 +146,7 @@ export function planWindows(now: Date, bh: Settings["business_hours"]) {
   return {
     todayStart: fromLocal(p.year, p.month, p.day, 0, 0, tz),
     todayOpen,
+    businessDay,
     nextEnd: fromLocal(after.year, after.month, after.day, 0, 0, tz),
     todayKey: key(p),
     nextKey: key(next),
@@ -577,6 +579,24 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRoute
   });
 
   // ---- overview
+  // ---- are today's numbers verified? (Guy, 27.12): the daily review checked every call of the day (ai_reviews);
+  // until then the overview says the numbers still change - the dialer works, or the review hasn't finished
+  app.get("/api/admin/review-status", async (_req, reply) => {
+    if (!deps.admin?.latestReview || !deps.settings) return reply.code(409).send(noSupabase);
+    try {
+      const w = planWindows(now(), deps.settings.business_hours);
+      const latest = await deps.admin.latestReview();
+      const st = deps.dialer?.status();
+      const limit = st?.daily_limit ?? null;
+      const callsToday = st?.calls_today ?? null;
+      const dialerDone = !w.todayOpen || (limit !== null && callsToday !== null && callsToday >= limit);
+      const state = latest?.day === w.todayKey ? "verified" : !w.businessDay ? "day_off" : dialerDone ? "checking" : "running";
+      return { ok: true, state, today: w.todayKey, latest, calls_today: callsToday, daily_limit: limit };
+    } catch (err) {
+      return supabaseError(reply, err);
+    }
+  });
+
   app.get("/api/admin/summary", async (req, reply) => {
     if (!deps.admin) return reply.code(409).send(noSupabase);
     try {

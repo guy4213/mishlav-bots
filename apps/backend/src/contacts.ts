@@ -400,6 +400,8 @@ export interface AdminStore {
   contactsByIds?(ids: string[]): Promise<ContactRecord[]>;
   /** Who the dialer calls today and on the next business day, in three groups (bot_day_plan). */
   dayPlan?(o: DayPlanQuery): Promise<{ today: DayPlan; next: DayPlan }>;
+  /** The latest day the daily review (a scheduled Claude session) finished checking every call (ai_reviews). */
+  latestReview?(): Promise<{ day: string; done_at: string } | null>;
   /** Everyone waiting for a repeat call, earliest first, and today's calls so far (bot_retry_queue). */
   retryQueue?(todayStart: Date, courses: string[]): Promise<RetryQueue>;
   /** The next contacts the dialer will call, in its order (bot_queue); due: their time has come. */
@@ -773,6 +775,14 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
       items: p.items.flatMap(({ id, ...plan }) => (contacts.has(id) ? [{ ...contacts.get(id)!, plan }] : [])),
     });
     return { today: day(r.today), next: day(r.next) };
+  }
+
+  async latestReview() {
+    const rows = await this.req<{ day: string; done_at: string }[]>(
+      "GET",
+      "/ai_reviews?select=day,done_at&done_at=not.is.null&order=day.desc&limit=1",
+    );
+    return rows[0] ?? null;
   }
 
   async retryQueue(todayStart: Date, courses: string[]) {

@@ -63,6 +63,21 @@ function funnel(s) {
   </div></div>`;
 }
 
+/**
+ * Are the numbers final? (Guy, 27.12): ✅ once the daily review (Claude, after the dialer's day) checked every call;
+ * until then they still change - the bot calls, or the review runs.
+ */
+function verifiedBanner(v) {
+  const hhmm = (t) => new Intl.DateTimeFormat("he-IL", { timeZone: "Asia/Jerusalem", hour: "2-digit", minute: "2-digit" }).format(new Date(t));
+  const day = (key) => { const [, m, d] = key.split("-"); return `${Number(d)}.${Number(m)}`; };
+  const box = (tone, icon, title, sub) =>
+    `<div class="banner ${tone}" style="font-size:15px;align-items:center"><span style="font-size:22px">${icon}</span><div><b>${esc(title)}</b><div class="small" style="opacity:.85">${esc(sub)}</div></div></div>`;
+  if (v.state === "verified") return box("ok", "✅", "נתוני היום מאומתים", `כל השיחות של היום נבדקו והסטטוסים תואמים למה שנאמר בשיחה · נבדקו ב-${hhmm(v.latest.done_at)}`);
+  if (v.state === "checking") return box("info", "⏳", "הבוט סיים להיום – הנתונים נבדקים עכשיו", "בדיקה של כל השיחות רצה בשעה הקרובה. אחריה הנתונים יסומנו כמאומתים.");
+  if (v.state === "running") return box("warn", "⏳", "הנתונים של היום עדיין מתעדכנים", `הבוט עדיין מתקשר${v.calls_today !== null && v.daily_limit ? ` (${v.calls_today} מתוך ${v.daily_limit})` : ""}. הנתונים יאומתו בסוף היום – עד אז הם יכולים להשתנות.`);
+  return v.latest ? box("ok", "✅", `נתוני ${day(v.latest.day)} מאומתים`, "היום אין שיחות. הנתונים של יום העבודה האחרון נבדקו במלואם.") : "";
+}
+
 // who the bot calls today, in one sentence (Guy, 27.12) - the lists are in the contacts screen (היום / מחר)
 const countBy = (r, g) => r.contacts.filter((c) => c.plan.group === g).length;
 const planLine = (r) => `${countBy(r, "callback")} שיחות שנקבעו, ${countBy(r, "retry")} חוזרים אליהם, ${countBy(r, "new")} חדשים`;
@@ -106,6 +121,7 @@ export default {
           <button class="btn sm" id="ovRangeGo">הצג</button>
         </span>
       </div>
+      <div id="ovVerified" style="margin-bottom:12px"></div>
       <div id="ovKpis">${loadingState(2)}</div>
       <div class="grid cols-main" style="margin-top:16px">
         <div class="stack">
@@ -166,6 +182,7 @@ export default {
         const { summary: s, period: got } = await get(`/api/admin/summary?${params}`);
         $r("ovKpis").innerHTML = kpis(s, got);
         $r("ovFunnel").innerHTML = funnel(s);
+        void get("/api/admin/review-status").then((v) => { $r("ovVerified").innerHTML = verifiedBanner(v); }).catch(() => {});
         void Promise.all([get("/api/admin/contacts?view=today"), get("/api/admin/contacts?view=tomorrow")])
           .then(([t, n]) => { if (t.available && t.day) $r("ovQueue").innerHTML = planCard(t, n); })
           .catch(() => {});
