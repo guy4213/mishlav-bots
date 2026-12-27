@@ -53,7 +53,7 @@ export const REASON_HE = {
   discount_request: "בקשת הנחה", course_interest: "מתעניין בקורס", other: "אחר",
 };
 export const DIALER_STATE_HE = {
-  running: "פעיל", stopped: "כבוי", outside_hours: "מחוץ לשעות הפעילות", queue_empty: "התור ריק", in_call: "בשיחה", error: "תקלה",
+  running: "פעיל", stopped: "כבוי", outside_hours: "מחוץ לשעות הפעילות", queue_empty: "ממתין – אין למי להתקשר כרגע", in_call: "בשיחה", error: "תקלה",
   daily_limit: "הגיע למגבלה היומית",
 };
 export const ORIGIN_HE = { dialer: "אוטומטי", manual: "🧪 בדיקה" };
