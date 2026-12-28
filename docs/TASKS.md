@@ -257,6 +257,8 @@ Gemini Live's voice decides how "לך / שלך / אותך / אליך" sound (lec
 - [ ] Phase 2 of the settings screen: business hours / holidays, retries, follow-up days, requested courses.
 - [x] **Voicemail is not recognized (Guy, 28.12) - v3.68:** the prompt knows Israeli voicemail reads the dialed number, and a person talking to someone else is not a recording. Safety net: the after-call AI (call-verdict.ts) returns `voicemail`, and bot_ai_verdict marks the call VOICEMAIL / not answered (the retry stands). Same release: a time promised on the call is recorded on the rep task (callback_at), one rep task for a failed multi-day WhatsApp, two refusals end the call, a goodbye is not "ממתינה". Scenarios R11-R13. Text runs not done yet (Gemini quota, 429) - run `npm run text:all -- -s R11 -s R12 -s R13 -s S6 -s R6 -s S9 -s R9`.
 
+- [ ] **Voicenter "press 1" for bot callers (Guy, 28.12):** built (routes/voicenter.ts, not pushed yet). Waiting on Voicenter (Yonatan): the fallback when our server doesn't answer, their IPs, the "press 1" layer (Guy has the recording) and the rep's layer numbers. Then: set voicenter_layer in settings.yaml, VOICENTER_LAYER_KEY on the server, give them the URL.
+
 ## Open with Mishlav (non-blocking)
 - [ ] Sample Gold Excel (columns, activity id, notes content)
 - [ ] How Gold pulls results

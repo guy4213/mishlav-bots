@@ -117,6 +117,20 @@ export const Settings = z.object({
       columns: z.record(z.string(), z.string()),
     })
     .default({ record_id_key: "מזהה", columns: {} }),
+  /**
+   * Voicenter's External Layer (routes/voicenter.ts): an incoming call to the office line asks the server where to go.
+   * A number the bot's dialer called -> ivr_layer ("press 1" for the rep); anyone else, or any failure -> rep_layer.
+   * Both unset: the route answers "not configured" (Voicenter's own fallback). allowed_ips empty: any address (the
+   * URL's key still guards it).
+   */
+  voicenter_layer: z
+    .object({
+      ivr_layer: z.number().int().positive().nullable().default(null),
+      rep_layer: z.number().int().positive().nullable().default(null),
+      allowed_ips: z.array(z.string().trim().min(1)).default([]),
+      timeout_ms: z.number().int().positive().default(1000),
+    })
+    .default({ ivr_layer: null, rep_layer: null, allowed_ips: [], timeout_ms: 1000 }),
   /** Call recordings (Supabase Storage "recordings"): deleted after this many days; 0 = kept for good */
   recordings: z.object({ retention_days: z.number().int().nonnegative() }).default({ retention_days: 0 }),
   /** USD per 1M tokens, by modality (TEXT / AUDIO ...): what a call's Gemini tokens cost (calls.ai_cost_usd) */

@@ -30,6 +30,7 @@ import { type PhoneHolder, registerPhoneRoutes } from "./routes/phone";
 import { registerStudyDayRoutes } from "./routes/study-days";
 import { registerTestRoutes } from "./routes/test";
 import { registerToolRoutes } from "./routes/tools";
+import { registerVoicenterRoutes, VOICENTER_LAYER_PATH } from "./routes/voicenter";
 import { type LogStore, pinoText, ServerLog, tapConsole } from "./serverlog";
 import { Alerts, startChecks } from "./alerts";
 import { SessionStore } from "./sessions";
@@ -95,10 +96,10 @@ export interface BuildOptions {
 }
 
 /** Paths without a login: health check, the dashboard's static files (no data), logging in / out, and the Gold API
- * (its own key, routes/gold.ts). */
+ * (its own key, routes/gold.ts), Voicenter's External Layer (its own key, routes/voicenter.ts). */
 function isPublic(url: string): boolean {
   const path = url.split("?")[0]!;
-  return path === "/healthz" || path === GOLD_CHANGES_PATH || path === "/auth/login" || path === "/auth/logout" || isDashboardFile(path);
+  return path === "/healthz" || path === GOLD_CHANGES_PATH || path === VOICENTER_LAYER_PATH || path === "/auth/login" || path === "/auth/logout" || isDashboardFile(path);
 }
 
 export async function buildServer(config: AppConfig, opts: BuildOptions = {}): Promise<FastifyInstance> {
@@ -487,6 +488,12 @@ export async function buildServer(config: AppConfig, opts: BuildOptions = {}): P
     contacts: opts.contacts,
     settings: config.settings,
     apiKey: (opts.env ?? process.env).GOLD_API_KEY?.trim() || undefined,
+  });
+  await registerVoicenterRoutes(app, {
+    lookup: opts.contacts?.botCalled ? { botCalled: opts.contacts.botCalled.bind(opts.contacts) } : undefined,
+    settings: config.settings,
+    apiKey: (opts.env ?? process.env).VOICENTER_LAYER_KEY?.trim() || undefined,
+    log: (text) => serverLog.push("server", text),
   });
 
   return app;

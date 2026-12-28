@@ -149,6 +149,16 @@ gold_import:
     מקור: source
     סטטוס: status             # the bot sets it (gold_status_text in supabase/migrations)
 
+# Voicenter External Layer (routes/voicenter.ts, Guy 28.12): a customer calling back the office line (03-5262135)
+# after the bot called them hears a "press 1" recording before the rep; everyone else goes straight to the rep.
+# Voicenter calls POST /api/voicenter/layer?key=<VOICENTER_LAYER_KEY>. The layer numbers and IPs come from Voicenter;
+# until both layers are set the route is off ("not configured").
+voicenter_layer:
+  ivr_layer: null        # the "press 1" layer
+  rep_layer: null        # the rep's layer (the normal route)
+  allowed_ips: []        # Voicenter's addresses; empty = any (the key still guards it)
+  timeout_ms: 1000       # the database check; slower -> the rep's layer
+
 # Every call is recorded (PHONE_RECORD=0 turns it off) and kept in Supabase Storage, private: the dashboard plays it.
 # Kept for good (Guy: the team must always be able to listen): retention_days 0. A number deletes older ones.
 # Size: about 1.9 MB per 2-minute call (WAV) - the free plan's 1 GB holds ~500 calls; Supabase Pro has 100 GB.

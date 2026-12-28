@@ -265,6 +265,8 @@ export interface ContactStore {
   saveCallSummary?(callId: string, summary: string): Promise<void>;
   /** the AI's reading of a talked call without a result (call-verdict.ts): interest -> a rep, none -> closed */
   aiVerdict?(callId: string, verdict: CallVerdict, note: string, callbackAt?: Date | null): Promise<string | null>;
+  /** Did the dialer ever call this number? (Voicenter's External Layer, routes/voicenter.ts) */
+  botCalled?(e164: string, timeoutMs: number): Promise<boolean>;
   /** Uploads the call's recording (an MP3 on this server's disk) to Storage and links it (calls.recording_path). */
   saveRecording?(callId: string, file: string): Promise<void>;
   /** ADDS the bot's summary line to the contact's Gold notes (notes.ts); nothing is deleted. */
@@ -562,7 +564,12 @@ function callRow(r: Omit<CallRow, "full_name"> & { contacts?: Embedded<{ full_na
   return { ...call, full_name: one(contacts)?.full_name ?? null };
 }
 
-export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, LogStore, StudyDayStore, UserStore, ReportStore, SentenceStore, ShadowReviewStore {
+/** Did the bot's dialer ever call this number (+972...)? Voicenter's External Layer asks it (routes/voicenter.ts). */
+export interface CallerLookup {
+  botCalled(e164: string, timeoutMs: number): Promise<boolean>;
+}
+
+export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, LogStore, StudyDayStore, UserStore, ReportStore, SentenceStore, ShadowReviewStore, CallerLookup {
   private readonly base: string;
   constructor(
     url: string,
@@ -592,6 +599,18 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
       throw Object.assign(err, { status: res.status });
     }
     return (text ? JSON.parse(text) : null) as T;
+  }
+
+  async botCalled(e164: string, timeoutMs: number) {
+    // the dialer's calls only: a test call from the dashboard is not "the bot called them"
+    const rows = await this.req<unknown[]>(
+      "GET",
+      `/calls?select=call_id&origin=eq.dialer&number=eq.${encodeURIComponent(e164)}&limit=1`,
+      undefined,
+      {},
+      timeoutMs,
+    );
+    return rows.length > 0;
   }
 
   // ---- the server log (serverlog.ts): kept 14 days so a deploy doesn't wipe it
