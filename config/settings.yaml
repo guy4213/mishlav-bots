@@ -92,8 +92,8 @@ whatsapp:
   # The morning report (Guy, 26.12): every business day at report_time, the last business day's contacts - a summary
   # and the Excel attached (a document header) - to the phones in the admins' settings; nothing for a day without
   # activity. Body: {{1}} the day, {{2}} contacts, {{3}} answered, {{4}} links, {{5}} for a rep, {{6}} removals.
-  # Empty: not sent - until Texter approves the template.
-  report_template: ""
+  # Empty: not sent. On since 28.12 (Guy): if Texter has not approved the template yet, the send fails and is logged.
+  report_template: mishlav_daily_report
   report_time: "08:00"
 
 # Field/outcome mapping: how tool calls translate into outcomes (model proposes, backend decides).

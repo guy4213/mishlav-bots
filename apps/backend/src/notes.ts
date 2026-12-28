@@ -1,9 +1,10 @@
 /**
  * The contact's Gold notes, as the bot reads them - and the bot's own lines summed up when they pile up (Guy, 26.11).
  *
- * Gold's notes field holds the reps' notes and the bot's lines ("[הערת הבוט] 26.11.2026 18:00 – ..."), all kept:
+ * Gold's notes field holds the reps' notes and the bot's line ("[הערת הבוט] 26.11.2026 18:00 – 7 לא ענה – ..."):
  *   - the reps' notes are NEVER touched: the bot always gets all of them, never summed up;
- *   - Gold is only ever added to: nothing is deleted or overwritten (bot_write_gold, bot_append_summary);
+ *   - ONE bot line per contact (Guy, 28.12 - Amit filters the Excel by its status number): each write replaces it
+ *     with the current status number, what happened and the calls so far (bot_write_gold, bot_final_note);
  *   - when the bot's lines since its last summary pass SUMMARY_AFTER_CHARS, at the end of a call a summary line is
  *     ADDED: "[סיכום הבוט] 26.11.2026 18:00 – ✓ ... · ✓ ..." (the last summary + those lines, as a short checklist).
  * The bot then gets: the reps' notes + its latest summary + its lines after that summary. So what it reads stays
