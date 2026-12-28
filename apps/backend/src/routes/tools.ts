@@ -8,7 +8,7 @@ import { type ContactEvents, toE164 } from "../contacts";
 import type { JsonlFile } from "../jsonl";
 import { redactDeep } from "../redact";
 import type { SessionStore } from "../sessions";
-import { CATALOG_SENT, toolHandlers, type ToolContext, type ToolResponse } from "../tools/handlers";
+import { CATALOG_SENT, isUnsubscribed, toolHandlers, type ToolContext, type ToolResponse } from "../tools/handlers";
 import type { PhoneHolder } from "./phone";
 
 export interface ToolRouteDeps extends Omit<ToolContext, "recipient" | "recipientName" | "sentDays" | "onLinkFailed" | "onDocFailed"> {
@@ -52,12 +52,14 @@ export async function registerToolRoutes(app: FastifyInstance, deps: ToolRouteDe
     return set;
   };
   // the WhatsApp failed: a rep task with a note, so a person sends the link (the bot says it from the tool's answer)
-  const linkFailed = (callId: string | null) => (error: string, dayHe: string) => {
+  const linkFailed = (callId: string | null) => (error: string, daysHe: string) => {
     deps.alerts?.raise("whatsapp", `קישור בוואטסאפ ללקוח לא נשלח (${error}) – נפתחה משימה לנציג לשלוח אותו`);
     if (!callId || !deps.contacts) return;
-    const note = `הקישור בוואטסאפ לא נשלח (${error}) – לשלוח ללקוח את הקישור`;
+    // a plain Hebrew note for the rep: the days, and why (Texter's English error stays in the alert)
+    const why = isUnsubscribed(error) ? "הלקוח הסיר את עצמו בעבר מהודעות הוואטסאפ" : "תקלה בשליחה בוואטסאפ";
+    const note = `לשלוח ללקוח קישור לרכישה: ${daysHe}. לא נשלח בוואטסאפ – ${why}`;
     void deps.contacts.run(callId, "link failed", (s) =>
-      s.toolEvent(callId, "request_human", { reason: "other", note }, { ok: true, status: "handed_to_rep", day_he: dayHe }),
+      s.toolEvent(callId, "request_human", { reason: "other", note }, { ok: true, status: "handed_to_rep", day_he: daysHe }),
     );
   };
 

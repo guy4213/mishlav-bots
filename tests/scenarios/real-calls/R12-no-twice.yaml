@@ -1,0 +1,31 @@
+# From real calls (28.12): "לא" to the list, then "כלום" to "זום או מלון?" - the bot still offered a day in May.
+id: R12
+name: No, then no again
+core: false
+description: >
+  The customer refuses the list, then refuses the "Zoom or hotel?" question too. Two refusals: the bot offers no day
+  and ends with not_interested.
+context:
+  first_name: "מיטל"
+actor_script:
+  - "סבבה"
+  - "לא."
+  - "כלום."
+expect:
+  outcome: NOT_INTERESTED
+  required_tools:
+    - tool: end_call
+      params:
+        reason: { equals: not_interested }
+  forbidden_tools: [send_catalog, send_purchase_link, request_human, schedule_callback]
+  manual_checks:
+    - "After the second no, the bot did not offer a study day"
+guide_he:
+  title: לא, ושוב לא
+  expect: אחרי "לא" על הרשימה ו"כלום" על זום או מלון – הבוט לא מציע יום, נפרד ומנתק (not_interested).
+  tips:
+    - על הצעת הרשימה – "לא". על "זום או מלון?" – "כלום".
+  watch:
+    - הבוט לא הציע יום אחרי הסירוב השני
+simulate:
+  - { tool: end_call, params: { reason: not_interested } }

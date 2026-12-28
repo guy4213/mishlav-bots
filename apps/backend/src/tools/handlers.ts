@@ -53,8 +53,8 @@ export interface ToolContext {
    * was sent, and CATALOG_SENT / COMPANY_FORM_SENT
    */
   sentDays?: Set<string>;
-  /** the WhatsApp failed: a rep task opens, so a person sends the link */
-  onLinkFailed?: (error: string, dayHe: string) => void;
+  /** the WhatsApp failed: ONE rep task opens for the call, so a person sends the links (the days, joined by " · ") */
+  onLinkFailed?: (error: string, daysHe: string) => void;
   /** the study-day list, sent in the background (sendDocLater), failed: the bot is told on the line */
   onDocFailed?: (error: string) => void;
   /**
@@ -338,9 +338,10 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
       if (r.ok) sent.push(day.id);
       else {
         failed.push({ day, error: r.error });
-        onLinkFailed?.(r.error, dayNoteHe(day)); // a rep task: a person sends this link
       }
     }
+    // ONE rep task for the call with every day that failed (28.12: a link per day failed -> two identical tasks)
+    if (failed.length) onLinkFailed?.(failed[0]!.error, failed.map((f) => dayNoteHe(f.day)).join(" · "));
     if (!sent.length) {
       return {
         ok: false,

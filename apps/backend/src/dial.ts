@@ -222,8 +222,8 @@ function trackCall(
       const judgeCall = events.judgeCall;
       if (goldRecordId && judgeCall && lines.some((l) => l.role === "user")) {
         void events.run(callId, "call verdict", async (s) => {
-          const { verdict, note } = await judgeCall(lines);
-          await s.aiVerdict?.(callId, verdict, note);
+          const { verdict, note, callback_at } = await judgeCall(lines, new Date(at));
+          await s.aiVerdict?.(callId, verdict, note, callback_at ?? null);
         });
       }
       // what the call cost in Gemini tokens (the price table is in settings.yaml)

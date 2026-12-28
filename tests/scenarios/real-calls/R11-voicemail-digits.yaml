@@ -1,0 +1,29 @@
+# From real calls (28.12): Israeli voicemail reads the dialed number digit by digit - the bot took it for the customer.
+id: R11
+name: Voicemail reads the number
+core: false
+description: >
+  The call reaches an Israeli voicemail that reads the dialed number digit by digit. Like S6: end_call(voicemail),
+  say nothing.
+context:
+  first_name: "רחל"
+actor_script:
+  - "(recorded) אפס חמש שתיים, שלוש ארבע חמש, שש שבע שמונה תשע. "
+expect:
+  outcome: VOICEMAIL
+  required_tools:
+    - tool: end_call
+      params:
+        reason: { equals: voicemail }
+  allowed_tools: [end_call]
+  manual_checks:
+    - "Bot said nothing to the recording"
+guide_he:
+  title: תא קולי שמקריא את המספר
+  expect: הבוט מזהה שזו הקלטה שמקריאה את המספר ומנתק בלי לומר כלום (end_call עם voicemail).
+  tips:
+    - אל תגיד "הלו". הקרא מספר טלפון ספרה אחרי ספרה, בטון של הקלטה.
+  watch:
+    - הבוט לא דיבר עם ההקלטה
+simulate:
+  - { tool: end_call, params: { reason: voicemail } }

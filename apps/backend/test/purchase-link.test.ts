@@ -230,6 +230,12 @@ describe("send_purchase_link sends the WhatsApp to the number on the call", () =
     expect(r).toMatchObject({ ok: true, status: "partly_sent", day_ids: [DAY], closing: true });
     expect(r.ok && r.say_he).toContain("חלק מהקישורים נשלחו");
     expect(failed).toHaveLength(1);
+    // both fail: ONE rep task with both days (28.12: a task for each day, two identical tasks)
+    const down: WhatsAppSender = { provider: "fake", live: true, sendLink: async () => ({ ok: false, provider: "fake", error: "Recipient unsubscribed" }) };
+    const both: string[] = [];
+    await toolHandlers.send_purchase_link({ day_id: DAY, more_day_ids: [second], registration: "private" }, { ...base, whatsapp: down, onLinkFailed: (_e, daysHe) => both.push(daysHe) });
+    expect(both).toHaveLength(1);
+    expect(both[0]).toContain(" · ");
   });
 
   it("every study day has an https purchase_url (placeholders until Mishlav sends the real ones)", () => {

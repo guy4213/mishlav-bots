@@ -264,7 +264,7 @@ export interface ContactStore {
   /** Stores the call's short summary (calls.summary, the dashboard's call drawer; call-summary.ts). */
   saveCallSummary?(callId: string, summary: string): Promise<void>;
   /** the AI's reading of a talked call without a result (call-verdict.ts): interest -> a rep, none -> closed */
-  aiVerdict?(callId: string, verdict: CallVerdict, note: string): Promise<string | null>;
+  aiVerdict?(callId: string, verdict: CallVerdict, note: string, callbackAt?: Date | null): Promise<string | null>;
   /** Uploads the call's recording (an MP3 on this server's disk) to Storage and links it (calls.recording_path). */
   saveRecording?(callId: string, file: string): Promise<void>;
   /** ADDS the bot's summary line to the contact's Gold notes (notes.ts); nothing is deleted. */
@@ -1002,8 +1002,13 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
     });
   }
 
-  async aiVerdict(callId: string, verdict: CallVerdict, note: string) {
-    return this.req<string | null>("POST", "/rpc/bot_ai_verdict", { p_call_id: callId, p_verdict: verdict, p_note: note || null });
+  async aiVerdict(callId: string, verdict: CallVerdict, note: string, callbackAt?: Date | null) {
+    return this.req<string | null>("POST", "/rpc/bot_ai_verdict", {
+      p_call_id: callId,
+      p_verdict: verdict,
+      p_note: note || null,
+      p_callback_at: callbackAt ? callbackAt.toISOString() : null,
+    });
   }
 
   async saveCallSummary(callId: string, summary: string) {

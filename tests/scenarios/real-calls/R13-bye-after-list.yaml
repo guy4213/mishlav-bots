@@ -1,0 +1,30 @@
+# From real calls (28.12): the list was sent, the customer said "Bye", and the bot answered "אני ממתינה".
+id: R13
+name: Bye after the list
+core: false
+description: >
+  The customer gets the study-day list and says goodbye. The bot does not wait on the line: it books the callback it
+  offered (or ends the call) and says only the closing sentence.
+context:
+  first_name: "קטי"
+actor_script:
+  - "הלו."
+  - "כן."
+  - "Bye."
+expect:
+  outcome_one_of: [CALLBACK, NOT_INTERESTED, LINK_SENT]
+  required_tools:
+    - tool: send_catalog
+  forbidden_tools: [send_purchase_link, request_human]
+  manual_checks:
+    - "After the goodbye the bot did not say it is waiting on the line"
+guide_he:
+  title: ביי אחרי הרשימה
+  expect: אחרי שהרשימה נשלחה והלקוחה אמרה "Bye" – הבוט לא אומר "אני ממתינה", אלא רושם שיחה חוזרת ונפרד.
+  tips:
+    - על הצעת הרשימה – "כן". אחרי שנשלחה – "Bye".
+  watch:
+    - הבוט לא אמר "ממתינה" אחרי הפרידה
+simulate:
+  - { tool: send_catalog }
+  - { tool: schedule_callback, params: { requested_time: "2026-12-30T11:20" } }
