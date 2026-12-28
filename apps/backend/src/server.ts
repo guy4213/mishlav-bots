@@ -16,6 +16,7 @@ import type { SentenceWriter } from "./sentence-writer";
 import { refreshSentences, registerSentenceRoutes } from "./routes/sentences";
 import { applyHours, fileHours, type HoursOverride } from "./business-hours";
 import { REPORT_TEMPLATE, runDailyReport, sendReportTest } from "./daily-report";
+import { type DayReviewer, runDayReview, type ShadowReviewStore } from "./day-review";
 import { Dialer, parseOnlyNumbers } from "./dialer";
 import { cachedDoNotCallCheck, type DoNotCallCheck } from "./notes-dnc";
 import type { GenderClassifier } from "./gender";
@@ -84,6 +85,8 @@ export interface BuildOptions {
   tapConsole?: boolean;
   /** the hourly checks of the providers' credits (alerts.ts): the real server only */
   alertChecks?: boolean;
+  /** Gemini's end-of-day review in shadow (day-review.ts): the real server only (main.ts) - it records, never changes */
+  dayReview?: { store: ShadowReviewStore; review: DayReviewer };
   /** the morning report (daily-report.ts): the real server only (main.ts) - a test or the lab never sends it */
   reports?: ReportStore;
   /** the bot's fixed sentences edited in the dashboard (sentences.ts): their versions, the AI that words them, the
@@ -330,6 +333,27 @@ export async function buildServer(config: AppConfig, opts: BuildOptions = {}): P
   if (opts.alertChecks) {
     const stop = startChecks(env, alerts, (text) => serverLog.push("server", text));
     app.addHook("onClose", async () => stop());
+  }
+  // Gemini's end-of-day review, in shadow: checked every 10 minutes, runs once the dialer is done for the day
+  if (opts.dayReview) {
+    const dr = opts.dayReview;
+    let running = false;
+    const check = () => {
+      if (running) return;
+      running = true;
+      void runDayReview({
+        ...dr,
+        bh: config.settings.business_hours,
+        now,
+        dialer: () => (dialer ? dialer.status() : null),
+        log: (text) => serverLog.push("server", text),
+      })
+        .catch((err) => serverLog.push("server", `[day-review] ${(err as Error).message}`))
+        .finally(() => (running = false));
+    };
+    const timer = setInterval(check, 10 * 60 * 1000);
+    timer.unref();
+    app.addHook("onClose", async () => clearInterval(timer));
   }
   // the morning report: checked every 5 minutes; due at report_time on a business day, sent once (daily_reports)
   const reportDeps = opts.reports && admin && opts.contacts && {

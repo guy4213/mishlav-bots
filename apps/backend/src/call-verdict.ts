@@ -2,7 +2,8 @@
  * After a call where the customer talked and the bot ended without a result (they hung up mid-call): did they show
  * interest? Interest -> a rep calls them (the bot doesn't press); none -> closed; unclear -> the retry stands
  * (bot_ai_verdict). Guy, 27.12: "a lead who asked for something and hung up goes to a rep" - 4 of the day's 80 were
- * lost in the queue. The same Gemini text models as the call summary; the database applies it only while the
+ * lost in the queue. Hung up before the offer was heard (a greeting, "מה?") -> unclear: another attempt, not a close
+ * (Guy, 27.12, after the day-review test). The same Gemini text models as the call summary; the database applies it only while the
  * contact still waits for that call's retry (a tool's result or a later call wins).
  */
 import { transcriptText } from "./call-summary";
@@ -17,8 +18,9 @@ const INSTRUCTIONS =
   "לפני שהבוט סיים. להחליט אם נציג אנושי צריך לחזור אליו:\n" +
   "interested – הלקוח הראה עניין כלשהו בימי העיון: הסכים או ביקש לקבל רשימה או קישור, בחר זום או מלון, שאל על יום, " +
   "מועד, מחיר או מרצה, ביקש שיחזרו אליו, דיבר על הרשמה או תשלום.\n" +
-  "not_interested – רק ענה בנימוס או שאל מי מדבר, דחה, או ניתק בלי שום סימן לעניין.\n" +
-  "unclear – אי אפשר לדעת מהתמלול: דיבור משובש, או שענתה הקלטה ולא אדם (תא קולי, הודעה של חברת הטלפון).\n" +
+  "not_interested – שמע את ההצעה של הבוט ודחה אותה, אמר שאינו מעוניין, או שמע אותה וניתק בלי שום סימן לעניין.\n" +
+  "unclear – אי אפשר לדעת מהתמלול: הלקוח ניתק לפני שהבוט הספיק להציג את ההצעה (ענה רק ברכה או מילה אחת), " +
+  "דיבור משובש, או שענתה הקלטה ולא אדם (תא קולי, הודעה של חברת הטלפון).\n" +
   "note – משפט קצר אחד בעברית לנציג: מה הלקוח רצה או אמר. לא להמציא שום דבר שלא נאמר.";
 
 export function geminiCallJudge(opts: GeminiTextOptions): CallJudge {

@@ -15,6 +15,7 @@
  */
 import type { CallSummarizer } from "./call-summary";
 import type { CallJudge, CallVerdict } from "./call-verdict";
+import type { DayReviewCall, ShadowReviewRow, ShadowReviewStore } from "./day-review";
 import type { NotesSummarizer } from "./notes";
 import type { AiUsage, RepRules, Settings } from "@mishlav/shared";
 import type { Gender } from "./gender";
@@ -561,7 +562,7 @@ function callRow(r: Omit<CallRow, "full_name"> & { contacts?: Embedded<{ full_na
   return { ...call, full_name: one(contacts)?.full_name ?? null };
 }
 
-export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, LogStore, StudyDayStore, UserStore, ReportStore, SentenceStore {
+export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, LogStore, StudyDayStore, UserStore, ReportStore, SentenceStore, ShadowReviewStore {
   private readonly base: string;
   constructor(
     url: string,
@@ -921,6 +922,26 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
     const rows = await this.req<SentenceVersion[]>("POST", "/bot_sentence_versions", v, { prefer: "return=representation" });
     if (!rows[0]) throw new Error("bot_sentence_versions: no row back");
     return rows[0];
+  }
+
+  async callsToReview(start: Date, end: Date): Promise<DayReviewCall[]> {
+    type Row = Omit<DayReviewCall, "status"> & {
+      contacts: { bot_state: { bot_status: string } | null } | null;
+      shadow_reviews: { call_id: string } | { call_id: string }[] | null;
+    };
+    const rows = await this.req<Row[]>(
+      "GET",
+      "/calls?select=call_id,started_at,duration_sec,outcome,reason,transcript,contacts(bot_state(bot_status)),shadow_reviews(call_id)" +
+        `&origin=eq.dialer&started_at=gte.${encodeURIComponent(start.toISOString())}&started_at=lt.${encodeURIComponent(end.toISOString())}` +
+        "&order=started_at&limit=2000",
+    );
+    return rows
+      .filter((r) => !r.shadow_reviews || (Array.isArray(r.shadow_reviews) && r.shadow_reviews.length === 0))
+      .map(({ contacts, shadow_reviews: _, ...c }) => ({ ...c, status: contacts?.bot_state?.bot_status ?? null }));
+  }
+
+  async saveShadowReviews(rows: ShadowReviewRow[]) {
+    await this.req("POST", "/shadow_reviews?on_conflict=call_id", rows, { prefer: "resolution=ignore-duplicates,return=minimal" });
   }
 
   async claimReport(day: string) {
