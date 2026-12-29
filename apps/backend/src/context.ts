@@ -174,6 +174,8 @@ export function buildCallVariables(
     notes?: string;
     /** false: the study-day list can't go on WhatsApp yet (no Texter template / link in settings) */
     catalog_ready?: boolean;
+    /** true: Texter refuses WhatsApp messages to this customer (they unsubscribed; bot_state.whatsapp_blocked) */
+    whatsapp_blocked?: boolean;
     /** the first name with its vowels, as said (gender.ts) - first_name itself stays as written (WhatsApp) */
     spoken_name?: string;
     /** the prompt's address rules for this gender (addressRulesHe) */
@@ -200,7 +202,11 @@ export function buildCallVariables(
     current_datetime: currentDatetimeHe(now),
     customer_context:
       `${firstName ? genderFactHe(firstName, gender, input.spoken_name) : noNameFactHe(gender)}${notes} ${buildCustomerContext(kb, dayId || undefined, now, !!notes)}` +
-      (input.catalog_ready === false ? " אין כרגע אפשרות לשלוח בוואטסאפ את הרשימה של כל ימי העיון." : "") +
+      (input.whatsapp_blocked
+        ? " הלקוח הסיר את עצמו בעבר מהודעות הוואטסאפ של מישלב – אין אפשרות לשלוח לו בוואטסאפ את הרשימה של כל ימי העיון, ולא קישור."
+        : input.catalog_ready === false
+          ? " אין כרגע אפשרות לשלוח בוואטסאפ את הרשימה של כל ימי העיון."
+          : "") +
       (input.business_hours ? ` נציג חוזר ללקוח רק בשעות הפעילות: ${repHoursHe(input.business_hours)} – לא בשעה אחרת ולא באותו יום.` : ""),
     day_catalog: buildDayCatalog(kb, now),
     customer_gender: gender,

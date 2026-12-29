@@ -86,6 +86,8 @@ const LINK_BY_REP = "להציע ללקוח שנציג יחזור אליו עם �
 
 /** Keys in sentDays for the fixed documents (a study day's id never starts with "#"). */
 export const CATALOG_SENT = "#catalog";
+/** In a call's sentDays: a rep was asked for (request_human done) - the list after it says only that it was sent. */
+export const REP_REQUESTED = "#rep";
 export const COMPANY_FORM_SENT = "#company_form";
 /** The customer asked for the link without saying who pays, and was asked once (send_purchase_link, not_answered). */
 export const ASKED_WHO_PAYS = "#asked_who_pays";
@@ -386,7 +388,10 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
     // line - or a callback in two days to decide. Then the customer chooses.
     // the notes say what the customer wants (from_notes): the list first, then the offer from them (Guy, 11.12)
     const fromNotes = input.from_notes === true;
-    const say_he = fromNotes ? SAY_CATALOG_SENT_SHORT : sayCatalogSent(callback.when_he);
+    // the customer asked for a rep (now, or earlier in the call): only "the list was sent" - "I'm waiting on the line,
+    // or I call back on Thursday" and "a rep will call" in one breath (29.12, 11:01) told them two things at once
+    const repAsked = input.rep_requested === true || !!sentDays?.has(REP_REQUESTED);
+    const say_he = fromNotes || repAsked ? SAY_CATALOG_SENT_SHORT : sayCatalogSent(callback.when_he);
     const next =
       "אחרי המשפט – לחכות לתשובה, גם אם יש שקט (הלקוח מסתכל ברשימה). אמר איזה יום – להמשיך משם. " +
       "רוצה זמן לחשוב / לא יודע / אין תשובה ברורה – `schedule_callback` עם requested_time של callback_if_undecided. " +
@@ -416,6 +421,16 @@ export const toolHandlers: { [T in ToolName]: (input: Input<T>, ctx: ToolContext
       };
     }
     sentDays?.add(CATALOG_SENT);
+    if (repAsked) {
+      return {
+        ok: true,
+        status: "sent",
+        say_he,
+        message_he:
+          "לומר ללקוח את המשפט שב-say_he, מילה במילה, ובלי \"ממתינה\" ובלי להציע לחזור. הלקוח ביקש נציג: אם עוד לא נרשם – " +
+          "לשאול מתי נוח שנציג יחזור, ואחרי התשובה `request_human` עם המועד שאמר (או asap אם לא משנה לו / דחוף). אם כבר נרשם – להיפרד.",
+      };
+    }
     return {
       ok: true,
       status: "sent",

@@ -63,6 +63,8 @@ export interface BotState {
   /** which phone the bot dials: 1 = phone, 2 = phone2, 3 = phone3 */
   phone_index: number;
   gold_changed_at: string | null;
+  /** Texter refused a WhatsApp to them (they unsubscribed): the bot doesn't offer one (Guy, 29.12) */
+  whatsapp_blocked?: boolean;
 }
 
 /** A contact as the dialer and the dashboard read it. */
@@ -263,6 +265,10 @@ export interface ContactStore {
   saveBetterTranscript?(callId: string, lines: TranscriptLine[], live: TranscriptLine[]): Promise<void>;
   /** Stores the call's short summary (calls.summary, the dashboard's call drawer; call-summary.ts). */
   saveCallSummary?(callId: string, summary: string): Promise<void>;
+  /** Texter refused a WhatsApp to this call's customer (unsubscribed): remembered for the next calls. */
+  whatsAppBlocked?(callId: string): Promise<void>;
+  /** The call's outcome as recorded now (calls.outcome; null: none, or no such call). */
+  callOutcome?(callId: string): Promise<string | null>;
   /** the AI's reading of a talked call without a result (call-verdict.ts): interest -> a rep, none -> closed */
   aiVerdict?(callId: string, verdict: CallVerdict, note: string, callbackAt?: Date | null): Promise<string | null>;
   /** Did the dialer ever call this number? (Voicenter's External Layer, routes/voicenter.ts) */
@@ -948,15 +954,21 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
       contacts: { bot_state: { bot_status: string } | null } | null;
       shadow_reviews: { call_id: string } | { call_id: string }[] | null;
     };
-    const rows = await this.req<Row[]>(
+    // the live transcript when there is one: the decisions are made from what was heard during the call - the one made
+    // again from the recording replaced words and once a date (29.12: "15 לינואר" for "ביום חמישי")
+    const rows = await this.req<(Row & { transcript_live?: DayReviewCall["transcript"] })[]>(
       "GET",
-      "/calls?select=call_id,started_at,duration_sec,outcome,reason,transcript,contacts(bot_state(bot_status)),shadow_reviews(call_id)" +
+      "/calls?select=call_id,started_at,duration_sec,outcome,reason,transcript,transcript_live,contacts(bot_state(bot_status)),shadow_reviews(call_id)" +
         `&origin=eq.dialer&started_at=gte.${encodeURIComponent(start.toISOString())}&started_at=lt.${encodeURIComponent(end.toISOString())}` +
         "&order=started_at&limit=2000",
     );
     return rows
       .filter((r) => !r.shadow_reviews || (Array.isArray(r.shadow_reviews) && r.shadow_reviews.length === 0))
-      .map(({ contacts, shadow_reviews: _, ...c }) => ({ ...c, status: contacts?.bot_state?.bot_status ?? null }));
+      .map(({ contacts, shadow_reviews: _, transcript_live, ...c }) => ({
+        ...c,
+        transcript: transcript_live ?? c.transcript,
+        status: contacts?.bot_state?.bot_status ?? null,
+      }));
   }
 
   async saveShadowReviews(rows: ShadowReviewRow[]) {
@@ -1011,6 +1023,15 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
 
   async saveTranscriptStatus(callId: string, status: "improving" | null) {
     await this.req("PATCH", `/calls?call_id=eq.${encodeURIComponent(callId)}`, { transcript_status: status });
+  }
+
+  async whatsAppBlocked(callId: string) {
+    await this.req("POST", "/rpc/bot_whatsapp_blocked", { p_call_id: callId });
+  }
+
+  async callOutcome(callId: string) {
+    const rows = await this.req<{ outcome: string | null }[]>("GET", `/calls?select=outcome&call_id=eq.${encodeURIComponent(callId)}`);
+    return rows[0]?.outcome ?? null;
   }
 
   async saveBetterTranscript(callId: string, lines: TranscriptLine[], live: TranscriptLine[]) {

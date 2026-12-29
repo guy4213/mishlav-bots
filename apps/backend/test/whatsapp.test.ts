@@ -3,7 +3,7 @@ import { findRepoRoot } from "@mishlav/shared";
 import { describe, expect, it } from "vitest";
 import { loadKnowledge } from "../src/knowledge";
 import { contactEvent, oneTime } from "../src/routes/tools";
-import { CATALOG_SENT, toolHandlers, type ToolContext } from "../src/tools/handlers";
+import { CATALOG_SENT, REP_REQUESTED, toolHandlers, type ToolContext } from "../src/tools/handlers";
 import {
   docTemplateValues,
   type LinkTemplateValues,
@@ -238,6 +238,18 @@ describe("send_catalog and send_company_form", () => {
     expect(r).toMatchObject({ ok: true, status: "sent", say_he: "הרשימה של כל ימי העיון נשלחה עכשיו בוואטסאפ." });
     expect(r.message_he).toContain("ראיתי ש");
     expect(r.callback_if_undecided).toBeDefined(); // undecided: still a callback in two days
+  });
+
+  it("the list after the customer asked for a rep: only that it was sent, no waiting, no callback (29.12, 11:01)", async () => {
+    const short = "הרשימה של כל ימי העיון נשלחה עכשיו בוואטסאפ.";
+    const r = await toolHandlers.send_catalog({ rep_requested: true }, ctx(new FakeWa()));
+    expect(r).toMatchObject({ ok: true, status: "sent", say_he: short });
+    expect(r.message_he).toContain("request_human");
+    expect(r.callback_if_undecided).toBeUndefined();
+    // request_human already done in this call (the route marks it): the same, without the flag
+    const c = ctx(new FakeWa());
+    c.sentDays = new Set([REP_REQUESTED]);
+    expect(await toolHandlers.send_catalog({}, c)).toMatchObject({ say_he: short });
   });
 
   it("the list not set up: not 'sent' - the bot goes on with Zoom or hotel", async () => {

@@ -104,15 +104,17 @@ export async function registerTestRoutes(app: FastifyInstance, deps: TestRouteDe
     }
     const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
     // the name as Gold has it (dial.ts sends the full name: the family name is first at times - "אביטבול אלישע")
-    const name = str(q.first_name) ?? str(ctx.first_name);
+    const written = str(q.first_name) ?? str(ctx.first_name);
     // ?gender= / the scenario's gender win; otherwise the classifier decides from the name
     const given = [q.gender, ctx.gender].find((g): g is Gender => GENDERS.includes(g as Gender));
     // at most GENDER_WAIT_MS: the line gives up on this request after 8 s, and a slow Gemini (two tries of 4 s) once
     // stopped a call before it dialed (8.12, 19:24). Too slow -> "unknown": gender-neutral wording, but the call goes
     // (the answer that comes later is still kept for the name's next call)
     // a name of several words is asked even when the gender is known: Gemini also says which word is the first name
-    const asked = name && deps.classifyGender && (!given || /\s/.test(name)) ? await withinMs(deps.classifyGender(name), GENDER_WAIT_MS, "unknown" as const) : "unknown";
+    const asked = written && deps.classifyGender && (!given || /\s/.test(written)) ? await withinMs(deps.classifyGender(written), GENDER_WAIT_MS, "unknown" as const) : "unknown";
     const gender = given ?? asked;
+    // the name field held no name ("אין שם"): as an empty one - the bot greets without a name (Guy, 29.12)
+    const name = written && !deps.classifyGender?.notName?.(written) ? written : undefined;
     // the first name Gemini found, else the first word (as before)
     const firstName = name ? (deps.classifyGender?.first?.(name) ?? name.split(/\s+/)[0]) : undefined;
     const variables = buildCallVariables(
@@ -127,6 +129,8 @@ export async function registerTestRoutes(app: FastifyInstance, deps: TestRouteDe
         spoken_name: name ? deps.classifyGender?.spoken?.(name) : undefined,
         // the list on WhatsApp is offered only once its Texter template and link are set (settings whatsapp.catalog)
         catalog_ready: deps.settings ? docTemplateValues(deps.settings.whatsapp.catalog, null) !== null : undefined,
+        // Texter refused a WhatsApp to this customer before (dial.ts): no list offered
+        whatsapp_blocked: q.whatsapp === "blocked" || undefined,
         address_rules: addressRulesHe(deps.addressDir, gender),
         business_hours: deps.settings?.business_hours,
       },

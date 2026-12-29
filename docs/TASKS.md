@@ -261,6 +261,8 @@ Gemini Live's voice decides how "לך / שלך / אותך / אליך" sound (lec
 
 - [x] v3.69 (29.12): retries due from the opening (midday 10:30) and the day's new contacts first, the retries right after them (retry_every 0) - no idle wait until 13:00; the hours screen no longer requires 13:00. A callback the customer asked for that fails once goes to a rep at once (bot_call_ended). Voicenter External Layer route (off until configured).
 
+- [x] v3.71 (29.12, the daily review's findings): the transcript is saved before the bot's end-of-call note ("הרים ושתק" to customers who talked); a name field with no name ("אין שם") is as an empty one; the list after a rep was asked for says only that it was sent; a customer Texter refuses is remembered (bot_state.whatsapp_blocked) and the next call offers no WhatsApp; no summary or re-made transcript for a voicemail; the reviews judge by the live transcript.
+
 ## Open with Mishlav (non-blocking)
 - [ ] Sample Gold Excel (columns, activity id, notes content)
 - [ ] How Gold pulls results

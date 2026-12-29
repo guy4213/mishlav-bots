@@ -80,6 +80,11 @@ describe("GET /test/context", () => {
     const over = await app.inject({ method: "GET", url: "/test/context?scenario=S1&first_name=רון&day_id=2027-03-17-zoom", headers: AUTH });
     expect(over.json().variables).toMatchObject({ first_name: "רון", interested_day_id: "2027-03-17-zoom" });
 
+    // Texter refused a WhatsApp to them before (Guy, 29.12): the bot knows there is no list on WhatsApp
+    const blocked = (await app.inject({ method: "GET", url: "/test/context?whatsapp=blocked", headers: AUTH })).json().variables;
+    expect(blocked.customer_context).toContain("אין אפשרות לשלוח לו בוואטסאפ את הרשימה");
+    expect(plain.customer_context).not.toContain("הסיר את עצמו");
+
     expect((await app.inject({ method: "GET", url: "/test/context?scenario=NOPE", headers: AUTH })).statusCode).toBe(404);
     expect((await app.inject({ method: "GET", url: "/test/context" })).statusCode).toBe(401);
   });

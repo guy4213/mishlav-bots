@@ -114,6 +114,24 @@ describe("customer gender before the call", () => {
     expect(addressRulesHe("/no/such/dir", "male")).toBe("");
   });
 
+  it("a name field with no name in it ('אין שם') is as an empty one: no name, no gender (Guy, 29.12: 'היי אין שם')", async () => {
+    const reply = (o: object) => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(o) }] } }] }));
+    let asked = "";
+    const classify = geminiGenderClassifier({
+      apiKey: "k",
+      fetchImpl: async (_u, init) => ((asked = String(init?.body)), reply({ is_name: false, gender: "female", first_name: "אין" })),
+    });
+    expect(await classify("אין שם")).toBe("unknown");
+    expect(asked).toContain("is_name");
+    expect(classify.notName?.("אין שם")).toBe(true);
+    expect(classify.first?.("אין שם")).toBeUndefined();
+    // GET /test/context: the bot greets without a name
+    const { app } = await testServer({ classifyGender: classify });
+    const v = (await app.inject({ method: "GET", url: `/test/context?first_name=${encodeURIComponent("אין שם")}`, headers: AUTH })).json().variables;
+    expect(v.first_name).toBe("");
+    expect(v.customer_context).toContain("אין לנו את שם הלקוח");
+  });
+
   it("a slow classifier doesn't hold the call: unknown after the wait (8.12: the line gave up before dialing)", async () => {
     const never = new Promise<"male">(() => {});
     expect(await withinMs(never, 20, "unknown")).toBe("unknown");

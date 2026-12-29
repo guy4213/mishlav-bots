@@ -8,7 +8,8 @@ import { type ContactEvents, toE164 } from "../contacts";
 import type { JsonlFile } from "../jsonl";
 import { redactDeep } from "../redact";
 import type { SessionStore } from "../sessions";
-import { CATALOG_SENT, isUnsubscribed, toolHandlers, type ToolContext, type ToolResponse } from "../tools/handlers";
+import { SAY_LINK_UNSUBSCRIBED } from "../tools/closings";
+import { CATALOG_SENT, REP_REQUESTED, isUnsubscribed, toolHandlers, type ToolContext, type ToolResponse } from "../tools/handlers";
 import type { PhoneHolder } from "./phone";
 
 export interface ToolRouteDeps extends Omit<ToolContext, "recipient" | "recipientName" | "sentDays" | "onLinkFailed" | "onDocFailed"> {
@@ -127,6 +128,12 @@ export async function registerToolRoutes(app: FastifyInstance, deps: ToolRouteDe
       const again = response.ok && response.status === "already_sent";
       const event = callId && deps.contacts && !again ? contactEvent(tool, params, response, sentByCall.get(callId)) : null;
       if (event) void deps.contacts!.run(callId!, tool, (s) => s.toolEvent(callId!, event.tool, event.params, response));
+      // a rep was asked for: a list sent after it in this call says only that it was sent (handlers.ts send_catalog)
+      if (callId && tool === "request_human" && response.ok && response.status === "handed_to_rep") sentDaysFor(callId)?.add(REP_REQUESTED);
+      // Texter refused it (the customer unsubscribed): remembered, the next call doesn't offer WhatsApp (Guy, 29.12)
+      if (callId && deps.contacts && (response.error === "unsubscribed" || response.say_he === SAY_LINK_UNSUBSCRIBED)) {
+        void deps.contacts.run(callId, "whatsapp blocked", async (s) => s.whatsAppBlocked?.(callId));
+      }
       return response;
     });
   }

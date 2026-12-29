@@ -112,6 +112,7 @@ export async function dialContact(deps: DialDeps, goldRecordId: string, opts: Di
       day: callOpts.day ?? contact.bot_state?.interested_day_id ?? undefined,
       gender: contact.bot_state?.customer_gender ?? undefined,
       notes: notesForBot(contact.notes), // the reps' notes + the bot's summary and lines since (notes.ts)
+      ...(contact.bot_state?.whatsapp_blocked && { whatsappBlocked: true }), // unsubscribed in Texter (Guy, 29.12)
       ringTimeoutMs: ringTimeoutMs(deps.settings),
     }));
   } catch (err) {
@@ -201,6 +202,9 @@ function trackCall(
       const answered = durationSec > 0 || lines.some((l) => l.role === "user");
       // a contact's call: the next call for each streak this call can make; SQL picks by the contact's new streak.
       // A test call: how long it was, and whether someone answered (they said something)
+      // the transcript first (each call's updates run in order): the bot's note at the end reads it - written before
+      // it, 5 of the 7 who talked on 29.12 got "הרים ושתק"
+      if (lines.length) void events.run(callId, "transcript", async (s) => s.saveTranscript?.(callId, lines));
       const closed = goldRecordId
         ? events.run(callId, "call ended", (s) =>
             s.callEnded(callId, durationSec, noAnswerRetryTimes(new Date(at), business_hours, dialing), limits, answered),
@@ -208,15 +212,6 @@ function trackCall(
         : events.run(callId, "call ended", async (s) =>
             s.saveCallInfo?.(callId, { duration_sec: Math.round(durationSec), answered }),
           );
-      if (lines.length) void events.run(callId, "transcript", async (s) => s.saveTranscript?.(callId, lines));
-      // the call's short summary for the dashboard: what the customer was interested in, what was done (Eden, 30.11)
-      const summarizeCall = events.summarizeCall;
-      if (summarizeCall && lines.some((l) => l.role === "user")) {
-        void events.run(callId, "call summary", async (s) => {
-          const text = await summarizeCall(lines);
-          if (text) await s.saveCallSummary?.(callId, text);
-        });
-      }
       // a contact's call where the customer talked: the AI reads it - interest -> a rep, none -> closed. The database
       // applies it only if the call ended without a result (Guy, 27.12: leads who asked for something got lost)
       const judgeCall = events.judgeCall;
@@ -224,6 +219,18 @@ function trackCall(
         void events.run(callId, "call verdict", async (s) => {
           const { verdict, note, callback_at } = await judgeCall(lines, new Date(at));
           await s.aiVerdict?.(callId, verdict, note, callback_at ?? null);
+        });
+      }
+      // a voicemail (the bot ended it so, or the AI read it so - both run before these, in order): no summary and no
+      // transcript made again - both made up a conversation (29.12: "מסרה תעודת זהות והועברה לנציג", "היי, מה נשמע?")
+      const voicemail = async (s: ContactStore) => (await s.callOutcome?.(callId)) === "VOICEMAIL";
+      // the call's short summary for the dashboard: what the customer was interested in, what was done (Eden, 30.11)
+      const summarizeCall = events.summarizeCall;
+      if (summarizeCall && lines.some((l) => l.role === "user")) {
+        void events.run(callId, "call summary", async (s) => {
+          if (await voicemail(s)) return;
+          const text = await summarizeCall(lines);
+          if (text) await s.saveCallSummary?.(callId, text);
         });
       }
       // what the call cost in Gemini tokens (the price table is in settings.yaml)
@@ -238,6 +245,7 @@ function trackCall(
       if (audio && improve && recording) {
         const mimeType = recording.endsWith(".mp3") ? "audio/mpeg" : "audio/wav";
         void events.run(callId, "better transcript", async (s) => {
+          if (await voicemail(s)) return void (await s.saveTranscriptStatus?.(callId, null));
           // failed or not sure: the live transcript stays, without "improving" - quietly: the dashboard's red box is
           // for updates that were lost, and nothing was (9.12: a timeout showed there as a Supabase error)
           const better = await improve(audio, mimeType, lines).catch((err: Error) => {

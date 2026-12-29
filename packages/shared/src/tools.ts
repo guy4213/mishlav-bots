@@ -114,6 +114,13 @@ export function buildToolInputSchemas(opts: ToolSchemaOptions) {
             "a question they asked, who pays, a study day already chosen or registered for. Then the answer is only the first sentence, " +
             "and you offer from the notes in the same turn. Omit for notes that only say they didn't answer or when to call back",
         ),
+      rep_requested: z
+        .boolean()
+        .optional()
+        .describe(
+          "true when the customer asked in this call to talk to a person / a rep / someone of the team by name. Then the answer " +
+            "is only the first sentence (no waiting on the line, no callback offer): ask when a rep should call, then request_human",
+        ),
       customer_said: customerSaid(),
     }),
     send_company_form: z.strictObject({

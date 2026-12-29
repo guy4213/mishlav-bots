@@ -1,3 +1,4 @@
+import type { GenderClassifier } from "../src/gender";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -29,9 +30,10 @@ export function testConfig(): AppConfig {
   };
 }
 
-export async function testServer(now: () => Date = () => FIXED_NOW) {
+export async function testServer(now: (() => Date) | { classifyGender?: GenderClassifier } = () => FIXED_NOW) {
   const config = testConfig();
+  const opts = typeof now === "function" ? { now } : { now: () => FIXED_NOW, ...now };
   // never a real WhatsApp from a test, whatever is in the env
-  const app = await buildServer(config, { now, logger: false, whatsapp: new LogOnlyWhatsApp(() => {}) });
+  const app = await buildServer(config, { ...opts, logger: false, whatsapp: new LogOnlyWhatsApp(() => {}) });
   return { app, config };
 }

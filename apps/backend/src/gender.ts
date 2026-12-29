@@ -19,6 +19,8 @@ export type GenderClassifier = ((name: string) => Promise<Gender>) & {
   spoken?: (name: string) => string | undefined;
   /** the first name inside the name as written in Gold ("אביטבול אלישע" -> "אלישע"); undefined: not known */
   first?: (name: string) => string | undefined;
+  /** true: what Gold has in the name field is no person's name ("אין שם", "לקוח") - the bot greets without one */
+  notName?: (name: string) => boolean;
 };
 
 /**
@@ -66,6 +68,7 @@ export function geminiGenderClassifier(opts: {
   const cache = new Map<string, Gender>();
   const spokenCache = new Map<string, string>();
   const firstCache = new Map<string, string>();
+  const notNames = new Set<string>();
   const doFetch = opts.fetchImpl ?? fetch;
   const models = opts.models ?? MODELS;
   const classify: GenderClassifier = async (firstName) => {
@@ -86,6 +89,7 @@ export function geminiGenderClassifier(opts: {
       gender = r.gender;
       if (r.spoken) spokenCache.set(name, r.spoken);
       if (r.first) firstCache.set(name, r.first);
+      if (r.notName) notNames.add(name);
     } catch (err) {
       // every model failed twice (network / timeout / HTTP error / bad JSON): speak gender-neutral. Each model's own
       // reason in the log (8.12: only "timeout" was there, and nobody could tell a quota from a slow model)
@@ -98,9 +102,10 @@ export function geminiGenderClassifier(opts: {
   };
   classify.spoken = (n) => spokenCache.get(n.trim());
   classify.first = (n) => firstCache.get(n.trim());
+  classify.notName = (n) => notNames.has(n.trim());
   return classify;
 
-  async function ask(model: string, name: string): Promise<{ gender: Gender; spoken?: string; first?: string }> {
+  async function ask(model: string, name: string): Promise<{ gender: Gender; spoken?: string; first?: string; notName?: boolean }> {
     const several = /\s/.test(name);
     const res = await doFetch(URL(model), {
       method: "POST",
@@ -117,6 +122,8 @@ export function geminiGenderClassifier(opts: {
                       `then the family name, or the family name first (e.g. "אביטבול אלישע": the first name is אלישע). ` +
                       `Write the first name exactly as it appears there (first_name). About that first name: `
                     : `First name of an Israeli customer: "${name}". `) +
+                  `Is it a person's name at all (is_name)? Gold's name field sometimes holds a placeholder instead ` +
+                  `(e.g. "אין שם", "ללא שם", "לקוח", "---"): then is_name is false and the gender is "unknown". ` +
                   `Is this a man's or a woman's name? ` +
                   `Answer "unknown" if it is commonly used for both (e.g. שי, טל, נוי) or you are not sure. ` +
                   `Also write the same name with full Hebrew vowel points (ניקוד) as it is usually pronounced in Israel ` +
@@ -132,7 +139,12 @@ export function geminiGenderClassifier(opts: {
           responseMimeType: "application/json",
           responseSchema: {
             type: "OBJECT",
-            properties: { gender: { type: "STRING", enum: [...GENDERS] }, nikud: { type: "STRING" }, ...(several && { first_name: { type: "STRING" } }) },
+            properties: {
+              is_name: { type: "BOOLEAN" },
+              gender: { type: "STRING", enum: [...GENDERS] },
+              nikud: { type: "STRING" },
+              ...(several && { first_name: { type: "STRING" } }),
+            },
             required: ["gender"],
           },
         },
@@ -143,7 +155,9 @@ export function geminiGenderClassifier(opts: {
     const body = (await res.json()) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] };
     const parts = body.candidates?.[0]?.content?.parts ?? [];
     const text = parts.find((p) => p.text && !p.thought)?.text ?? "";
-    const answer = JSON.parse(text) as { gender?: string; nikud?: unknown; first_name?: unknown };
+    const answer = JSON.parse(text) as { is_name?: unknown; gender?: string; nikud?: unknown; first_name?: unknown };
+    // a placeholder, not a name (29.12: the bot said "היי אין שם"): no name, no vowels, no gender
+    if (answer.is_name === false) return { gender: "unknown", notName: true };
     const g = answer.gender;
     // the vowelled name is the first name's: checked against it (one word: the name itself)
     const first = several ? checkedFirst(name, answer.first_name) : undefined;

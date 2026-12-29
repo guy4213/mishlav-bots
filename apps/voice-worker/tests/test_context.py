@@ -26,7 +26,7 @@ def test_instructions_have_no_leftover_variables_and_include_knowledge():
     catalog = "- `2027-02-21-zoom` – דיני עבודה ומס הכנסה · זום (שני מפגשים) · 21–22.2.2027 · 10:00–13:15"
     text = build_instructions(ROOT, CallVars(first_name="דנה", bot_name="נועה", current_datetime="x", day_catalog=catalog))
     assert "{{" not in text
-    assert "היי דנה, כאן נועה, נציגת הבינה המלאכותית של מכללת מישלב" in text
+    assert "היי דנה, כאן נועה, הנציגה הדיגיטלית של מכללת מישלב" in text
     assert "לא ידוע" in text  # no interested_day_id
     assert catalog in text  # the closed catalogue, sent by the server (day_catalog)
 

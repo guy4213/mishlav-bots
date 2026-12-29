@@ -60,6 +60,8 @@ export interface CallOptions {
   ringTimeoutMs?: number;
   /** a follow-up call: the contact's recent notes (Gold), so the bot knows what was said before */
   notes?: string;
+  /** Texter refuses WhatsApp messages to this customer: the bot doesn't offer the list on WhatsApp */
+  whatsappBlocked?: boolean;
 }
 
 export function phoneEnv(env: NodeJS.ProcessEnv, root: string): PhoneEnv;

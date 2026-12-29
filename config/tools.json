@@ -86,6 +86,10 @@
             "description": "true when the notes in the call context say what the customer wants or what was agreed: Zoom or hotel, a topic, a month, a question they asked, who pays, a study day already chosen or registered for. Then the answer is only the first sentence, and you offer from the notes in the same turn. Omit for notes that only say they didn't answer or when to call back",
             "type": "boolean"
           },
+          "rep_requested": {
+            "description": "true when the customer asked in this call to talk to a person / a rep / someone of the team by name. Then the answer is only the first sentence (no waiting on the line, no callback offer): ask when a rep should call, then request_human",
+            "type": "boolean"
+          },
           "customer_said": {
             "description": "Always fill: the customer's words this action is based on, in Hebrew, exactly as you understood them (e.g. \"באופן פרטי, תשלחי לי את יוני\"). Not a summary of the call",
             "type": "string",
