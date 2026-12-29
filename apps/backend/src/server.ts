@@ -493,6 +493,7 @@ export async function buildServer(config: AppConfig, opts: BuildOptions = {}): P
     lookup: opts.contacts?.botCalled ? { botCalled: opts.contacts.botCalled.bind(opts.contacts) } : undefined,
     settings: config.settings,
     apiKey: (opts.env ?? process.env).VOICENTER_LAYER_KEY?.trim() || undefined,
+    loadKey: opts.contacts?.serverSecret ? () => opts.contacts!.serverSecret!("voicenter_layer_key") : undefined,
     log: (text) => serverLog.push("server", text),
   });
 

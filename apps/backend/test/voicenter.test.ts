@@ -6,7 +6,7 @@ import { FIXED_NOW, testConfig } from "./helpers";
 const KEY = "vc-key";
 const BOT_CALLED = "+972501234567";
 
-async function setup(opts: { layers?: boolean; ips?: string[]; lookup?: (n: string) => Promise<boolean> } = {}) {
+async function setup(opts: { layers?: boolean; ips?: string[]; lookup?: (n: string) => Promise<boolean>; keyInDb?: boolean } = {}) {
   const config = testConfig();
   config.settings.voicenter_layer = {
     ivr_layer: opts.layers === false ? null : 12,
@@ -20,8 +20,9 @@ async function setup(opts: { layers?: boolean; ips?: string[]; lookup?: (n: stri
       asked.push(n);
       return opts.lookup ? opts.lookup(n) : n === BOT_CALLED;
     },
+    serverSecret: async (name: string) => (name === "voicenter_layer_key" ? KEY : null),
   };
-  const app = await buildServer(config, { now: () => FIXED_NOW, logger: false, env: { VOICENTER_LAYER_KEY: KEY }, contacts: contacts as never });
+  const app = await buildServer(config, { now: () => FIXED_NOW, logger: false, env: opts.keyInDb ? {} : { VOICENTER_LAYER_KEY: KEY }, contacts: contacts as never });
   const call = (caller: unknown, key: string | null = KEY) =>
     app.inject({
       method: "POST",
@@ -56,6 +57,12 @@ describe("Voicenter's External Layer: the office line asks where to send a call 
     expect((await call("0501234567", "wrong")).statusCode).toBe(401);
     expect((await (await setup({ ips: ["1.2.3.4"] })).call("0501234567")).statusCode).toBe(403);
     expect((await (await setup({ layers: false })).call("0501234567")).json()).toMatchObject({ STATUS: 1, error: "not_configured" });
+  });
+
+  it("the key kept in the database (server_secrets) when the server's .env has none (Guy, 29.12)", async () => {
+    const { call } = await setup({ keyInDb: true });
+    expect((await call("0501234567")).json()).toMatchObject({ STATUS: 0, ACTION: "GO_TO_LAYER", LAYER: 12 });
+    expect((await call("0501234567", "wrong")).statusCode).toBe(401);
   });
 
   it("the lookup asks Supabase for a dialer call to the number, with its own timeout", async () => {

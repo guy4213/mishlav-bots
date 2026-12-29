@@ -271,6 +271,8 @@ export interface ContactStore {
   callOutcome?(callId: string): Promise<string | null>;
   /** the AI's reading of a talked call without a result (call-verdict.ts): interest -> a rep, none -> closed */
   aiVerdict?(callId: string, verdict: CallVerdict, note: string, callbackAt?: Date | null): Promise<string | null>;
+  /** A secret kept in the database (server_secrets, no access but the server's own key); null: none. */
+  serverSecret?(name: string): Promise<string | null>;
   /** Did the dialer ever call this number? (Voicenter's External Layer, routes/voicenter.ts) */
   botCalled?(e164: string, timeoutMs: number): Promise<boolean>;
   /** Uploads the call's recording (an MP3 on this server's disk) to Storage and links it (calls.recording_path). */
@@ -605,6 +607,11 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
       throw Object.assign(err, { status: res.status });
     }
     return (text ? JSON.parse(text) : null) as T;
+  }
+
+  async serverSecret(name: string) {
+    const rows = await this.req<{ value: string }[]>("GET", `/server_secrets?select=value&name=eq.${encodeURIComponent(name)}`);
+    return rows[0]?.value ?? null;
   }
 
   async botCalled(e164: string, timeoutMs: number) {
