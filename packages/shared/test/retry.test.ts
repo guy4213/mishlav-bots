@@ -8,13 +8,18 @@ const bh = settings.business_hours;
 const TZ = bh.timezone;
 const local = (y: number, m: number, d: number, h: number, mi = 0) => fromLocal(y, m, d, h, mi, TZ);
 // the schedule's logic on a fixed list of every kind of rule (the real list changes with Mishlav's decisions)
-const RULES = { midday: settings.dialing.midday, no_answer_retry: [{ after_hours: 6 }, { business_days: 1 }, { business_days: 2 }] };
+const RULES = { midday: "13:00", no_answer_retry: [{ after_hours: 6 }, { business_days: 1 }, { business_days: 2 }] };
 const retries = (failedAt: Date) => noAnswerRetryTimes(failedAt, bh, RULES).map((t) => formatLocalIso(t, TZ));
 
 describe("no-answer retry schedule (streak 1, 2, 3)", () => {
   it("settings (Guy, 27.12 - new contacts every day, no pressing): 3 calls, gaps of 2 and 3 business days", () => {
     expect(settings.dialing.no_answer_retry).toEqual([{ business_days: 2 }, { business_days: 3 }]);
-    expect(settings.dialing).toMatchObject({ no_answer_streak_max: 3, max_total_calls: 8, midday: "13:00", daily_retry_limit: 20, retry_every: 4 });
+    expect(settings.dialing).toMatchObject({ no_answer_streak_max: 3, max_total_calls: 8, midday: "10:30", daily_retry_limit: 20, retry_every: 0 });
+  });
+
+  it("settings (Guy, 29.12 - no waiting for 13:00): a retry is due from the next opening", () => {
+    const real = (at: Date) => noAnswerRetryTimes(at, bh, settings.dialing).map((t) => formatLocalIso(t, TZ));
+    expect(real(local(2026, 12, 29, 10, 45))[0]).toBe("2026-12-31T09:00:00+02:00"); // Tuesday 10:45 -> Thursday's opening
   });
 
   it("a morning failure: the afternoons of the next business days", () => {

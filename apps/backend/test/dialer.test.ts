@@ -303,10 +303,10 @@ describe("dialer", () => {
     line.end();
     await t;
     expect(db.courses[0]).toEqual(["יום עיון חשבונאות"]);
-    // at most 20 repeat calls a day, one every 4th call, counted from midnight in Israel (Guy, 27.12: the rest go
-    // to new contacts, the retries mixed in through the day)
+    // at most 20 repeat calls a day, counted from midnight in Israel; retry_every 0 (Guy, 29.12): the day's new
+    // contacts first, the retries right after them - a retry's "turn" never comes while new ones may be called
     const cap = db.retryCaps[0]!;
-    expect(cap).toMatchObject({ limit: 20, every: 4 });
+    expect(cap).toMatchObject({ limit: 20, every: 1_000_000 });
     expect(cap.since.toLocaleTimeString("en-GB", { timeZone: "Asia/Jerusalem" })).toBe("00:00:00");
   });
 

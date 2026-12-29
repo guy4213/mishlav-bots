@@ -47,7 +47,10 @@ dialing:
   # rep, no interest -> closed. The streak's end: closed ("לא ענה"); a rep only if the customer asked for a callback.
   no_answer_streak_max: 3         # this many no-result calls in a row -> stop (Guy, 27.12: 3, not 4 - the queue grows)
   max_total_calls: 8              # all calls of a contact, callbacks included -> stop after the last one
-  midday: "13:00"                 # morning = open..midday, afternoon = midday..close
+  # Guy, 29.12: no waiting for the afternoon - a retry is due from the opening, so once the day's new contacts are
+  # done the dialer goes straight on to the retries (retry_every 0) instead of idling until 13:00. midday = the opening time:
+  # every call counts as "afternoon", and its retry is the target day's morning (from the opening).
+  midday: "10:30"                 # morning = open..midday, afternoon = midday..close
   no_answer_retry:                # the next call after the 1st and 2nd no-result call in a row
     - { business_days: 2 }        # the 2nd call: 2 business days later, the other half of the day
     - { business_days: 3 }        # the 3rd (the last): 3 business days after the 2nd
@@ -57,7 +60,8 @@ dialing:
   ring_timeout_s: 40              # no answer by then -> cancel; ends like any no-answer (manual and dialer calls)
   pause_between_calls_s: 5        # the dialer waits this long after a call before the next one
   daily_retry_limit: 20           # repeat calls a day; the rest go to new contacts (callbacks go anyway)
-  retry_every: 4                  # a due retry every 4th call, mixed in with the new contacts through the day
+  retry_every: 0                  # 0 = the day's new contacts first, the retries right after them (Guy, 29.12);
+                                  # N = a due retry every Nth call, mixed in with the new ones
   tick_s: 10                      # how often the dialer looks for work (on/off, hours, line, queue)
   # The dialer calls only contacts whose "קורס מבוקש" (Gold's Excel) is in this list (Mishlav: only these leads
   # are relevant; not "מערכות סולאריות", "בודק שכר" etc.). Exact text as in Gold. Empty list = everyone.

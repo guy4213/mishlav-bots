@@ -740,7 +740,6 @@ describe("the business hours from the settings (Guy, 27.12)", () => {
     // wrong: nothing saved
     for (const [hours, why] of [
       [{ open: "17:00", close: "09:00", days: ["sun"] }, "אחרי שעת ההתחלה"],
-      [{ open: "14:00", close: "18:00", days: ["sun"] }, "13:00"],
       [{ open: "09:00", close: "17:00", days: [] }, "לפחות יום אחד"],
       [{ open: "9", close: "17:00", days: ["sun"] }, "HH:MM"],
     ] as const) {

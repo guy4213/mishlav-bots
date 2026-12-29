@@ -514,7 +514,7 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRoute
     const patch: Partial<AdminSettings> = { ...rest };
     if (hours !== undefined) {
       if (hours) {
-        const why = checkHours(hours.open, hours.close, hours.days, deps.settings?.dialing.midday ?? "13:00");
+        const why = checkHours(hours.open, hours.close, hours.days);
         if (why) return reply.code(400).send({ ok: false, error: "invalid_hours", details: why });
       }
       const same = (a: string[], b: readonly string[]) => a.length === b.length && a.every((d) => b.includes(d));

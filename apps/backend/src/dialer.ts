@@ -17,6 +17,9 @@ import { type CallOrigin, type ContactEvents, type DialerControl, type DialerSto
 import { dialContact } from "./dial";
 import type { PhoneHolder } from "./routes/phone";
 
+/** retry_every 0: a "turn" no day reaches (bot_next_due_for) - the retries wait for the day's new contacts to end. */
+const NEW_FIRST = 1_000_000;
+
 export type DialerState = "running" | "stopped" | "outside_hours" | "queue_empty" | "in_call" | "error" | "daily_limit";
 
 export interface DialerStatus {
@@ -329,7 +332,8 @@ export class Dialer {
     if (limit === undefined && every === undefined) return undefined;
     const tz = this.deps.settings.business_hours.timezone;
     const p = toLocalParts(now, tz);
-    return { since: fromLocal(p.year, p.month, p.day, 0, 0, tz), limit, every };
+    // 0: never a retry's turn while new contacts may be called - they come right after the day's new ones
+    return { since: fromLocal(p.year, p.month, p.day, 0, 0, tz), limit, every: every === 0 ? NEW_FIRST : every };
   }
 
   /** The next contact for the dashboard when nothing is due now (best effort: not a failure). */

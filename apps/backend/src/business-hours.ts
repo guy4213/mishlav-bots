@@ -31,11 +31,11 @@ export function applyHours(bh: BusinessHours, file: Pick<BusinessHours, "open" |
   bh.days = days.length ? days : [...file.days];
 }
 
-/** What an admin sends, checked: Hebrew reasons. `midday` (dialing) splits the retries' morning and afternoon. */
-export function checkHours(open: string, close: string, days: string[], midday: string): string | null {
+/** What an admin sends, checked: Hebrew reasons. Any hours fit dialing.midday: a day that opens after it has no
+ * "morning", and its retries are due from the opening (Guy, 29.12: midday = the opening time, no waiting for 13:00). */
+export function checkHours(open: string, close: string, days: string[]): string | null {
   if (!HHMM.test(open) || !HHMM.test(close)) return "שעה לא תקינה (HH:MM)";
   if (minutes(open) >= minutes(close)) return "שעת הסיום חייבת להיות אחרי שעת ההתחלה";
-  if (!(minutes(open) < minutes(midday) && minutes(midday) < minutes(close))) return `השעות חייבות לכלול את ${midday} (חצי היום של הניסיונות החוזרים)`;
   if (!days.length || days.some((d) => !(WEEKDAYS as readonly string[]).includes(d))) return "צריך לבחור לפחות יום אחד";
   return null;
 }

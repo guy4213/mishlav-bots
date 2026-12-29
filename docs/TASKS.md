@@ -259,6 +259,8 @@ Gemini Live's voice decides how "לך / שלך / אותך / אליך" sound (lec
 
 - [ ] **Voicenter "press 1" for bot callers (Guy, 28.12):** built (routes/voicenter.ts, not pushed yet). Waiting on Voicenter (Yonatan): the fallback when our server doesn't answer, their IPs, the "press 1" layer (Guy has the recording) and the rep's layer numbers. Then: set voicenter_layer in settings.yaml, VOICENTER_LAYER_KEY on the server, give them the URL.
 
+- [x] v3.69 (29.12): retries due from the opening (midday 10:30) and the day's new contacts first, the retries right after them (retry_every 0) - no idle wait until 13:00; the hours screen no longer requires 13:00. A callback the customer asked for that fails once goes to a rep at once (bot_call_ended). Voicenter External Layer route (off until configured).
+
 ## Open with Mishlav (non-blocking)
 - [ ] Sample Gold Excel (columns, activity id, notes content)
 - [ ] How Gold pulls results
