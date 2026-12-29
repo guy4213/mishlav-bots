@@ -222,7 +222,7 @@ export const CUES = {
   // turn: a first try ("say nothing") was answered in English and the call went on in English. So it is told the
   // exact Hebrew word to say, and that the call starts from the opening when the callee answers.
   // The warm-up makes the opening itself: it is played to the callee the moment they answer (_playOpening).
-  warmUp: '(הודעת מערכת: הטלפון מצלצל והלקוח עוד לא ענה. השיחה כולה בעברית. לומר עכשיו רק את משפט הפתיחה מהשלב הראשון בזרימת השיחה, עד "מה נשמע?", ולעצור שם. לא להפעיל כלים. המשפט יושמע ללקוח ברגע שיענה.)',
+  warmUp: '(הודעת מערכת: הטלפון מצלצל והלקוח עוד לא ענה. השיחה כולה בעברית. לומר עכשיו רק את הפתיחה מהשלב הראשון בזרימת השיחה – ההצגה העצמית והמשפט הקבוע "פתיחה", עד השאלה שבסופו – ולעצור שם. לא להפעיל כלים. המשפט יושמע ללקוח ברגע שיענה.)',
   // the opening made while ringing was dropped (the callee talked first): Gemini thinks it said it - it didn't
   openingNotHeard:
     '(הודעת מערכת: משפט הפתיחה שהכנת לא הושמע ללקוח – הוא עוד לא שמע ממך כלום. אם זה משיבון – end_call עם voicemail, בלי לומר כלום. אחרת – לפתוח עכשיו במשפט הפתיחה מהשלב הראשון בזרימת השיחה, כולל ההצגה העצמית, ולהגיב למה שאמר.)',

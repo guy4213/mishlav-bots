@@ -1883,7 +1883,7 @@ describe("call agent", () => {
   });
 
   describe("the opening made while ringing", () => {
-    const OPENING = "היי גיא, כאן נועה, נציגת הבינה המלאכותית של מכללת מישלב. מה נשמע?";
+    const OPENING = "היי גיא, כאן נועה, הנציגה הדיגיטלית של מכללת מישלב. בתור בוגר שלנו, אני רוצה להציע לך להצטרף לימי עיון לשנת 2027. אפשר לשלוח לך את התוכנית בוואטסאפ?";
     const voice = new Int16Array(160).fill(3000);
     const setup = async (openAfterSilenceMs = 2500) => {
       const live = new FakeLive();

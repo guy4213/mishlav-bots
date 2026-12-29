@@ -42,7 +42,7 @@ export interface SentenceDef {
 }
 
 export const SENTENCES: SentenceDef[] = [
-  { id: "open", group: "פתיחה והצעה", name: "פתיחה", when: "אחרי \"מה נשמע?\" של הלקוח", label: "פתיחה" },
+  { id: "open", group: "פתיחה והצעה", name: "פתיחה", when: "המשפט הראשון בשיחה, מיד אחרי \"היי {שם}, כאן נועה, הנציגה הדיגיטלית של מכללת מישלב.\"", label: "פתיחה" },
   { id: "wait", group: "פתיחה והצעה", name: "ממתינה על הקו", when: "הלקוח ביקש רגע להסתכל ברשימה", label: "ממתינה" },
   { id: "more", group: "פתיחה והצעה", name: "יום נוסף", when: "הלקוח אישר יום", label: "יום נוסף" },
   { id: "closed", group: "פתיחה והצעה", name: "ימים סגורים", when: "הלקוח לא רוצה יום נוסף", label: "ימים סגורים" },
