@@ -65,8 +65,9 @@ dialing:
   tick_s: 10                      # how often the dialer looks for work (on/off, hours, line, queue)
   # The dialer calls only contacts whose "קורס מבוקש" (Gold's Excel) is in this list (Mishlav: only these leads
   # are relevant; not "מערכות סולאריות", "בודק שכר" etc.). Exact text as in Gold. Empty list = everyone.
-  # Dashboard test calls are not filtered.
-  requested_courses: ["יום עיון חשבונאות"]
+  # Dashboard test calls are not filtered. Emptied (Guy, 30.12): Mishlav's file is the list - everyone in it is called,
+  # whatever study day they asked about before.
+  requested_courses: []
 
 # The purchase link - ONLY by WhatsApp (Texter), never by SMS (Mishlav). The server needs TEXTER_PROJECT +
 # TEXTER_API_TOKEN (+ TEXTER_FROM) in Render; without them a customer is told a rep will send the link. The approved template: body "היי {{1}}, ... יום העיון בנושא {{2}}. 📅 {{3}} ..." and a URL button

@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { CallAgent } from "../src/call-agent.js";
 import { CallAgent4 } from "../src/call-agent-4.js";
 import { buildSetup, DEFAULT_PHONE_MODEL, PHONE_MODELS } from "../src/gemini-live.js";
-import { buildSetup4, GeminiLive4, LIVE4_MODEL } from "../src/gemini-live-4.js";
+import { buildSetup4, GeminiLive4, LIVE1_MODEL, LIVE4_MODEL, LIVE4_MODELS } from "../src/gemini-live-4.js";
 
 const tools = [
   { name: "send_purchase_link", description: "d", parameters: { type: "object", properties: {} } },
@@ -35,6 +35,14 @@ describe("Gemini 4 Live's setup (gemini-live-4.js)", () => {
   it("can be picked in the dashboard", () => {
     expect(PHONE_MODELS).toContain(LIVE4_MODEL);
     expect(setup.model).toBe("models/gemini-4-live");
+  });
+
+  it("Gemini Live 1 can be picked too, and runs on the same setup with its own model name", () => {
+    expect(PHONE_MODELS).toContain(LIVE1_MODEL);
+    expect(LIVE4_MODELS).toEqual(["gemini-4-live", "gemini-live-1"]);
+    const live1 = buildSetup4({ model: LIVE1_MODEL, instructions: "x", tools, manualVad: true, voice: "Callirrhoe" });
+    expect(live1.model).toBe("models/gemini-live-1");
+    expect({ ...live1, model: "" }).toEqual({ ...setup, model: "" });
   });
 
   it("every tool is waited for (BLOCKING): the line is built on the tool's answer, as on 3.1", () => {

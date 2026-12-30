@@ -12,7 +12,7 @@ import { CallAgent4 } from './call-agent-4.js';
 import { geminiTalkSummarizer } from './talk-summary.js';
 import { FixedLines } from './fixed-lines.js';
 import { buildSetup, DEFAULT_PHONE_MODEL, DEFAULT_VOICE, GeminiLive, PHONE_MODELS, PHONE_VOICES } from './gemini-live.js';
-import { buildSetup4, GeminiLive4, LIVE4_MODEL } from './gemini-live-4.js';
+import { buildSetup4, GeminiLive4, LIVE4_MODELS } from './gemini-live-4.js';
 import { buildInstructions, loadToolDefinitions, ToolsClient } from './mishlav.js';
 import { dialable, maskNumber } from './numbers.js';
 import { usageLine } from './usage.js';
@@ -368,8 +368,8 @@ export class PhoneLine extends EventEmitter {
     const callModel = PHONE_MODELS.includes(model) ? model : e.model;
     this.callModels.set(callId, callModel);
     const customerGender = ctx.variables.customer_gender ?? 'unknown'; // as decided for this call
-    // Gemini 4 Live runs on its own files (gemini-live-4.js, call-agent-4.js), fully apart: every other model as before
-    const live4 = callModel === LIVE4_MODEL;
+    // Gemini 4 Live and Live 1 run on their own files (gemini-live-4.js, call-agent-4.js), fully apart: every other model as before
+    const live4 = LIVE4_MODELS.includes(callModel);
     const setupFor = {
       voice: callVoice,
       instructions: buildInstructions(this.root, ctx.variables),
@@ -378,7 +378,7 @@ export class PhoneLine extends EventEmitter {
       temperature: e.temperature,
       manualVad: e.manualVad,
     };
-    const setup = live4 ? buildSetup4(setupFor) : buildSetup({ model: callModel, ...setupFor });
+    const setup = live4 ? buildSetup4({ model: callModel, ...setupFor }) : buildSetup({ model: callModel, ...setupFor });
     this.fixed.prepare(callVoice); // made while the phone rings, if this voice has none yet
     const denoiser = e.denoise ? await createDenoiser() : null;
     if (e.denoise && !denoiser) this.log('noise filter (RNNoise) did not load: this call works by volume', callId);

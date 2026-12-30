@@ -786,7 +786,7 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRoute
         rows: plan.rows,
         new: plan.fresh.length,
         // of the new ones, those the dialer calls (its courses)
-        new_dialed: plan.fresh.filter((c) => c.requested_course && courses.has(c.requested_course.trim())).length,
+        new_dialed: courses.size ? plan.fresh.filter((c) => c.requested_course && courses.has(c.requested_course.trim())).length : plan.fresh.length,
         existing: plan.existing,
         duplicates: plan.duplicates.length,
         repeated: plan.repeated,

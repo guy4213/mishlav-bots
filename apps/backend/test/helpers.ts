@@ -18,6 +18,8 @@ export function testConfig(): AppConfig {
   const settings = loadSettings(join(repoRoot, "config", "settings.yaml"));
   // the test study days (tests/fixtures/days) link to example.com: the WhatsApp button's prefix follows them
   settings.whatsapp.url_prefix = "https://example.com/mishlav/purchase/";
+  // the dialer's course filter, tested with one course (the real file's list is empty since 30.12: everyone is called)
+  settings.dialing.requested_courses = ["יום עיון חשבונאות"];
   return {
     repoRoot,
     port: 0,

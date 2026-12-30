@@ -14,6 +14,10 @@ import { EventEmitter } from 'node:events';
 import { DEFAULT_VOICE } from './voices.js';
 
 export const LIVE4_MODEL = 'gemini-4-live';
+// Gemini Live 1 (Google, 16.12: the upgrade from 4 Live, same Live API and the same rules - tools wait only at the
+// default thinking level, proactive audio always on) runs on these files too (Guy, 30.12: try it on test calls).
+export const LIVE1_MODEL = 'gemini-live-1';
+export const LIVE4_MODELS = [LIVE4_MODEL, LIVE1_MODEL];
 
 export const DEFAULT_SILENCE_MS = 500;
 // The bot's voice speaks Hebrew (speechConfig.languageCode); the caller's speech is transcribed as Hebrew.
@@ -33,8 +37,9 @@ export function functionDeclarations(tools) {
   return tools.map((t) => ({ name: t.name, description: t.description, parametersJsonSchema: t.parameters, behavior: 'BLOCKING' }));
 }
 
-/** The Live API `setup` message for gemini-4-live. */
+/** The Live API `setup` message for gemini-4-live (or gemini-live-1). */
 export function buildSetup4({
+  model = LIVE4_MODEL,
   voice = DEFAULT_VOICE,
   instructions,
   tools,
@@ -43,7 +48,7 @@ export function buildSetup4({
   manualVad = false,
 }) {
   return {
-    model: `models/${LIVE4_MODEL}`,
+    model: `models/${model}`,
     generationConfig: {
       responseModalities: ['AUDIO'],
       temperature,
