@@ -101,6 +101,9 @@ class FakeDb implements ContactStore, DialerStore {
   async setDailyLimit(limit: number | null) {
     this.control = { ...this.control, daily_limit: limit };
   }
+  async setRetryLimit(limit: number | null) {
+    this.control = { ...this.control, retry_limit: limit };
+  }
   courses: string[][] = [];
   retryCaps: ({ since: Date; limit?: number; every?: number } | undefined)[] = [];
   async nextDue(now: Date, skip: string[], courses: string[] = [], retries?: { since: Date; limit?: number; every?: number }): Promise<QueuedContact | null> {
@@ -307,7 +310,13 @@ describe("dialer", () => {
     // contacts first, the retries right after them - a retry's "turn" never comes while new ones may be called
     const cap = db.retryCaps[0]!;
     expect(cap).toMatchObject({ limit: 20, every: 1_000_000 });
-    expect(cap.since.toLocaleTimeString("en-GB", { timeZone: "Asia/Jerusalem" })).toBe("00:00:00");
+    expect(cap.since.toLocaleTimeString("en-GB", { timeZone: "Asia/Jerusalem" })).toBe("00:00:00");    // the dashboard's number (dialer_control.retry_limit) replaces settings.yaml's, from the next call
+    await dialer.setRetryLimit(30);
+    const t2 = dialer.tick();
+    await flush();
+    await t2;
+    expect(db.retryCaps.at(-1)).toMatchObject({ limit: 30 });
+    expect(dialer.status().retry_limit).toBe(30);
   });
 
   it("one call at a time: the next call only after the line says the call ended", async () => {
@@ -561,6 +570,12 @@ describe("dialer routes (/api/admin/dialer)", () => {
     expect(limit.json()).toMatchObject({ ok: true, dialer: { daily_limit: 20 } });
     expect(db.control.daily_limit).toBe(20);
     expect((await app.inject({ method: "POST", url: "/api/admin/dialer/limit", headers: AUTH, payload: { daily_limit: 0 } })).statusCode).toBe(400);
+    // of them, how many repeat calls (Guy, 30.12): the dashboard's number replaces settings.yaml's
+    const retry = await app.inject({ method: "POST", url: "/api/admin/dialer/retry-limit", headers: AUTH, payload: { retry_limit: 30 } });
+    expect(retry.json()).toMatchObject({ ok: true, dialer: { retry_limit: 30 } });
+    expect(db.control.retry_limit).toBe(30);
+    expect((await app.inject({ method: "POST", url: "/api/admin/dialer/retry-limit", headers: AUTH, payload: { retry_limit: -1 } })).statusCode).toBe(400);
+    expect(mayCall("mishlav", "POST", "/api/admin/dialer/retry-limit")).toBe(false);
     expect(mayCall("mishlav", "POST", "/api/admin/dialer/limit")).toBe(false);
   });
 

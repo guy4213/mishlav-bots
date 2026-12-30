@@ -424,6 +424,19 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRoute
     }
   });
 
+  // of the day's calls, how many may be repeat calls (admins only, like the limit); null: settings.yaml's
+  const RetryLimit = z.strictObject({ retry_limit: z.number().int().min(0).max(1000).nullable() });
+  app.post("/api/admin/dialer/retry-limit", async (req, reply) => {
+    if (!deps.dialer) return reply.code(409).send(unavailable);
+    const parsed = RetryLimit.safeParse(req.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ ok: false, error: "invalid_params", details: z.prettifyError(parsed.error) });
+    try {
+      return { ok: true, dialer: await deps.dialer.setRetryLimit(parsed.data.retry_limit) };
+    } catch (err) {
+      return supabaseError(reply, err);
+    }
+  });
+
   for (const action of ["start", "stop"] as const) {
     app.post(`/api/admin/dialer/${action}`, async (req, reply) => {
       if (!deps.dialer) return reply.code(409).send(unavailable);
@@ -630,7 +643,7 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRoute
         const w = planWindows(now(), deps.settings.business_hours);
         const r = await deps.admin.retryQueue(w.todayStart, deps.settings.dialing.requested_courses ?? []);
         const limit = deps.dialer?.status().daily_limit ?? r.daily_limit;
-        const cap = deps.settings.dialing.daily_retry_limit ?? null;
+        const cap = deps.dialer?.status().retry_limit ?? deps.settings.dialing.daily_retry_limit ?? null;
         const days = spreadRetries(r.items.map((c) => c.plan.at), now(), deps.settings.business_hours, {
           cap, limit, callsToday: r.calls_today, retriesToday: r.retries_today,
         });
@@ -646,7 +659,7 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminRoute
           ...w,
           courses: deps.settings.dialing.requested_courses ?? [],
           dailyLimit: deps.dialer?.status().daily_limit ?? null,
-          retryLimit: deps.settings.dialing.daily_retry_limit ?? null,
+          retryLimit: deps.dialer?.status().retry_limit ?? deps.settings.dialing.daily_retry_limit ?? null,
         });
         const p = view === "today" ? plan.today : plan.next;
         return {

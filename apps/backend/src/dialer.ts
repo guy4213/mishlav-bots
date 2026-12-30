@@ -26,6 +26,8 @@ export interface DialerStatus {
   state: DialerState;
   /** pilot: at most this many dialer calls a day (null: no limit) */
   daily_limit: number | null;
+  /** of them, at most this many repeat calls (the dashboard's, else settings.yaml's; null: no cap) */
+  retry_limit: number | null;
   /** the switch in the database (null until it was read once) */
   enabled: boolean | null;
   changed_at: string | null;
@@ -127,6 +129,21 @@ export class Dialer {
     return this.status();
   }
 
+  /** Of the day's calls, how many may be repeat calls (admins); null = settings.yaml's. Takes effect at once. */
+  async setRetryLimit(limit: number | null): Promise<DialerStatus> {
+    if (!this.deps.store.setRetryLimit) throw new Error("the store can't keep a retry limit");
+    await this.deps.store.setRetryLimit(limit);
+    this.control = this.control ? { ...this.control, retry_limit: limit } : this.control;
+    this.log(`daily retry limit: ${limit ?? "settings"}`);
+    this.wake();
+    return this.status();
+  }
+
+  /** The day's repeat-call cap: the dashboard's (dialer_control.retry_limit), else settings.yaml's. */
+  retryLimit(): number | undefined {
+    return this.control?.retry_limit ?? this.deps.settings.dialing.daily_retry_limit;
+  }
+
   /** Turns the dialer off in the database: no new calls. A call in progress is not hung up. */
   async stop(reason?: string | null): Promise<DialerStatus> {
     this.control = await this.deps.store.setDialer(false, reason?.trim() || "נעצר מהדשבורד");
@@ -145,6 +162,7 @@ export class Dialer {
       next_due: this.next && { gold_record_id: this.next.gold_record_id, name: this.nextName?.id === this.next.gold_record_id ? this.nextName.name : null, next_call_at: this.next.next_call_at },
       calls_today: this.callsToday,
       daily_limit: this.control?.daily_limit ?? null,
+      retry_limit: this.retryLimit() ?? null,
       last_error: this.lastError,
       failures: this.failures,
       only_numbers: !!this.deps.onlyNumbers,
@@ -328,7 +346,8 @@ export class Dialer {
 
   /** The day's repeat calls (settings dialing.daily_retry_limit, retry_every), counted from midnight in Israel. */
   private retryCap(now: Date): RetryCap | undefined {
-    const { daily_retry_limit: limit, retry_every: every } = this.deps.settings.dialing;
+    const { retry_every: every } = this.deps.settings.dialing;
+    const limit = this.retryLimit();
     if (limit === undefined && every === undefined) return undefined;
     const tz = this.deps.settings.business_hours.timezone;
     const p = toLocalParts(now, tz);

@@ -187,7 +187,26 @@ async function limitCard(el) {
       </label>
       <div class="row"><button class="btn primary sm" id="ovLimitSave">שמירה</button>
         <span class="small muted">כשמגיעים למספר, החיוג נעצר עד מחר. ריק = בלי מגבלה. שיחות בדיקה לא נספרות.</span></div>
+      <label class="field full">מתוכן, כמה שיחות חוזרות (ללקוחות שלא ענו)
+        <input type="number" id="ovRetry" min="0" max="1000" value="${d?.retry_limit ?? ""}">
+      </label>
+      <div class="row"><button class="btn primary sm" id="ovRetrySave">שמירה</button>
+        <span class="small muted">קודם מתקשרים ללקוחות חדשים, ואחריהם לשיחות החוזרות, עד המספר הזה. שיחות שלקוח קבע יוצאות תמיד בזמן.</span></div>
     </div>`;
+  el.querySelector("#ovRetrySave").onclick = async (e) => {
+    const raw = el.querySelector("#ovRetry").value.trim();
+    if (!raw) return toast("צריך להכניס מספר", "bad");
+    const retry_limit = Number(raw);
+    e.target.disabled = true;
+    try {
+      await post("/api/admin/dialer/retry-limit", { retry_limit });
+      toast(`נשמר: עד ${retry_limit} שיחות חוזרות ביום`, "ok");
+    } catch (err) {
+      toast(err.message, "bad");
+    } finally {
+      e.target.disabled = false;
+    }
+  };
   el.querySelector("#ovLimitSave").onclick = async (e) => {
     const raw = el.querySelector("#ovLimit").value.trim();
     const daily_limit = raw ? Number(raw) : null;

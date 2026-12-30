@@ -42,7 +42,7 @@ export interface TestDialerStatus extends DialerStatus {
 export class TestDialer {
   /** lock 2: the only number the dial accepts - the admin who started the test (empty: nobody) */
   private readonly allowed = new Set<string>();
-  private control: DialerControl = { enabled: false, changed_at: new Date(0).toISOString(), reason: "כבוי", daily_limit: null };
+  private control: DialerControl = { enabled: false, changed_at: new Date(0).toISOString(), reason: "כבוי", daily_limit: null, retry_limit: null };
   private readonly dialer: Dialer;
   private startedBy: { phone: string; name: string | null } | null = null;
 

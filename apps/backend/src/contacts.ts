@@ -106,6 +106,8 @@ export interface DialerControl {
   reason: string | null;
   /** pilot: at most this many dialer calls a day; null / missing = no limit */
   daily_limit?: number | null;
+  /** of those, at most this many repeat calls (Guy, 30.12, from the dashboard); null / missing = settings.yaml's */
+  retry_limit?: number | null;
 }
 
 /** The admins' settings screen (dialer_control, 13.12). */
@@ -216,6 +218,8 @@ export interface DialerStore {
   setDialer(enabled: boolean, reason: string | null): Promise<DialerControl>;
   /** The pilot's daily call limit (null: none). */
   setDailyLimit?(limit: number | null): Promise<void>;
+  /** Of them, how many repeat calls a day (null: settings.yaml's daily_retry_limit). */
+  setRetryLimit?(limit: number | null): Promise<void>;
   /**
    * The next contact to dial at `now` (callbacks, then retries, then new), skipping `skip`; only contacts whose
    * requested course is in `courses` (settings dialing.requested_courses; empty = everyone).
@@ -1156,7 +1160,7 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
   }
 
   async dialerControl() {
-    const rows = await this.req<DialerControl[]>("GET", "/dialer_control?select=enabled,changed_at,reason,daily_limit");
+    const rows = await this.req<DialerControl[]>("GET", "/dialer_control?select=enabled,changed_at,reason,daily_limit,retry_limit");
     if (!rows[0]) throw new Error("dialer_control has no row (supabase/migrations)");
     return rows[0];
   }
@@ -1283,6 +1287,10 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
 
   async setDailyLimit(limit: number | null) {
     await this.req("PATCH", "/dialer_control?id=eq.true", { daily_limit: limit });
+  }
+
+  async setRetryLimit(limit: number | null) {
+    await this.req("PATCH", "/dialer_control?id=eq.true", { retry_limit: limit });
   }
 
   setDialer(enabled: boolean, reason: string | null) {
