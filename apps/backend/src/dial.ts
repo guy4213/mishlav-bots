@@ -10,7 +10,7 @@ import { noAnswerRetryTimes, type Settings } from "@mishlav/shared";
 import type { CallEnded, CallOptions, PhoneLine } from "../../phone/src/line.js";
 import { aiCostUsd } from "./ai-cost";
 import { type CallInfo, type CallOrigin, type ContactEvents, type ContactRecord, type ContactStore, dialNumber, toE164 } from "./contacts";
-import { readTranscript, transcriptForDb } from "./transcripts";
+import { readTranscript, type TranscriptLine, transcriptForDb } from "./transcripts";
 
 /** when the line said the call ended, and its Gemini tokens */
 type Ended = { at: number; usage?: CallEnded["usage"]; recording?: string; talkSec?: number };
@@ -239,6 +239,7 @@ function trackCall(
       // The dashboard shows the live transcript meanwhile, and "improving" until the better one is in.
       const improve = events.improveTranscript;
       const audio = recording && improve && lines.some((l) => l.role === "user") ? readAudio(recording) : null;
+      let improved: TranscriptLine[] | null = null;
       if (audio) void events.run(callId, "transcript status", async (s) => s.saveTranscriptStatus?.(callId, "improving"));
       // the recording outlives the server's disk in Supabase Storage (the dashboard plays it from there)
       if (recording) void events.run(callId, "recording", async (s) => s.saveRecording?.(callId, recording));
@@ -254,6 +255,23 @@ function trackCall(
           });
           if (better) await s.saveBetterTranscript?.(callId, better, lines);
           else await s.saveTranscriptStatus?.(callId, null);
+          improved = better;
+        });
+        // the summary and the status from the better transcript (Guy, 31.12): during the call Gemini Live heard
+        // "כן, בטח, תשלחי לי" as "אני לא יודע" - the call closed as not interested, the summary said she refused,
+        // and the recording's transcript (right) changed neither. Only when the customer's words came out different.
+        void events.run(callId, "status from the recording", async (s) => {
+          const better = improved;
+          if (!better || customerWords(better) === customerWords(lines)) return;
+          if (summarizeCall) {
+            const text = await summarizeCall(better);
+            if (text) await s.saveCallSummary?.(callId, text);
+          }
+          // a "not interested" read again: interest -> a rep calls back (bot_ai_reverdict); anything else stays
+          if (goldRecordId && judgeCall && (await s.callOutcome?.(callId)) === "NOT_INTERESTED") {
+            const { verdict, note, callback_at } = await judgeCall(better, new Date(at));
+            if (verdict === "interested") await s.aiReverdict?.(callId, note, callback_at ?? null);
+          }
         });
       }
       // the bot's lines piled up: a summary line is ADDED to the notes (notes.ts), after the call's own updates
@@ -274,6 +292,11 @@ function trackCall(
     if (already) finish(already);
     else line.on("ended", waitEnd);
   });
+}
+
+/** What the customer said, in one string: did the better transcript change it? */
+function customerWords(lines: TranscriptLine[]): string {
+  return lines.filter((l) => l.role === "user").map((l) => l.text.trim()).join("\n");
 }
 
 /** The recording's bytes for the better transcript; null when the file can't be read (the live transcript stays). */

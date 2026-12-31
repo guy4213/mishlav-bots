@@ -275,6 +275,8 @@ export interface ContactStore {
   callOutcome?(callId: string): Promise<string | null>;
   /** the AI's reading of a talked call without a result (call-verdict.ts): interest -> a rep, none -> closed */
   aiVerdict?(callId: string, verdict: CallVerdict, note: string, callbackAt?: Date | null): Promise<string | null>;
+  /** The better transcript shows interest in a call closed as not interested: a rep calls back (bot_ai_reverdict). */
+  aiReverdict?(callId: string, note: string, callbackAt?: Date | null): Promise<string | null>;
   /** A secret kept in the database (server_secrets, no access but the server's own key); null: none. */
   serverSecret?(name: string): Promise<string | null>;
   /** Did the dialer ever call this number? (Voicenter's External Layer, routes/voicenter.ts) */
@@ -1057,6 +1059,14 @@ export class SupabaseContacts implements ContactStore, DialerStore, AdminStore, 
     return this.req<string | null>("POST", "/rpc/bot_ai_verdict", {
       p_call_id: callId,
       p_verdict: verdict,
+      p_note: note || null,
+      p_callback_at: callbackAt ? callbackAt.toISOString() : null,
+    });
+  }
+
+  async aiReverdict(callId: string, note: string, callbackAt?: Date | null) {
+    return this.req<string | null>("POST", "/rpc/bot_ai_reverdict", {
+      p_call_id: callId,
       p_note: note || null,
       p_callback_at: callbackAt ? callbackAt.toISOString() : null,
     });

@@ -119,6 +119,22 @@ class FakeStore implements ContactStore {
     this.verdicts.push([callId, verdict, note]);
     return null;
   }
+  /** the status read again from the better transcript (bot_ai_reverdict), and the call's outcome / summary */
+  reverdicts: [string, string][] = [];
+  async aiReverdict(callId: string, note: string) {
+    this.reverdicts.push([callId, note]);
+    return "hot_lead";
+  }
+  outcome: string | null = null;
+  async callOutcome() {
+    return this.outcome;
+  }
+  callSummaries: string[] = [];
+  async saveCallSummary(_callId: string, text: string) {
+    this.callSummaries.push(text);
+  }
+  async saveBetterTranscript() {}
+  async saveTranscriptStatus() {}
   /** summary lines ADDED to a contact's notes (notes.ts) */
   summaries: [string, string][] = [];
   async appendBotSummary(id: string, text: string) {
@@ -160,7 +176,12 @@ class FakeLine extends EventEmitter {
   recent = [];
 }
 
-async function setup(env: NodeJS.ProcessEnv = {}, summarizeNotes?: NotesSummarizer, judgeCall?: CallJudge) {
+async function setup(
+  env: NodeJS.ProcessEnv = {},
+  summarizeNotes?: NotesSummarizer,
+  judgeCall?: CallJudge,
+  extra: Partial<Parameters<typeof buildServer>[1]> = {},
+) {
   const store = new FakeStore();
   const line = new FakeLine();
   const config = testConfig();
@@ -170,6 +191,7 @@ async function setup(env: NodeJS.ProcessEnv = {}, summarizeNotes?: NotesSummariz
     env,
     summarizeNotes,
     judgeCall,
+    ...extra,
     contacts: store,
     phone: { line: line as never, reason: null },
   });
@@ -285,6 +307,45 @@ describe("Supabase contacts: which record, when", () => {
     silent.line.emit("ended", { call_id: "call-1", reason: "remote", talk_sec: 9 });
     await settle();
     expect(silent.store.verdicts).toEqual([]);
+  });
+
+  it("the status from the recording's transcript (Guy, 31.12): a 'not interested' the bot misheard goes to a rep", async () => {
+    const live = [{ ts: "t1", role: "assistant", text: "אפשר לשלוח לך את התוכנית?" }, { ts: "t2", role: "user", text: "אני לא יודע." }];
+    const right = [live[0]!, { ts: "t2", role: "user", text: "כן, בטח, תשלחי לי." }];
+    const run = async (better: typeof live, outcome: string) => {
+      const judged: string[][] = [];
+      const judge: CallJudge = async (lines) => {
+        judged.push(lines.filter((l) => l.role === "user").map((l) => l.text));
+        return lines === live ? { verdict: "not_interested", note: "" } : { verdict: "interested", note: "ביקשה את התוכנית" };
+      };
+      const t = await setup({}, undefined, judge, {
+        improveTranscript: async () => better,
+        summarizeCall: async (lines) => `סיכום: ${lines.at(-1)!.text}`,
+      });
+      t.store.outcome = outcome;
+      await t.post("/test/phone/call", { contact_id: ID });
+      mkdirSync(join(t.config.logDir, "transcripts"), { recursive: true });
+      writeFileSync(join(t.config.logDir, "transcripts", "call-1.jsonl"), `${live.map((l) => JSON.stringify(l)).join("\n")}\n`);
+      const rec = join(t.config.logDir, "call-1.mp3");
+      writeFileSync(rec, "mp3");
+      t.line.emit("ended", { call_id: "call-1", reason: "remote", talk_sec: 30, recording: rec });
+      await settle();
+      return { ...t, judged };
+    };
+    // the recording says she wanted it: read again, a rep calls back, and the summary is made from the right words
+    const misheard = await run(right, "NOT_INTERESTED");
+    expect(misheard.judged).toEqual([["אני לא יודע."], ["כן, בטח, תשלחי לי."]]);
+    expect(misheard.store.reverdicts).toEqual([["call-1", "ביקשה את התוכנית"]]);
+    expect(misheard.store.callSummaries.at(-1)).toBe("סיכום: כן, בטח, תשלחי לי.");
+    // the same words in the recording: nothing read again
+    const same = await run(live, "NOT_INTERESTED");
+    expect(same.judged).toEqual([["אני לא יודע."]]);
+    expect(same.store.reverdicts).toEqual([]);
+    // another result (a link sent, a callback): the status stays, only the summary is made again
+    const other = await run(right, "LINK_SENT");
+    expect(other.judged).toEqual([["אני לא יודע."]]);
+    expect(other.store.reverdicts).toEqual([]);
+    expect(other.store.callSummaries.at(-1)).toBe("סיכום: כן, בטח, תשלחי לי.");
   });
 
   it("nobody answered: 0 seconds (the ringing is no talk)", async () => {
